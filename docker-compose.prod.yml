@@ -1,0 +1,287 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: kashaneh_prod_postgres
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kashaneh_db}
+      POSTGRES_USER: ${POSTGRES_USER:-kashaneh_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD_REQUIRED}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - kashaneh_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kashaneh_user} -d ${POSTGRES_DB:-kashaneh_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  redis:
+    image: redis:7-alpine
+    container_name: kashaneh_prod_redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD_REQUIRED}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis_data:/data
+    networks:
+      - kashaneh_internal
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  web:
+    image: kashaneh-backend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: kashaneh_prod_web
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DJANGO_ENV: production
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DJANGO_DEBUG: "false"
+      USE_X_ACCEL_REDIRECT: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+    volumes:
+      - media_data:/app/media
+      - private_media_data:/app/private_media
+      - static_data:/app/staticfiles
+      - logs_data:/app/logs
+    networks:
+      - kashaneh_internal
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/api/v1/health/ || exit 1"]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  celery_worker:
+    image: kashaneh-backend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    container_name: kashaneh_prod_celery_worker
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DJANGO_ENV: production
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DJANGO_DEBUG: "false"
+    command: celery -A config worker -l info --concurrency=2
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - media_data:/app/media
+      - private_media_data:/app/private_media
+      - logs_data:/app/logs
+    networks:
+      - kashaneh_internal
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  celery_beat:
+    image: kashaneh-backend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    container_name: kashaneh_prod_celery_beat
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DJANGO_ENV: production
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DJANGO_DEBUG: "false"
+    command: celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - logs_data:/app/logs
+    networks:
+      - kashaneh_internal
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  telegram_bot:
+    image: kashaneh-backend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    container_name: kashaneh_prod_telegram_bot
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DJANGO_ENV: production
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DJANGO_DEBUG: "false"
+    command: python manage.py run_telegram_bot
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - logs_data:/app/logs
+    networks:
+      - kashaneh_internal
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  rubika_bot:
+    image: kashaneh-backend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    container_name: kashaneh_prod_rubika_bot
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DJANGO_ENV: production
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DJANGO_DEBUG: "false"
+    command: python manage.py run_rubika_bot
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - logs_data:/app/logs
+    networks:
+      - kashaneh_internal
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  frontend:
+    image: kashaneh-frontend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_REMOTE_API_ENABLED: ${VITE_REMOTE_API_ENABLED:-true}
+        VITE_NESHAN_MAP_API_KEY: ${VITE_NESHAN_MAP_API_KEY:-}
+    container_name: kashaneh_prod_frontend
+    restart: unless-stopped
+    expose:
+      - "80"
+    networks:
+      - kashaneh_internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz || exit 1"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: kashaneh_prod_nginx
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?SITE_DOMAIN_REQUIRED}
+      API_DOMAIN: ${API_DOMAIN:?API_DOMAIN_REQUIRED}
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+    volumes:
+      - ./backend/docker/${NGINX_TEMPLATE:-nginx.prod.ssl.conf.template}:/etc/nginx/templates/default.conf.template:ro
+      - static_data:/app/staticfiles:ro
+      - private_media_data:/app/private_media:ro
+      - certbot_www:/var/www/certbot:ro
+      - certbot_conf:/etc/letsencrypt:ro
+    networks:
+      - kashaneh_internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/nginx-health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  certbot:
+    image: certbot/certbot:v2.11.0
+    container_name: kashaneh_prod_certbot
+    profiles:
+      - ssl
+    volumes:
+      - certbot_www:/var/www/certbot
+      - certbot_conf:/etc/letsencrypt
+    networks:
+      - kashaneh_internal
+
+networks:
+  kashaneh_internal:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_data:
+  private_media_data:
+  static_data:
+  logs_data:
+  certbot_www:
+  certbot_conf:

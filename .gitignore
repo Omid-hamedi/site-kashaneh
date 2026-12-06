@@ -1,0 +1,44 @@
+# Node / Frontend
+node_modules/
+build/
+dist/
+coverage/
+
+# Python / Django / Celery
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+celerybeat-schedule*
+celerybeat.pid
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!backend/.env.example
+*.pem
+*.key
+
+# Private Media, Static & Logs
+backend/media/
+backend/private_media/
+backend/staticfiles/
+backend/logs/
+*.log
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+

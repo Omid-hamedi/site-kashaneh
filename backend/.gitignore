@@ -1,0 +1,39 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Celery
+celerybeat-schedule*
+celerybeat.pid
+
+# Environment & Secrets (NEVER commit .env)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Media, Static & Logs
+media/
+private_media/
+staticfiles/
+logs/
+*.log
+*.sqlite3
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,554 @@
+"""Bot publishing, anti-duplication, remote post deletion, read-only menu commands, and connection checks."""
+from __future__ import annotations
+
+from typing import Any
+
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+
+from apps.audit.models import AuditLog
+from apps.cms_settings.models import HomepageConfig, SiteSettings
+from apps.core.constants import DEFAULT_PROVINCE
+from apps.media_files.models import PropertyMedia
+from apps.media_files.storage import resolve_private_media_path
+from apps.properties.models import Property, PropertyConfidential
+from apps.properties.serializers import PropertyPublicSerializer
+from config.central_config import load_central_config
+from config.env import is_placeholder_value
+
+from .adapters import (
+    PLATFORM_CAPABILITIES,
+    BotAdapterError,
+    BotUnsupportedOperationError,
+    get_adapter_for_platform,
+    sanitize_bot_error_message,
+)
+from .models import BotChannelConfig, PublicationJob
+from .status_service import evaluate_config_model
+from .templates import (
+    ADMIN_BOT_MENU,
+    CUSTOMER_BOT_MENU,
+    format_about_message,
+    format_contact_message,
+    format_property_caption,
+    format_welcome_message,
+)
+
+
+def _get_confidential_snapshot(prop: Property) -> dict[str, Any] | None:
+    conf = PropertyConfidential.objects.filter(property=prop).first()
+    if not conf:
+        return None
+    return {
+        "owner_name": conf.owner_name,
+        "owner_phone": conf.owner_phone,
+        "exact_address": conf.exact_address,
+        "alley_plaque": conf.alley_plaque,
+    }
+
+
+def _collect_public_media_paths(prop: Property) -> list[dict[str, str]]:
+    items = PropertyMedia.objects.filter(property=prop).order_by("-is_primary", "sort_order")[:5]
+    result: list[dict[str, str]] = []
+    for item in items:
+        key = item.optimized_key or item.storage_key
+        try:
+            p = resolve_private_media_path(key)
+            if p.exists():
+                result.append({"media_type": item.media_type, "path": str(p)})
+        except Exception:
+            continue
+    return result
+
+
+def preview_property_for_platform(
+    *, prop: Property, platform: str, include_price: bool = True
+) -> dict[str, Any]:
+    if platform not in PLATFORM_CAPABILITIES:
+        raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
+    cfg = load_central_config()
+    serialized = PropertyPublicSerializer(prop).data
+    caption = format_property_caption(
+        platform=platform,
+        property_data=serialized,
+        include_price=include_price,
+        public_site_url=cfg.public_site_url,
+        confidential_values=_get_confidential_snapshot(prop),
+    )
+    return {
+        "platform": platform,
+        "property_code": prop.code,
+        "is_publishable": prop.status == Property.Status.ACTIVE,
+        "caption": caption,
+        "media_count": len(serialized.get("media") or []),
+        "capabilities": PLATFORM_CAPABILITIES[platform].__dict__,
+    }
+
+
+def publish_property_to_platform(
+    *,
+    prop: Property,
+    platform: str,
+    actor_label: str,
+    destination_override: str | None = None,
+) -> PublicationJob:
+    """
+    Publish an active East Azerbaijan property to a configured bot destination.
+    Guarantees NO duplicate active posts per (property, platform, destination)
+    and NEVER includes confidential owner or exact-location data.
+    """
+    if platform not in PLATFORM_CAPABILITIES:
+        raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
+
+    if prop.status != Property.Status.ACTIVE or prop.city.province.name != DEFAULT_PROVINCE:
+        raise ValidationError(
+            {"property": "فقط آگهی های فعال در استان آذربایجان شرقی مجاز به انتشار در ربات هستند."}
+        )
+
+    bot_cfg, _ = BotChannelConfig.objects.get_or_create(
+        platform=platform, defaults={"name": f"ربات {platform}"}
+    )
+    central_cfg = load_central_config()
+    central_platform = getattr(central_cfg, platform)
+    target_dest = (destination_override or bot_cfg.destination or central_platform.default_destination).strip()
+
+    if not target_dest:
+        raise ValidationError({"destination": "شناسه کانال یا مقصد برای انتشار در ربات تنظیم نشده است."})
+
+    with transaction.atomic():
+        existing_active = (
+            PublicationJob.objects.select_for_update()
+            .filter(
+                property=prop,
+                platform=platform,
+                destination=target_dest,
+                is_active_post=True,
+                status=PublicationJob.Status.SUCCESS,
+            )
+            .first()
+        )
+        if existing_active:
+            return existing_active
+
+        PublicationJob.objects.filter(
+            property=prop, platform=platform, destination=target_dest, is_active_post=True
+        ).update(is_active_post=False)
+
+        job = PublicationJob.objects.create(
+            property=prop,
+            property_code_snapshot=prop.code,
+            property_title_snapshot=prop.title,
+            platform=platform,
+            destination=target_dest,
+            status=PublicationJob.Status.SENDING,
+            is_active_post=True,
+        )
+
+    serialized = PropertyPublicSerializer(prop).data
+    caption = format_property_caption(
+        platform=platform,
+        property_data=serialized,
+        include_price=bot_cfg.include_price_in_caption,
+        public_site_url=central_cfg.public_site_url,
+        confidential_values=_get_confidential_snapshot(prop),
+    )
+
+    if not bot_cfg.enabled:
+        job.status = PublicationJob.Status.FAILED
+        job.is_active_post = False
+        job.last_error = "ربات در تنظیمات پنل غیرفعال است."
+        job.save(update_fields=["status", "is_active_post", "last_error", "updated_at"])
+        return job
+
+    adapter = get_adapter_for_platform(platform)
+    try:
+        external_id = adapter.send_post(
+            destination=target_dest,
+            caption=caption,
+            media_file_paths=_collect_public_media_paths(prop),
+        )
+        now = timezone.now()
+        job.status = PublicationJob.Status.SUCCESS
+        job.external_message_id = external_id
+        job.last_error = ""
+        job.save(update_fields=["status", "external_message_id", "last_error", "updated_at"])
+
+        bot_cfg.last_published_at = now
+        bot_cfg.last_successful_api_at = now
+        bot_cfg.last_error_message = ""
+        bot_cfg.last_report = f"انتشار موفق {prop.code} در مقصد {target_dest}"
+        if bot_cfg.polling_active and bot_cfg.last_heartbeat_at:
+            bot_cfg.connection_status = BotChannelConfig.ConnectionStatus.CONNECTED
+        bot_cfg.save(
+            update_fields=[
+                "connection_status",
+                "last_published_at",
+                "last_successful_api_at",
+                "last_error_message",
+                "last_report",
+                "updated_at",
+            ]
+        )
+
+        AuditLog.objects.create(
+            level=AuditLog.Level.INFO,
+            module="bots",
+            actor_type="admin",
+            actor_label=actor_label,
+            action=f"انتشار آگهی {prop.code} در {platform}",
+            details=f"destination={target_dest}; msg_id={external_id}",
+        )
+    except BotAdapterError as exc:
+        now = timezone.now()
+        err_msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+        job.status = PublicationJob.Status.FAILED
+        job.is_active_post = False
+        job.retry_count += 1
+        job.last_error = err_msg
+        job.save(update_fields=["status", "is_active_post", "retry_count", "last_error", "updated_at"])
+
+        bot_cfg.connection_status = BotChannelConfig.ConnectionStatus.ERROR
+        bot_cfg.last_error_at = now
+        bot_cfg.last_error_message = err_msg
+        bot_cfg.last_report = err_msg
+        bot_cfg.save(
+            update_fields=[
+                "connection_status",
+                "last_error_at",
+                "last_error_message",
+                "last_report",
+                "updated_at",
+            ]
+        )
+
+        AuditLog.objects.create(
+            level=AuditLog.Level.ERROR,
+            module="bots",
+            actor_type="system",
+            actor_label=actor_label,
+            action=f"خطا در انتشار ربات {platform} برای {prop.code}",
+            details=err_msg,
+        )
+    return job
+
+
+def delete_bot_posts_for_property(*, prop_id: Any, actor_label: str = "system") -> dict[str, int]:
+    """
+    Attempt platform message deletion for all previously published bot posts of a property.
+    If platform does not support deletion (e.g. Rubika) or fails, record DELETE_FAILED honestly.
+    """
+    jobs = list(
+        PublicationJob.objects.filter(
+            property_id=prop_id,
+            status__in=[PublicationJob.Status.SUCCESS, PublicationJob.Status.PENDING_DELETE],
+        )
+    )
+    summary = {"deleted": 0, "delete_failed": 0, "skipped_no_msg_id": 0}
+    for job in jobs:
+        if not job.external_message_id:
+            job.status = PublicationJob.Status.DELETED
+            job.is_active_post = False
+            job.save(update_fields=["status", "is_active_post", "updated_at"])
+            summary["skipped_no_msg_id"] += 1
+            continue
+
+        adapter = get_adapter_for_platform(job.platform)
+        try:
+            adapter.delete_post(
+                destination=job.destination,
+                external_message_id=job.external_message_id,
+            )
+            job.status = PublicationJob.Status.DELETED
+            job.is_active_post = False
+            job.last_error = ""
+            job.save(update_fields=["status", "is_active_post", "last_error", "updated_at"])
+            summary["deleted"] += 1
+        except (BotUnsupportedOperationError, BotAdapterError, Exception) as exc:
+            job.status = PublicationJob.Status.DELETE_FAILED
+            job.is_active_post = False
+            job.last_error = str(exc)
+            job.save(update_fields=["status", "is_active_post", "last_error", "updated_at"])
+            summary["delete_failed"] += 1
+            AuditLog.objects.create(
+                level=AuditLog.Level.WARNING,
+                module="bots",
+                actor_type="system",
+                actor_label=actor_label,
+                action=f"عدم امکان حذف پیام ربات {job.platform} برای {job.property_code_snapshot}",
+                details=f"job_id={job.id}; reason={exc}",
+            )
+    return summary
+
+
+def get_allowed_admin_ids_for_platform(platform: str, bot_cfg: BotChannelConfig | None = None) -> set[str]:
+    cfg_obj = bot_cfg or BotChannelConfig.objects.filter(platform=platform).first()
+    central_cfg = load_central_config()
+    central_platform = getattr(central_cfg, platform, None)
+
+    allowed_admins = {str(x).strip() for x in (cfg_obj.allowed_admin_ids if cfg_obj else []) if str(x).strip()}
+    if central_platform:
+        allowed_admins.update(str(x).strip() for x in central_platform.admin_ids if str(x).strip())
+    return allowed_admins
+
+
+def is_command_enabled_for_bot(bot_cfg: BotChannelConfig | None, cmd: str) -> bool:
+    if cmd in {"/start", "/help", "/admin_status", "/admin_pending"}:
+        return True
+    if not bot_cfg or not isinstance(bot_cfg.commands_config, list):
+        return True
+    for item in bot_cfg.commands_config:
+        if isinstance(item, dict) and str(item.get("command") or "").strip().lower() == cmd:
+            return bool(item.get("enabled", True))
+    return True
+
+
+def execute_bot_menu_command(
+    *, platform: str, sender_id: str, command: str, query_text: str = ""
+) -> dict[str, Any]:
+    """
+    Read-only bot command handler:
+    - Handles /start, /help, /latest, /sale, /rent, /search, /contact, /about.
+    - Customer commands strictly read active public listings & public contact info (ZERO lead saving / AI chat).
+    - Admin commands allowed ONLY if sender_id is in allowed_admin_ids / TELEGRAM_ADMIN_IDS / RUBIKA_ADMIN_IDS.
+    """
+    if platform not in PLATFORM_CAPABILITIES:
+        raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
+
+    raw_cmd = (command or "/latest").strip().split()[0].lower()
+    if "@" in raw_cmd and raw_cmd.startswith("/"):
+        raw_cmd = raw_cmd.split("@", 1)[0]
+    cmd = raw_cmd
+
+    bot_cfg = BotChannelConfig.objects.filter(platform=platform).first()
+    central_cfg = load_central_config()
+    central_platform = getattr(central_cfg, platform, None)
+
+    allowed_admins = get_allowed_admin_ids_for_platform(platform, bot_cfg)
+    is_admin = str(sender_id).strip() in allowed_admins
+
+    if cmd.startswith("/admin"):
+        if not is_admin:
+            return {
+                "authorized": False,
+                "command": cmd,
+                "message": "شناسه شما مجوز دسترسی به منوی مدیریت ربات را ندارد.",
+            }
+        if cmd == "/admin_pending":
+            pending_count = Property.objects.filter(status=Property.Status.PENDING_DELETION).count()
+            return {
+                "authorized": True,
+                "command": cmd,
+                "menu": ADMIN_BOT_MENU,
+                "pending_deletion_count": pending_count,
+                "message": f"تعداد آگهی های در انتظار حذف: {pending_count}",
+            }
+        active_count = Property.objects.filter(status=Property.Status.ACTIVE).count()
+        token_ok = bool(central_platform and not is_placeholder_value(central_platform.token_or_secret))
+        effective_ttl = max(
+            central_cfg.bot_heartbeat_ttl_seconds,
+            central_cfg.bot_long_poll_timeout_seconds * 2 + 15,
+        )
+        eval_info = (
+            evaluate_config_model(bot_cfg, central_platform, effective_ttl)
+            if bot_cfg and central_platform
+            else {"connection_status": "disconnected", "status_reason": ""}
+        )
+        return {
+            "authorized": True,
+            "command": cmd,
+            "menu": ADMIN_BOT_MENU,
+            "active_properties": active_count,
+            "token_configured": token_ok,
+            "connection_status": eval_info["connection_status"],
+            "message": (
+                f"وضعیت سرویس ربات: {eval_info['connection_status']}\n"
+                f"تعداد املاک فعال: {active_count}\n"
+                f"تنظیم توکن: {'بله' if token_ok else 'خیر'}"
+            ),
+        }
+
+    if not is_command_enabled_for_bot(bot_cfg, cmd):
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "disabled": True,
+            "message": "این دستور در تنظیمات پنل مدیریت ربات به صورت موقت غیرفعال شده است.",
+        }
+
+    if cmd in {"/start", "/help", "/menu"}:
+        s = SiteSettings.objects.filter(singleton_key="default").first()
+        brand_name = s.brand_name if s else central_cfg.brand_name
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "welcome": True,
+            "is_admin": is_admin,
+            "message": format_welcome_message(
+                brand_name=brand_name,
+                public_site_url=central_cfg.public_site_url,
+                is_admin=is_admin,
+            ),
+        }
+
+    if cmd == "/contact":
+        s = SiteSettings.objects.filter(singleton_key="default").first()
+        contact_data = {
+            "brand_name": s.brand_name if s else central_cfg.brand_name,
+            "main_phone": s.main_phone if s else central_cfg.office_main_phone,
+            "support_phone": s.support_phone if s else central_cfg.office_support_phone,
+            "office_address": s.office_address if s else central_cfg.office_address,
+            "working_hours": s.working_hours if s else central_cfg.office_working_hours,
+        }
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "contact": contact_data,
+            "message": format_contact_message(contact_data),
+        }
+
+    if cmd == "/about":
+        h = HomepageConfig.objects.filter(singleton_key="default").first()
+        about_data = {
+            "heading": h.about_heading if h else "درباره املاک کاشانه",
+            "summary": h.about_summary if h else "",
+        }
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "about": about_data,
+            "message": format_about_message(about_data),
+        }
+
+    if cmd == "/search" and not query_text.strip():
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "needs_query": True,
+            "count": 0,
+            "items": [],
+            "message": (
+                "برای جستجوی ملک، دستور /search را همراه با نام محله، نوع ملک یا کد فایل ارسال کنید.\n"
+                "مثال:\n"
+                "/search ولیعصر\n"
+                "/search APT-1001\n\n"
+                "یا می توانید مستقیما نام محله یا عنوان مورد نظر را بنویسید."
+            ),
+        }
+
+    qs = (
+        Property.objects.filter(
+            status=Property.Status.ACTIVE,
+            city__province__name=DEFAULT_PROVINCE,
+            city__is_active=True,
+        )
+        .select_related("category", "city", "city__province", "district")
+        .prefetch_related("dynamic_values__field", "dynamic_values__selected_option", "media_items")
+        .order_by("-created_at")
+    )
+    if cmd == "/sale":
+        qs = qs.filter(deal_type__in=["sale", "presale"])
+    elif cmd == "/rent":
+        qs = qs.filter(deal_type__in=["rent", "mortgage"])
+    elif cmd == "/search" and query_text.strip():
+        q = query_text.strip()
+        qs = qs.filter(
+            Q(title__icontains=q)
+            | Q(code__icontains=q)
+            | Q(district__name__icontains=q)
+            | Q(city__name__icontains=q)
+            | Q(public_location_label__icontains=q)
+            | Q(category__title_fa__icontains=q)
+        )
+
+    items = PropertyPublicSerializer(qs[:5], many=True).data
+    formatted = [
+        format_property_caption(
+            platform=platform,
+            property_data=item,
+            include_price=bot_cfg.include_price_in_caption if bot_cfg else True,
+            public_site_url=central_cfg.public_site_url,
+        )
+        for item in items
+    ]
+    return {"command": cmd, "menu": CUSTOMER_BOT_MENU, "count": len(items), "items": formatted}
+
+
+def check_bot_platform_connection(*, platform: str, actor_label: str = "admin") -> dict[str, Any]:
+    """
+    Execute a live platform API check (getMe), update last_successful_api_at or error fields,
+    and evaluate HONEST runtime connection status (API ok without active listener -> disconnected).
+    """
+    if platform not in PLATFORM_CAPABILITIES:
+        raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
+
+    bot_cfg, _ = BotChannelConfig.objects.get_or_create(
+        platform=platform, defaults={"name": f"ربات {platform}"}
+    )
+    central_cfg = load_central_config()
+    central_platform = getattr(central_cfg, platform)
+    adapter = get_adapter_for_platform(platform)
+    now = timezone.now()
+
+    api_reachable = False
+    bot_info: dict[str, Any] = {}
+    error_message = ""
+
+    try:
+        bot_info = adapter.check_connection()
+        api_reachable = True
+        bot_cfg.last_successful_api_at = now
+        bot_cfg.last_error_message = ""
+        if bot_info.get("username"):
+            bot_cfg.bot_username = str(bot_info["username"])[:120]
+        bot_cfg.last_report = (
+            f"بررسی مستقیم API موفق بود ({bot_cfg.bot_username or platform})."
+        )
+    except BotAdapterError as exc:
+        error_message = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+        bot_cfg.connection_status = BotChannelConfig.ConnectionStatus.ERROR
+        bot_cfg.last_error_at = now
+        bot_cfg.last_error_message = error_message
+        bot_cfg.last_report = error_message
+
+    effective_ttl = max(
+        central_cfg.bot_heartbeat_ttl_seconds,
+        central_cfg.bot_long_poll_timeout_seconds * 2 + 15,
+    )
+    evaluated = evaluate_config_model(
+        bot_cfg, central_platform, effective_ttl
+    )
+    bot_cfg.connection_status = evaluated["connection_status"]
+    bot_cfg.save(
+        update_fields=[
+            "connection_status",
+            "bot_username",
+            "last_successful_api_at",
+            "last_error_at",
+            "last_error_message",
+            "last_report",
+            "updated_at",
+        ]
+    )
+
+    AuditLog.objects.create(
+        level=AuditLog.Level.INFO if api_reachable else AuditLog.Level.WARNING,
+        module="bots",
+        actor_type="admin",
+        actor_label=actor_label,
+        action=f"بررسی وضعیت اتصال ربات {platform}",
+        details=f"api_reachable={api_reachable}; effective_status={evaluated['connection_status']}",
+    )
+
+    return {
+        "platform": platform,
+        "api_reachable": api_reachable,
+        "listener_active": evaluated["listener_active"],
+        "connection_status": evaluated["connection_status"],
+        "status_reason": evaluated["status_reason"],
+        "bot_username": bot_cfg.bot_username,
+        "webhook_url": bot_info.get("webhook_url", ""),
+        "error": error_message,
+        "checked_at": now.isoformat(),
+    }

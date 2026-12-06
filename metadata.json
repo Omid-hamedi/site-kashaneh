@@ -1,0 +1,6 @@
+{
+  "name": "کاشانه | سامانه تخصصی املاک و مستغلات",
+  "description": "پلتفرم جامع خرید، فروش، رهن و اجاره املاک مسکونی، ویلایی و تجاری با جستجوی پیشرفته و پنل مدیریت یکپارچه کاشانه.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

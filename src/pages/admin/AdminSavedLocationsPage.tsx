@@ -1,0 +1,560 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  MapPin,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { AdminLayout } from '../../components/admin/AdminLayout';
+import {
+  InteractiveLocationMap,
+  TABRIZ_DEFAULT_CENTER,
+} from '../../components/property/InteractiveLocationMap';
+import { SeoHead } from '../../components/seo/SeoHead';
+import { Button } from '../../components/ui/Button';
+import { Dialog } from '../../components/ui/Dialog';
+import { Input, Textarea } from '../../components/ui/FormControls';
+import { EmptyState, ErrorState, TableSkeleton } from '../../components/ui/StateViews';
+import { useToast } from '../../contexts/ToastContext';
+import { formatDateFa, toPersianDigits } from '../../lib/formatters';
+import { cn } from '../../lib/utils';
+import { kashanehApi } from '../../services/kashanehApi';
+import type { SavedLocationItem } from '../../types/kashaneh';
+
+export function AdminSavedLocationsPage() {
+  const { showToast } = useToast();
+
+  const [locations, setLocations] = useState<SavedLocationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  // Form & Map Editor State (always manual submit; never auto-saved on search)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [focusLabel, setFocusLabel] = useState<string | undefined>(undefined);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  // Delete Confirmation Modal
+  const [deleteTarget, setDeleteTarget] = useState<SavedLocationItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadLocations = useCallback(async (query = '') => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const items = await kashanehApi.listAdminSavedLocations(query);
+      setLocations(items);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : 'خطا در دریافت فهرست مکان های ذخیره شده.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadLocations(searchTerm);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm, loadLocations]);
+
+  const parsedLat = Number(latInput);
+  const parsedLng = Number(lngInput);
+  const hasValidCoords =
+    latInput.trim() !== '' &&
+    lngInput.trim() !== '' &&
+    Number.isFinite(parsedLat) &&
+    Number.isFinite(parsedLng) &&
+    parsedLat >= -90 &&
+    parsedLat <= 90 &&
+    parsedLng >= -180 &&
+    parsedLng <= 180;
+
+  const resetForm = () => {
+    setEditingId(null);
+    setFocusedId(null);
+    setFocusLabel(undefined);
+    setName('');
+    setDescription('');
+    setLatInput('');
+    setLngInput('');
+    setFormErrors({});
+  };
+
+  const handleFocusOnMap = (item: SavedLocationItem) => {
+    setFocusedId(item.id);
+    setFocusLabel(`نمایش روی نقشه: ${item.name}`);
+    setLatInput(item.latitude.toFixed(6));
+    setLngInput(item.longitude.toFixed(6));
+    setFormErrors({});
+    if (editingId && editingId !== item.id) {
+      setEditingId(null);
+    }
+  };
+
+  const handleStartEdit = (item: SavedLocationItem) => {
+    setEditingId(item.id);
+    setFocusedId(item.id);
+    setFocusLabel(`در حال ویرایش: ${item.name}`);
+    setName(item.name);
+    setDescription(item.description || '');
+    setLatInput(item.latitude.toFixed(6));
+    setLngInput(item.longitude.toFixed(6));
+    setFormErrors({});
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    const cleanName = name.trim();
+    if (!cleanName) {
+      errs.name = 'وارد کردن نام مکان الزامی است.';
+    } else if (cleanName.length > 160) {
+      errs.name = 'نام مکان نباید بیش از ۱۶۰ کاراکتر باشد.';
+    }
+
+    if (!latInput.trim() || !lngInput.trim()) {
+      errs.coords = 'لطفا نقطه مورد نظر را روی نقشه نشان انتخاب کنید یا مختصات معتبر وارد نمایید.';
+    } else if (!hasValidCoords) {
+      errs.coords = 'عرض جغرافیایی باید بین ۹۰- تا ۹۰ و طول جغرافیایی بین ۱۸۰- تا ۱۸۰ باشد.';
+    }
+
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSaving(true);
+    try {
+      if (editingId) {
+        const updated = await kashanehApi.updateAdminSavedLocation(editingId, {
+          name: cleanName,
+          latitude: parsedLat,
+          longitude: parsedLng,
+          description: description.trim(),
+        });
+        setLocations((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setFocusedId(updated.id);
+        setFocusLabel(`بروزرسانی شد: ${updated.name}`);
+        showToast('مکان ذخیره شده بروزرسانی شد', updated.name, 'success');
+      } else {
+        const created = await kashanehApi.createAdminSavedLocation({
+          name: cleanName,
+          latitude: parsedLat,
+          longitude: parsedLng,
+          description: description.trim(),
+        });
+        setLocations((prev) => [created, ...prev]);
+        setFocusedId(created.id);
+        setFocusLabel(`ثبت شد: ${created.name}`);
+        showToast('مکان جدید ذخیره شد', created.name, 'success');
+        setName('');
+        setDescription('');
+      }
+      setEditingId(null);
+    } catch (err) {
+      showToast(
+        'خطا در ذخیره مکان',
+        err instanceof Error ? err.message : 'عملیات ذخیره سازی ناموفق بود.',
+        'error'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await kashanehApi.deleteAdminSavedLocation(deleteTarget.id);
+      setLocations((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+      if (editingId === deleteTarget.id || focusedId === deleteTarget.id) {
+        resetForm();
+      }
+      showToast(
+        'مکان ذخیره شده حذف شد',
+        `مکان «${deleteTarget.name}» حذف شد و هیچ تغییری در موقعیت املاک ایجاد نشد.`,
+        'success'
+      );
+      setDeleteTarget(null);
+    } catch (err) {
+      showToast(
+        'خطا در حذف مکان',
+        err instanceof Error ? err.message : 'امکان حذف این مکان وجود ندارد.',
+        'error'
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <AdminLayout
+      title="مدیریت مکان های ذخیره شده"
+      breadcrumb="مکان های ذخیره شده"
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            resetForm();
+            void loadLocations(searchTerm);
+          }}
+        >
+          <RefreshCw className="h-4 w-4" />
+          بروزرسانی فهرست
+        </Button>
+      }
+    >
+      <SeoHead
+        title="مدیریت مکان های ذخیره شده | پنل مدیریت کاشانه"
+        description="جستجو روی نقشه نشان و مدیریت مکان های منتخب و پرکاربرد مدیران به صورت مستقل از موقعیت آگهی های املاک."
+      />
+
+      <div className="mx-auto max-w-7xl space-y-6">
+        <div className="flex items-start gap-3 rounded-2xl border border-[#C59B27]/40 bg-[#C59B27]/10 px-4 py-3.5 text-xs leading-6 text-[#0B1F3A] dark:text-[#E2C265]">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#C59B27]" />
+          <div>
+            <p className="font-bold">
+              ذخیره سازی مستقل از پرونده املاک
+            </p>
+            <p className="mt-0.5 text-slate-700 dark:text-slate-300">
+              مکان های ذخیره شده در این بخش برای علامت گذاری نقاط مرجع، دفاتر، پروژه ها و محدوده های پرکاربرد مدیران نگهداری می شوند و ویرایش یا حذف آن ها هیچ تاثیری بر مختصات املاک ثبت شده ندارد.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Map & Create/Edit Form */}
+          <div className="space-y-5 lg:col-span-7">
+            <InteractiveLocationMap
+              city="تبریز"
+              district={editingId ? 'ویرایش مکان ذخیره شده' : 'ثبت مکان جدید'}
+              focusLabel={focusLabel}
+              approximateMode={false}
+              pickerMode={true}
+              searchable={true}
+              mapHeightClass="h-72 sm:h-80 md:h-96"
+              coordinates={hasValidCoords ? { lat: parsedLat, lng: parsedLng } : null}
+              locationSelected={hasValidCoords}
+              onPickCoordinates={(coords) => {
+                setLatInput(coords.lat.toFixed(6));
+                setLngInput(coords.lng.toFixed(6));
+                setFormErrors((prev) => {
+                  const next = { ...prev };
+                  delete next.coords;
+                  return next;
+                });
+              }}
+              onClearLocation={() => {
+                setLatInput('');
+                setLngInput('');
+                setFocusLabel(undefined);
+              }}
+              onSelectSearchResult={(item) => {
+                if (!name.trim()) {
+                  setName(item.title);
+                }
+                if (!description.trim() && item.address) {
+                  setDescription(item.address);
+                }
+                setFocusLabel(`نقطه جستجو: ${item.title}`);
+              }}
+              onReverseAddressResolved={(res) => {
+                if (!name.trim()) {
+                  setName(res.neighbourhood || res.routeName || res.city || 'مکان منتخب');
+                }
+                if (res.formattedAddress) {
+                  setDescription(res.formattedAddress);
+                }
+                showToast(
+                  'نشانی از نقشه نشان دریافت شد',
+                  res.formattedAddress || 'نشانی متنی در توضیحات درج شد.',
+                  'success'
+                );
+              }}
+            />
+
+            <form
+              onSubmit={handleSubmit}
+              noValidate
+              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#0B172A]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <MapPin className="h-4 w-4 text-[#C59B27]" />
+                  <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+                    {editingId ? 'ویرایش مکان ذخیره شده' : 'افزودن مکان جدید به فهرست'}
+                  </h2>
+                </div>
+                {(editingId || hasValidCoords || name || description) && (
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-500 hover:text-[#0B1F3A] dark:text-slate-400 dark:hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    پاک کردن فرم
+                  </button>
+                )}
+              </div>
+
+              <Input
+                label="نام مکان *"
+                placeholder="مثال: دفتر مرکزی کاشانه، تقاطع فلکه همافر یا پروژه برج سهند"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setFormErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.name;
+                    return next;
+                  });
+                }}
+                error={formErrors.name}
+              />
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="عرض جغرافیایی (Latitude) *"
+                  type="number"
+                  step="0.000001"
+                  dir="ltr"
+                  placeholder={TABRIZ_DEFAULT_CENTER.lat.toFixed(6)}
+                  value={latInput}
+                  onChange={(e) => setLatInput(e.target.value)}
+                />
+                <Input
+                  label="طول جغرافیایی (Longitude) *"
+                  type="number"
+                  step="0.000001"
+                  dir="ltr"
+                  placeholder={TABRIZ_DEFAULT_CENTER.lng.toFixed(6)}
+                  value={lngInput}
+                  onChange={(e) => setLngInput(e.target.value)}
+                />
+              </div>
+
+              {formErrors.coords && (
+                <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {formErrors.coords}
+                </p>
+              )}
+
+              <Textarea
+                label="توضیحات یا آدرس یادداشت (اختیاری)"
+                rows={3}
+                placeholder="توضیحات تکمیلی، مسیر دسترسی یا یادداشت مدیریتی درباره این مکان..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                {editingId && (
+                  <Button type="button" variant="outline" onClick={resetForm}>
+                    انصراف از ویرایش
+                  </Button>
+                )}
+                <Button type="submit" variant="gold" isLoading={saving} disabled={saving}>
+                  {editingId ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                  {editingId ? 'ذخیره تغییرات مکان' : 'ذخیره مکان در سیستم'}
+                </Button>
+              </div>
+            </form>
+          </div>
+
+          {/* Saved Locations Directory */}
+          <div className="lg:col-span-5">
+            <div className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+              <div className="space-y-3 border-b border-slate-200 p-5 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+                    فهرست مکان های ذخیره شده
+                  </h2>
+                  <span className="rounded-lg bg-[#0B1F3A]/10 px-2.5 py-1 text-xs font-bold text-[#0B1F3A] tabular-nums dark:bg-[#C59B27]/20 dark:text-[#E2C265]">
+                    {toPersianDigits(locations.length)} مورد
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="جستجو در نام یا توضیحات مکان های ذخیره شده..."
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100 dark:focus:border-[#C59B27]"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      aria-label="پاک کردن جستجو"
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+                {loading && <TableSkeleton rows={4} />}
+
+                {!loading && loadError && (
+                  <ErrorState description={loadError} onRetry={() => void loadLocations(searchTerm)} />
+                )}
+
+                {!loading && !loadError && locations.length === 0 && (
+                  <EmptyState
+                    title={searchTerm.trim() ? 'مکانی با این جستجو یافت نشد' : 'هنوز مکانی ذخیره نشده است'}
+                    description={
+                      searchTerm.trim()
+                        ? 'عبارت جستجو را تغییر دهید یا پاک کنید.'
+                        : 'با جستجو روی نقشه نشان یا کلیک روی نقشه سمت راست، اولین مکان مرجع خود را ذخیره کنید.'
+                    }
+                  />
+                )}
+
+                {!loading &&
+                  !loadError &&
+                  locations.map((item) => {
+                    const isFocused = focusedId === item.id;
+                    const isEditingItem = editingId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={cn(
+                          'rounded-2xl border p-4 transition-colors',
+                          isEditingItem
+                            ? 'border-[#C59B27] bg-[#C59B27]/10'
+                            : isFocused
+                              ? 'border-[#0B1F3A] bg-slate-50 dark:border-[#C59B27]/70 dark:bg-[#11223D]'
+                              : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#060F1D]'
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="truncate text-sm font-bold text-[#0B1F3A] dark:text-white">
+                              {item.name}
+                            </h3>
+                            <p
+                              dir="ltr"
+                              className="mt-1 inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-300"
+                            >
+                              {toPersianDigits(item.latitude.toFixed(6))},{' '}
+                              {toPersianDigits(item.longitude.toFixed(6))}
+                            </p>
+                          </div>
+                          {isFocused && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              فعال روی نقشه
+                            </span>
+                          )}
+                        </div>
+
+                        {item.description && (
+                          <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
+                            {item.description}
+                          </p>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                          <span className="tabular-nums">
+                            ثبت: {formatDateFa(item.createdAt)}
+                            {item.createdByUsername ? ` (${item.createdByUsername})` : ''}
+                          </span>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleFocusOnMap(item)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] transition hover:border-[#0B1F3A] dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-200 dark:hover:border-[#C59B27]"
+                            >
+                              <Eye className="h-3 w-3" />
+                              مشاهده روی نقشه
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(item)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#C59B27]/40 bg-[#C59B27]/10 px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] transition hover:bg-[#C59B27]/20 dark:text-[#E2C265]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              ویرایش
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              حذف
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        title="تایید حذف مکان ذخیره شده"
+        description={
+          deleteTarget
+            ? `آیا از حذف مکان «${deleteTarget.name}» اطمینان دارید؟`
+            : undefined
+        }
+      >
+        <div className="space-y-4">
+          <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+            حذف این مکان فقط از فهرست مکان های ذخیره شده انجام می شود و هیچ تاثیری بر موقعیت جغرافیایی یا اطلاعات آگهی های املاک ثبت شده نخواهد گذاشت.
+          </p>
+          <div className="flex justify-end gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+            >
+              انصراف
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              isLoading={deleting}
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              <Trash2 className="h-4 w-4" />
+              تایید و حذف نهایی
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </AdminLayout>
+  );
+}

@@ -1,0 +1,124 @@
+================================================================================
+راهنمای کامل پیکربندی مرکزی و متغیرهای محیطی Backend سامانه املاک کاشانه
+================================================================================
+
+هشدار امنیتی:
+- تمامی کلیدها و توکن ها فقط باید در فایل `.env` قرار بگیرند.
+- فایل `.env` در `.gitignore` مسدود شده و هرگز نباید وارد Git شود.
+- در فایل `.env.example` تنها مقادیر راهنما (Placeholder با پیشوند `CHANGE_ME`) قرار دارند.
+- در تنظیمات تولید (`config.settings.prod`) وجود هر مقدار Placeholder باعث توقف خودکار سرور می شود (`ImproperlyConfigured`).
+
+۱. تنظیمات هسته Django و امنیت HTTP
+--------------------------------------------------------------------------------
+- DJANGO_ENV: محیط اجرا (`development` یا `production`).
+- DJANGO_SETTINGS_MODULE: ماژول تنظیمات فعال (`config.settings.dev` یا `config.settings.prod`).
+- DJANGO_SECRET_KEY: کلید رمزنگاری اصلی Django (حداقل ۵۰ کاراکتر تصادفی در تولید).
+- DJANGO_DEBUG: در محیط تولید باید حتما `false` باشد (در `prod.py` به صورت اجباری `False` است).
+- DJANGO_SECURE_SSL_REDIRECT: هدایت اجباری HTTP به HTTPS در تولید (پیش فرض `true`؛ مسیر `/api/v1/health/` برای Healthcheck داخلی داکر مستثنی است).
+- DJANGO_ALLOWED_HOSTS: فهرست دامنه های مجاز جداشده با ویرگول.
+- DJANGO_CSRF_TRUSTED_ORIGINS: دامنه های مجاز برای CSRF (مانند آدرس فرانت اند).
+- DJANGO_CORS_ALLOWED_ORIGINS: دامنه های مجاز برای ارسال درخواست CORS از فرانت اند.
+- PUBLIC_SITE_URL: آدرس عمومی وب سایت فرانت اند (استفاده در Sitemap و لینک خروجی ربات ها).
+- BACKEND_PUBLIC_URL: آدرس عمومی API سمت سرور.
+
+۲. پایگاه داده PostgreSQL (تک دیتابیس)
+--------------------------------------------------------------------------------
+- POSTGRES_DB: نام پایگاه داده واحد PostgreSQL.
+- POSTGRES_USER: نام کاربری پایگاه داده.
+- POSTGRES_PASSWORD: رمز عبور قوی پایگاه داده.
+- POSTGRES_HOST: نام میزبان سرویس دیتابیس (در Docker مقدار `db`).
+- POSTGRES_PORT: پورت استاندارد PostgreSQL (پیش فرض `5432`).
+- DATABASE_URL: رشته اتصال کامل دیتابیس در صورت نیاز ابزارهای استقرار.
+
+۳. Redis و Celery
+--------------------------------------------------------------------------------
+- REDIS_URL: آدرس Redis برای کش بازه های پویا، مکان های فعال، قفل OTP و Rate Limit.
+- CELERY_BROKER_URL: آدرس صف پیام Celery روی Redis.
+- CELERY_RESULT_BACKEND: آدرس ذخیره نتایج taskهای Celery.
+- CELERY_TIMEZONE: منطقه زمانی اجرای taskهای زمان بندی شده (`Asia/Tehran`).
+
+۴. احراز هویت، JWT، OTP و امنیت مدیران
+--------------------------------------------------------------------------------
+- JWT_SIGNING_KEY: کلید امضای توکن های JWT (متمایز از `DJANGO_SECRET_KEY`).
+- JWT_ACCESS_MINUTES: مدت اعتبار توکن دسترسی کاربر عادی (دقیقه).
+- JWT_REFRESH_DAYS: مدت اعتبار توکن بازآوری نشست (روز).
+- ADMIN_JWT_ACCESS_MINUTES: مدت اعتبار توکن دسترسی مدیران (کوتاه تر و امن تر).
+- TOTP_ENCRYPTION_KEY: کلید ۳۲ بایتی Fernet برای رمزنگاری secret مربوط به TOTP مدیران.
+- OTP_EXPIRY_SECONDS: مدت اعتبار کد پیامکی OTP (ثانیه).
+- OTP_RESEND_COOLDOWN_SECONDS: حداقل فاصله بین دو درخواست ارسال OTP (ثانیه).
+- OTP_MAX_ATTEMPTS: حداکثر تلاش مجاز برای هر کد OTP.
+- ADMIN_LOGIN_MAX_ATTEMPTS: سقف تلاش ناموفق ورود مدیر پیش از قفل موقت.
+- ADMIN_LOCKOUT_SECONDS: مدت قفل شدن موقت پس از تلاش های ناموفق.
+- MAX_ADMIN_ACCOUNTS: سقف مجاز تعداد حساب مدیر مستقل (پیش فرض ۱۰۰).
+
+۵. درگاه پیامک (SMS / OTP)
+--------------------------------------------------------------------------------
+- SMS_PROVIDER: نام ارائه دهنده پیامک (در توسعه `console` برای عدم ارسال واقعی).
+- SMS_API_URL: آدرس وب سرویس درگاه پیامک.
+- SMS_API_KEY: کلید دسترسی درگاه پیامک (در پنل مدیریت ماسک می شود).
+- SMS_SENDER_NUMBER: سرشماره ارسال پیامک.
+- SMS_OTP_TEMPLATE_ID: شناسه الگوی پیامک تایید کد یکبارمصرف.
+
+۶. ایمیل (اختیاری)
+--------------------------------------------------------------------------------
+- EMAIL_BACKEND: بک اند ارسال ایمیل در Django.
+- EMAIL_HOST / EMAIL_PORT / EMAIL_USE_TLS: مشخصات سرور SMTP.
+- EMAIL_HOST_USER / EMAIL_HOST_PASSWORD: اعتبارنامه SMTP.
+- DEFAULT_FROM_EMAIL: آدرس فرستنده پیش فرض.
+
+۷. مدیریت رسانه و فضای ذخیره سازی
+--------------------------------------------------------------------------------
+- MEDIA_ROOT: مسیر ذخیره فایل های رسانه عمومی در صورت نیاز.
+- PRIVATE_MEDIA_ROOT: مسیر امن و ایزوله فایل های اصلی، بهینه و ویدئوها با نام تصادفی (سرو از طریق View کنترل دسترسی و یا `X-Accel-Redirect`).
+- STATIC_ROOT: مسیر فایل های استاتیک جمع آوری شده.
+- MAX_IMAGES_PER_PROPERTY: سقف سخت تعداد تصویر هر ملک (حداکثر ۳۰).
+- DEFAULT_MAX_VIDEO_SIZE_MB: سقف حجم هر ویدئو به مگابایت (پیش فرض ۱۰۰، قابل تغییر در پنل تا ۵۰۰).
+- ALLOWED_IMAGE_EXTENSIONS: پسوندهای مجاز تصویر (`jpg,jpeg,png,webp`).
+- ALLOWED_VIDEO_EXTENSIONS: پسوندهای مجاز ویدئو (`mp4,webm`).
+- USE_X_ACCEL_REDIRECT: فعال سازی سرو فایل خصوصی از طریق Nginx `X-Accel-Redirect`.
+- STORAGE_QUOTA_MB: سهمیه پیش فرض فضای ذخیره سازی.
+
+۸. پیش فرض های دامنه و موقعیت (آذربایجان شرقی / تبریز)
+--------------------------------------------------------------------------------
+- BRAND_NAME: نام تجاری مجموعه (پیش فرض `املاک کاشانه`).
+- OFFICE_PROVINCE: استان فعالیت سامانه (`آذربایجان شرقی`).
+- DEFAULT_CITY: شهر پیش فرض سامانه (`تبریز`).
+- OFFICE_MAIN_PHONE / OFFICE_SUPPORT_PHONE: شماره تماس های عمومی قابل تغییر از پنل.
+- OFFICE_ADDRESS / OFFICE_WORKING_HOURS: نشانی و ساعات کاری دفتر.
+
+۹. نقشه
+--------------------------------------------------------------------------------
+- MAP_PROVIDER: ارائه دهنده نقشه (`osm` یا کلید اختصاصی).
+- MAP_API_KEY: کلید API نقشه (در پنل مدیریت ماسک می شود).
+- DEFAULT_MAP_CENTER_LAT / DEFAULT_MAP_CENTER_LNG / DEFAULT_MAP_ZOOM: مرکز پیش فرض تبریز.
+
+۱۰. ربات های تلگرام و روبیکا
+--------------------------------------------------------------------------------
+- BOTS_INTERNAL_SECRET: کلید احراز هویت داخلی در هدر `X-Kashaneh-Bot-Secret` بین سرویس ربات ها و هسته سایت.
+- TELEGRAM_BOT_ENABLED / TELEGRAM_BOT_TOKEN / TELEGRAM_DEFAULT_CHAT_ID / TELEGRAM_ADMIN_IDS
+- RUBIKA_BOT_ENABLED / RUBIKA_BOT_TOKEN / RUBIKA_DEFAULT_TARGET_ID / RUBIKA_ADMIN_IDS
+- BOT_POLLING_INTERVAL_SECONDS: فاصله زمانی بین چرخه های polling یا بازیابی در صورت خطای موقت (پیش فرض ۲ ثانیه).
+- BOT_LONG_POLL_TIMEOUT_SECONDS: زمان انتظار هر درخواست Long Polling تلگرام `getUpdates` (پیش فرض ۲۵ ثانیه).
+- BOT_HEARTBEAT_TTL_SECONDS: حداکثر سن مجاز Heartbeat برای تایید وضعیت واقعی `متصل` (پیش فرض ۶۰ ثانیه).
+- BOT_HEARTBEAT_INTERVAL_SECONDS: فاصله زمانی ثبت Heartbeat توسط سرویس های `telegram_bot` و `rubika_bot` (پیش فرض ۱۵ ثانیه).
+- سرویس های مستقل داکر: `telegram_bot` (`python manage.py run_telegram_bot`) و `rubika_bot` (`python manage.py run_rubika_bot`) با سیاست `restart: unless-stopped` و قفل یکتا برای جلوگیری از اجرای همزمان چند Poller.
+
+۱۱. کمیسیون، حذف زمان بندی شده و بکاپ رمزنگاری شده
+--------------------------------------------------------------------------------
+- COMMISSION_SALE_PERCENT: درصد پایه کمیسیون فروش و پیش خرید.
+- COMMISSION_RENT_MONTH_FACTOR: ضریب ماهانه کمیسیون رهن و اجاره.
+- COMMISSION_TAX_PERCENT: درصد مالیات بر ارزش افزوده کارمزد.
+- PENDING_DELETION_HOURS: مهلت نگهداری وضعیت در انتظار حذف پیش از حذف دائمی (۲۴ ساعت).
+- BACKUP_ENCRYPTION_KEY: کلید رمزنگاری AES-256 (حداقل ۱۶ کاراکتر در اسکریپت `scripts/backup_postgres.sh`). در محیط `production` وجود کلید واقعی اجباری است.
+- BACKUP_RETENTION_DAYS: تعداد روزهای نگهداری فایل های بکاپ دیتابیس (پیش فرض ۱۴ روز).
+- BACKUP_DIR: مسیر نگهداری فایل های پشتیبان (پیش فرض `/var/backups/kashaneh`).
+
+۱۲. چت بات هوشمند (AI Chatbot Proxy)
+--------------------------------------------------------------------------------
+- AI_CHATBOT_ENABLED: فعال یا غیرفعال بودن پیش فرض چت بات (`false` / `true`).
+- AI_CHATBOT_PROVIDER: ارائه دهنده سرویس هوش مصنوعی (`openai`, `openrouter`, `gemini`, `custom`).
+- AI_CHATBOT_BASE_URL: نشانی پایه وب سرویس سازگار با Chat Completions (باید HTTPS معتبر و غیرمحلی باشد).
+- AI_CHATBOT_API_KEY: کلید API سرویس هوش مصنوعی (در دیتابیس به صورت رمزنگاری شده نگهداری و در پنل ماسک می شود و هرگز به فرانت اند ارسال نمی شود).
+- AI_CHATBOT_MODEL: نام مدل پیش فرض هوش مصنوعی (مثلا `gpt-4o-mini`).
+- AI_CHATBOT_TIMEOUT_SECONDS: حداکثر زمان انتظار ارتباط سمت سرور با سرویس هوش مصنوعی (ثانیه).
+

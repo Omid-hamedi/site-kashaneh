@@ -1,0 +1,154 @@
+"""URL routes for public published CMS content and admin CMS management."""
+from __future__ import annotations
+
+from django.urls import path
+
+from .android_app_views import (
+    AdminAndroidAppSettingsView,
+    PublicAndroidAppInfoView,
+    PublicAndroidAppTrackView,
+    PublicAndroidBazaarRedirectView,
+    PublicAndroidDirectRedirectView,
+)
+from .chatbot_views import (
+    AdminChatbotLogsView,
+    AdminChatbotSettingsView,
+    AdminChatbotSuggestedQuestionDetailView,
+    AdminChatbotSuggestedQuestionListCreateView,
+    AdminChatbotSuggestedQuestionReorderView,
+    AdminChatbotTestConnectionView,
+    ChatbotConversationDetailView,
+    ChatbotConversationListCreateView,
+    ChatbotSendMessageView,
+    ChatbotUserConfigView,
+    PublicChatbotSuggestedQuestionsView,
+)
+from .settings_views import (
+    AdminCentralConfigMaskedView,
+    AdminCommissionConfigView,
+    AdminSeoSettingsView,
+    AdminSiteSettingsView,
+    PublicCommissionCalculateView,
+    PublicCommissionConfigView,
+    PublicRobotsTxtView,
+    PublicSitemapDataView,
+)
+from .views import (
+    AdminAboutAndContactView,
+    AdminHeroSlideCollectionView,
+    AdminHeroSlideDetailView,
+    AdminHomepageView,
+    AdminTestimonialCollectionView,
+    AdminTestimonialDetailView,
+    PublicAboutAndContactView,
+    PublicHomepageView,
+    PublicTestimonialsListView,
+)
+
+urlpatterns = [
+    path("cms/homepage/", PublicHomepageView.as_view(), name="public-cms-homepage"),
+    path("cms/testimonials/", PublicTestimonialsListView.as_view(), name="public-cms-testimonials"),
+    path("cms/about-contact/", PublicAboutAndContactView.as_view(), name="public-cms-about-contact"),
+    path("commission/config/", PublicCommissionConfigView.as_view(), name="public-commission-config"),
+    path(
+        "commission/calculate/",
+        PublicCommissionCalculateView.as_view(),
+        name="public-commission-calculate",
+    ),
+    path("seo/robots.txt", PublicRobotsTxtView.as_view(), name="public-seo-robots"),
+    path("seo/sitemap.json", PublicSitemapDataView.as_view(), name="public-seo-sitemap"),
+    path("admin/cms/homepage/", AdminHomepageView.as_view(), name="admin-cms-homepage"),
+    path(
+        "admin/cms/about-contact/",
+        AdminAboutAndContactView.as_view(),
+        name="admin-cms-about-contact",
+    ),
+    path("admin/cms/slides/", AdminHeroSlideCollectionView.as_view(), name="admin-cms-slides"),
+    path(
+        "admin/cms/slides/<uuid:slide_id>/",
+        AdminHeroSlideDetailView.as_view(),
+        name="admin-cms-slide-detail",
+    ),
+    path(
+        "admin/cms/testimonials/",
+        AdminTestimonialCollectionView.as_view(),
+        name="admin-cms-testimonials",
+    ),
+    path(
+        "admin/cms/testimonials/<uuid:testimonial_id>/",
+        AdminTestimonialDetailView.as_view(),
+        name="admin-cms-testimonial-detail",
+    ),
+    path("admin/settings/site/", AdminSiteSettingsView.as_view(), name="admin-settings-site"),
+    path("admin/settings/seo/", AdminSeoSettingsView.as_view(), name="admin-settings-seo"),
+    path(
+        "admin/settings/central/",
+        AdminCentralConfigMaskedView.as_view(),
+        name="admin-settings-central",
+    ),
+    path("admin/commission/", AdminCommissionConfigView.as_view(), name="admin-commission"),
+    path("app/android/", PublicAndroidAppInfoView.as_view(), name="public-android-app-info"),
+    path(
+        "app/android/track/",
+        PublicAndroidAppTrackView.as_view(),
+        name="public-android-app-track",
+    ),
+    path(
+        "app/android/direct/",
+        PublicAndroidDirectRedirectView.as_view(),
+        name="public-android-app-direct",
+    ),
+    path(
+        "app/android/bazaar/",
+        PublicAndroidBazaarRedirectView.as_view(),
+        name="public-android-app-bazaar",
+    ),
+    path(
+        "admin/app/android/",
+        AdminAndroidAppSettingsView.as_view(),
+        name="admin-android-app-settings",
+    ),
+    path("chatbot/config/", ChatbotUserConfigView.as_view(), name="chatbot-config"),
+    path(
+        "chatbot/conversations/",
+        ChatbotConversationListCreateView.as_view(),
+        name="chatbot-conversations",
+    ),
+    path(
+        "chatbot/conversations/<uuid:conversation_id>/",
+        ChatbotConversationDetailView.as_view(),
+        name="chatbot-conversation-detail",
+    ),
+    path("chatbot/messages/", ChatbotSendMessageView.as_view(), name="chatbot-messages"),
+    path(
+        "chatbot/suggested-questions/",
+        PublicChatbotSuggestedQuestionsView.as_view(),
+        name="chatbot-suggested-questions",
+    ),
+    path(
+        "admin/chatbot/settings/",
+        AdminChatbotSettingsView.as_view(),
+        name="admin-chatbot-settings",
+    ),
+    path(
+        "admin/chatbot/test/",
+        AdminChatbotTestConnectionView.as_view(),
+        name="admin-chatbot-test",
+    ),
+    path("admin/chatbot/logs/", AdminChatbotLogsView.as_view(), name="admin-chatbot-logs"),
+    path(
+        "admin/chatbot/suggested-questions/",
+        AdminChatbotSuggestedQuestionListCreateView.as_view(),
+        name="admin-chatbot-suggested-questions",
+    ),
+    path(
+        "admin/chatbot/suggested-questions/reorder/",
+        AdminChatbotSuggestedQuestionReorderView.as_view(),
+        name="admin-chatbot-suggested-questions-reorder",
+    ),
+    path(
+        "admin/chatbot/suggested-questions/<uuid:question_id>/",
+        AdminChatbotSuggestedQuestionDetailView.as_view(),
+        name="admin-chatbot-suggested-question-detail",
+    ),
+]

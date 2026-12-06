@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --kashaneh-navy: #0b1f3a;
+  --kashaneh-navy-soft: #13294b;
+  --kashaneh-gold: #c59b27;
+  --kashaneh-gold-soft: #d4af37;
+  --kashaneh-bg: #f8fafc;
+  --kashaneh-surface: #ffffff;
+  --kashaneh-border: #e2e8f0;
+  --kashaneh-radius-card: 1rem;
+  --kashaneh-radius-control: 0.75rem;
+}
+
+.dark {
+  --kashaneh-navy: #060f1d;
+  --kashaneh-navy-soft: #0f213d;
+  --kashaneh-gold: #d4af37;
+  --kashaneh-gold-soft: #e2c15a;
+  --kashaneh-bg: #050b16;
+  --kashaneh-surface: #0b172a;
+  --kashaneh-border: #1e293b;
+}
+
+@layer base {
+  html {
+    font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    direction: rtl;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    overflow-x: hidden;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #c59b27;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.dual-range-input::-webkit-slider-thumb {
+  pointer-events: auto;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #0b1f3a;
+  border: 2.5px solid #c59b27;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.dark .dual-range-input::-webkit-slider-thumb {
+  background: #c59b27;
+  border-color: #ffffff;
+}
+
+.dual-range-input::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #0b1f3a;
+  border: 2.5px solid #c59b27;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.dark .dual-range-input::-moz-range-thumb {
+  background: #c59b27;
+  border-color: #ffffff;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@media print {
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.leaflet-container {
+  font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+  z-index: 1;
+}
+
+.leaflet-container img,
+.leaflet-container .leaflet-tile {
+  max-width: none !important;
+  max-height: none !important;
+}

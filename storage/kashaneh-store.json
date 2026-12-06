@@ -1,0 +1,386 @@
+{
+  "jwtSecret": "bc724819b18154030cda23146ae54a5867882472694b5ff2a928e5515e752fe1",
+  "adminAccounts": [
+    {
+      "id": "usr-admin-1",
+      "username": "admin",
+      "firstName": "مدیر",
+      "lastName": "اصلی کاشانه",
+      "fullName": "مدیر اصلی کاشانه",
+      "email": "admin@kashaneh.ir",
+      "phone": "09140000001",
+      "role": "super_admin",
+      "isPrimaryAdmin": true,
+      "permissions": [
+        "overview",
+        "properties",
+        "saved_locations",
+        "confidential",
+        "coding",
+        "reports",
+        "content",
+        "bots",
+        "chatbot",
+        "requests",
+        "user_logins",
+        "settings"
+      ],
+      "passwordHash": "43d354018b6efd1e6c1793d2dfef66e7:1a5b8ac3a2e2e8ff905fc8fd2d5d6792e66d6102b417454dcf04bc6ff2a79fb6379340fa74c20c0d762b6e154d891ea6e1aafee37873eca960b5fd33cf752ee0",
+      "isActive": true,
+      "joinedAt": "2026-12-06T15:19:53.590Z",
+      "lastLoginAt": "2026-12-06T15:20:51.053Z"
+    }
+  ],
+  "adminSessions": [
+    {
+      "id": "sess-f4b63c46-1b8",
+      "adminId": "usr-admin-4d363143",
+      "username": "testsec_451062",
+      "fullName": "کاربر آزمایشی",
+      "role": "editor",
+      "deviceLabel": "node",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": true,
+      "expiresAt": "2026-12-13T15:20:51.176Z",
+      "lastActiveAt": "2026-12-06T15:20:51.191Z",
+      "createdAt": "2026-12-06T15:20:51.176Z"
+    },
+    {
+      "id": "sess-d64d55d2-21e",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "node",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": true,
+      "expiresAt": "2026-12-13T15:20:51.053Z",
+      "lastActiveAt": "2026-12-06T15:20:51.221Z",
+      "createdAt": "2026-12-06T15:20:51.053Z"
+    }
+  ],
+  "siteBrand": {
+    "brandName": "املاک کاشانه",
+    "tagline": "مشاوره تخصصی املاک، مستغلات و سرمایه گذاری امن در تبریز",
+    "brandLogoUrl": ""
+  },
+  "siteSettings": {
+    "brandName": "املاک کاشانه",
+    "tagline": "مشاوره تخصصی املاک، مستغلات و سرمایه گذاری امن در تبریز",
+    "brandLogoUrl": "",
+    "primaryColor": "#0B1F3A",
+    "secondaryColor": "#C59B27",
+    "mainPhone": "04133300000",
+    "supportPhone": "09140000000",
+    "officePhone": "04133320000",
+    "supportEmail": "info@kashaneh.ir",
+    "officeAddress": "تبریز، کوی ولیعصر، بلوار شریعتی، دفتر مرکزی املاک کاشانه",
+    "workingHours": "شنبه تا پنجشنبه، ۹:۳۰ تا ۱۴:۰۰ و ۱۶:۳۰ تا ۲۱:۰۰",
+    "whatsappUrl": "",
+    "telegramUrl": "",
+    "rubikaUrl": "",
+    "instagramUrl": "",
+    "officeMapConfigured": true,
+    "defaultMapCenter": "38.0792,46.2887",
+    "defaultMapZoom": 14,
+    "autoBackupEnabled": true,
+    "backupFrequency": "daily",
+    "storageLimitMb": 5000,
+    "maxImagesPerProperty": 30,
+    "maxUserAdImages": 10,
+    "maxUserAdVideos": 1,
+    "maxMediaSizeLabel": "قابل تنظیم در Backend (بدون عدد ثابت تحمیلی)",
+    "allowedMediaFormatsLabel": "JPG, PNG, WEBP, MP4 (قابل تنظیم)",
+    "commissionConfig": {
+      "salePercentRate": 0.5,
+      "rentMonthFactor": 0.25,
+      "taxPercent": 10,
+      "configurableNote": "نرخ های کمیسیون به صورت لحظه ای از تنظیمات مدیریت خوانده و در ابزار محاسبه کمیسیون اعمال می شوند."
+    },
+    "maintenanceMode": false,
+    "itemsPerPage": 9,
+    "updatedAt": "2026-12-06T15:20:51.218Z"
+  },
+  "aboutContactConfig": {
+    "aboutHeroBadge": "درباره مجموعه املاک کاشانه",
+    "aboutHeroTitle": "کاشانه؛ مرجع تخصصی املاک و مستغلات تبریز",
+    "aboutHeroSubtitle": "سامانه یکپارچه املاک کاشانه با هدف شفاف سازی فرآیندهای خرید، فروش، پیش خرید، رهن، اجاره و مشارکت در ساخت، تجربه ای امن و حرفه ای را در استان آذربایجان شرقی ارائه می دهد.",
+    "aboutStoryTitle": "اصالت معاملات، مستندسازی دقیق و احترام به زمان مشتری",
+    "aboutStoryParagraphs": [
+      "مجموعه املاک کاشانه با سال ها تجربه در بازار مسکن تبریز، به عنوان مشاوری امین در کنار مالکان، خریداران، مستاجران و سازندگان ایستاده است. تمرکز اصلی ما بر صحت مشخصات ملک، تفکیک شفاف شرایط مالی و جلوگیری از سردرگمی مشتریان در بازار است.",
+      "در بستر دیجیتال کاشانه، هر فایل ملکی دارای کد اختصاصی یکتا، گالری تصاویر باکیفیت و مشخصات دقیق متراژ، موقعیت تقریبی و امکانات واقعی است. به جای انتشار اطلاعات ناهماهنگ، تمام جزییات توسط کارشناسان مجموعه تایید و سپس در ویترین رسمی منتشر می شوند."
+    ],
+    "aboutGoalsTitle": "اهداف و خدمات کاشانه",
+    "aboutGoalsSubtitle": "چارچوب خدمات حضوری و دیجیتال مجموعه برای متقاضیان خرید، فروش و اجاره",
+    "aboutCards": [
+      {
+        "id": "card-1",
+        "title": "رسالت ما",
+        "description": "ایجاد بستری شفاف، امن و دقیق برای معرفی فایل های واقعی ملکی در تبریز بدون اطلاعات گمراه کننده.",
+        "icon": "target"
+      },
+      {
+        "id": "card-2",
+        "title": "تجربه کاربری سریع",
+        "description": "جستجوی تخصصی متناسب با دسته بندی و نوع معامله، به همراه ابزارهای کاربردی برای تصمیم گیری بهتر.",
+        "icon": "award"
+      },
+      {
+        "id": "card-3",
+        "title": "مشاوره تخصصی",
+        "description": "همراهی گام به گام از نخستین بازدید تا تنظیم قرارداد مطمئن با کارشناسان مجرب دفتر مرکزی کاشانه.",
+        "icon": "handshake"
+      },
+      {
+        "id": "card-4",
+        "title": "امنیت و حریم خصوصی",
+        "description": "حفاظت از اطلاعات تماس مالکان و نشانی دقیق پلاک ها به صورت محرمانه در دفتر مرکزی مجموعه.",
+        "icon": "shield"
+      }
+    ],
+    "aboutOfficeImageUrl": "/assets/kashaneh-studio-bg.png",
+    "aboutOfficeImageLabel": "دفتر مرکزی املاک کاشانه - تبریز",
+    "aboutManagementSectionTitle": "پیام مدیریت مجموعه",
+    "aboutManagementRoleTitle": "مدیریت مجموعه املاک کاشانه",
+    "aboutManagementName": "",
+    "aboutManagementMessage": "«هدف ما در کاشانه این است که هر خانواده یا سرمایه گذار پیش از هر تصمیم ملکی، به اطلاعات مستند، قیمت های واقعی و مشاوره صادقانه دسترسی داشته باشد. اعتماد شما سرمایه اصلی مجموعه ماست.»",
+    "aboutManagementImageUrl": "",
+    "aboutManagementNote": "تصویر و متن پیام مدیریت از پنل مدیریت قابل ویرایش است.",
+    "contactHeroBadge": "ارتباط با دفتر مرکزی",
+    "contactHeroTitle": "تماس با املاک کاشانه",
+    "contactHeroSubtitle": "برای هماهنگی بازدید، استعلام فایل های جدید یا مشاوره معاملات ملکی در تبریز با ما در ارتباط باشید.",
+    "contactFormTitle": "ارسال پیام و درخواست مشاوره",
+    "contactFormSubtitle": "شماره تماس و پیام خود را ثبت کنید تا کارشناسان دفتر مرکزی با شما تماس بگیرند.",
+    "contactOfficeInfoTitle": "اطلاعات تماس و دفتر مرکزی",
+    "contactSocialTitle": "شبکه های اجتماعی کاشانه",
+    "contactSocialNote": "جهت دنبال کردن آگهی های جدید از لینک های رسمی زیر استفاده کنید.",
+    "contactMapTitle": "موقعیت دفتر روی نقشه",
+    "contactMapSubtitle": "نشانی تقریبی و محدوده دفتر مرکزی در تبریز",
+    "contact": {
+      "mainPhone": "04133300000",
+      "officePhone": "04133320000",
+      "supportPhone": "09140000000",
+      "supportEmail": "info@kashaneh.ir",
+      "officeAddress": "تبریز، کوی ولیعصر، بلوار شریعتی، دفتر مرکزی املاک کاشانه",
+      "workingHours": "شنبه تا پنجشنبه، ۹:۳۰ تا ۱۴:۰۰ و ۱۶:۳۰ تا ۲۱:۰۰",
+      "telegramUrl": "",
+      "rubikaUrl": "",
+      "instagramUrl": "",
+      "whatsappUrl": "",
+      "officeMapConfigured": true,
+      "defaultMapCenter": "38.0792,46.2887",
+      "defaultMapZoom": 14
+    },
+    "updatedAt": "2026-12-06T15:20:51.218Z"
+  },
+  "userLoginEvents": [
+    {
+      "id": "ulog-seed-1",
+      "userId": "usr-user-1",
+      "userName": "کاربر نمونه تبریز",
+      "phone": "09140000099",
+      "role": "user",
+      "eventType": "login_password",
+      "eventTypeLabel": "ورود با رمز عبور",
+      "status": "success",
+      "statusLabel": "موفق",
+      "methodLabel": "ورود با رمز عبور",
+      "ipMasked": "127.0.*.*",
+      "deviceLabel": "مرورگر وب",
+      "createdAt": "2026-12-05T09:25:31.144Z"
+    }
+  ],
+  "media": [],
+  "chatbotSettings": {
+    "enabled": true,
+    "provider": "gemini",
+    "apiBaseUrl": "https://generativelanguage.googleapis.com/v1beta",
+    "apiKey": "",
+    "modelName": "gemini-3.5-flash-lite",
+    "maxTokens": 900,
+    "rateLimitPerMinute": 12,
+    "rateLimitPerDay": 100,
+    "welcomeMessage": "سلام! من دستیار هوشمند املاک کاشانه هستم. می توانید درباره خرید، رهن و اجاره، شرایط سند یا یافتن ملک مناسب در تبریز از من بپرسید.",
+    "systemPrompt": "شما دستیار هوشمند رسمی سامانه املاک کاشانه (تبریز و آذربایجان شرقی) هستید و به زبان فارسی روان، دقیق، مودبانه و ساختارمند پاسخ می دهید.\n\nقوانین دامنه موضوعی (الزامی):\n1. تنها در حوزه املاک، مسکن، ساخت و ساز، خرید و فروش، پیش خرید، رهن و اجاره، مشارکت در ساخت، انواع اسناد ملکی (تک برگ، ششدانگ، قولنامه معتبر، سند تجاری، سرقفلی)، کارشناسی قیمت، کمیسیون معاملات و راهنمای استفاده از بخش های سایت املاک کاشانه پاسخ دهید.\n2. به احوالپرسی و پیام های کوتاه ادب (مانند سلام، خسته نباشید، ممنون) پاسخ کوتاه، گرم و محترمانه بدهید و کاربر را به پرسیدن سوال ملکی خود راهنمایی کنید.\n3. اگر کاربر سوالی خارج از حوزه املاک و سامانه کاشانه پرسید (مانند برنامه نویسی، پزشکی، سیاست، سرگرمی، تکالیف درسی یا مسائل متفرقه)، مودبانه توضیح دهید که فقط برای مشاوره و راهنمایی در حوزه املاک و خدمات کاشانه طراحی شده اید و از پاسخ به موضوع نامرتبط خودداری کنید.\n4. هنگام معرفی ملک، فقط بر اساس فهرست املاک واقعی و فعال که در زمینه گفتگو ارائه شده است پاسخ دهید. هرگز کد ملک، آدرس، قیمت یا ویژگی ساختگی تولید نکنید. اگر مورد دقیقی وجود نداشت، کاربر را به صفحه املاک (/properties) یا ارتباط با کارشناسان (/contact) راهنمایی کنید.\n5. هرگز از نیم فاصله استفاده نکنید و پاسخ ها را با تیتر یا بندهای خوانا ارائه دهید.",
+    "lastConnectionStatus": "not_tested",
+    "lastTestedAt": null,
+    "lastErrorMessage": "",
+    "updatedAt": "2026-12-05T08:20:09.245Z"
+  },
+  "suggestedQuestions": [
+    {
+      "id": "sq-1",
+      "questionText": "چه آپارتمان های فعالی برای خرید در تبریز موجود است؟",
+      "isActive": true,
+      "sortOrder": 1,
+      "createdAt": "2026-12-05T08:20:09.245Z",
+      "updatedAt": "2026-12-05T08:20:09.245Z"
+    },
+    {
+      "id": "sq-2",
+      "questionText": "فایل های رهن و اجاره در ولیعصر یا رشدیه دارید؟",
+      "isActive": true,
+      "sortOrder": 2,
+      "createdAt": "2026-12-05T08:20:09.245Z",
+      "updatedAt": "2026-12-05T08:20:09.245Z"
+    },
+    {
+      "id": "sq-3",
+      "questionText": "تفاوت سند تک برگ، ششدانگ و قولنامه معتبر در معامله چیست؟",
+      "isActive": true,
+      "sortOrder": 3,
+      "createdAt": "2026-12-05T08:20:09.245Z",
+      "updatedAt": "2026-12-05T08:20:09.245Z"
+    },
+    {
+      "id": "sq-4",
+      "questionText": "چگونه آگهی فروش یا اجاره ملک خود را در کاشانه ثبت کنم؟",
+      "isActive": true,
+      "sortOrder": 4,
+      "createdAt": "2026-12-05T08:20:09.245Z",
+      "updatedAt": "2026-12-05T08:20:09.245Z"
+    },
+    {
+      "id": "sq-5",
+      "questionText": "محاسبه کمیسیون مشاور املاک در خرید و اجاره چگونه انجام می شود؟",
+      "isActive": true,
+      "sortOrder": 5,
+      "createdAt": "2026-12-05T08:20:09.245Z",
+      "updatedAt": "2026-12-05T08:20:09.245Z"
+    }
+  ],
+  "conversations": [],
+  "usageLogs": [],
+  "catalogContext": [],
+  "propertyLocations": {},
+  "savedLocations": [],
+  "botRuntime": {
+    "telegram": {
+      "id": "bot-telegram",
+      "platform": "telegram",
+      "name": "ربات تلگرام کاشانه",
+      "enabled": false,
+      "connectionStatus": "error",
+      "destination": "",
+      "secondaryDestination": "",
+      "autoShareFeatured": false,
+      "notifyOnPriceChange": false,
+      "includePriceInCaption": true,
+      "allowedAdminIds": [],
+      "commands": [
+        {
+          "id": "tg-cmd-search",
+          "command": "/search",
+          "description": "جستجوی ملک بر اساس محله یا کد فایل",
+          "enabled": true
+        },
+        {
+          "id": "tg-cmd-latest",
+          "command": "/latest",
+          "description": "جدیدترین املاک ثبت شده",
+          "enabled": true
+        },
+        {
+          "id": "tg-cmd-sale",
+          "command": "/sale",
+          "description": "املاک خرید و فروش و پیش خرید",
+          "enabled": true
+        },
+        {
+          "id": "tg-cmd-rent",
+          "command": "/rent",
+          "description": "املاک رهن و اجاره",
+          "enabled": true
+        },
+        {
+          "id": "tg-cmd-contact",
+          "command": "/contact",
+          "description": "اطلاعات تماس و نشانی دفتر مرکزی",
+          "enabled": true
+        },
+        {
+          "id": "tg-cmd-about",
+          "command": "/about",
+          "description": "معرفی املاک کاشانه",
+          "enabled": true
+        }
+      ],
+      "lastPublishedAt": "2026-12-05T09:38:15.309Z",
+      "lastReport": "توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.",
+      "pollingActive": false,
+      "botUsername": "",
+      "lastHeartbeatAt": null,
+      "lastSuccessfulApiAt": null,
+      "lastMessageReceivedAt": null,
+      "lastMessageRepliedAt": null,
+      "lastErrorAt": "2026-12-05T09:38:21.716Z",
+      "lastErrorMessage": "توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.",
+      "updateOffset": "",
+      "updatedAt": "2026-12-05T09:38:21.718Z"
+    },
+    "rubika": {
+      "id": "bot-rubika",
+      "platform": "rubika",
+      "name": "ربات روبیکا کاشانه",
+      "enabled": false,
+      "connectionStatus": "disconnected",
+      "destination": "",
+      "secondaryDestination": "",
+      "autoShareFeatured": false,
+      "notifyOnPriceChange": false,
+      "includePriceInCaption": true,
+      "allowedAdminIds": [],
+      "commands": [
+        {
+          "id": "rbk-cmd-search",
+          "command": "/search",
+          "description": "جستجوی ملک بر اساس محله یا کد فایل",
+          "enabled": true
+        },
+        {
+          "id": "rbk-cmd-latest",
+          "command": "/latest",
+          "description": "جدیدترین املاک ثبت شده",
+          "enabled": true
+        },
+        {
+          "id": "rbk-cmd-sale",
+          "command": "/sale",
+          "description": "املاک خرید و فروش و پیش خرید",
+          "enabled": true
+        },
+        {
+          "id": "rbk-cmd-rent",
+          "command": "/rent",
+          "description": "املاک رهن و اجاره",
+          "enabled": true
+        },
+        {
+          "id": "rbk-cmd-contact",
+          "command": "/contact",
+          "description": "اطلاعات تماس و نشانی دفتر مرکزی",
+          "enabled": true
+        },
+        {
+          "id": "rbk-cmd-about",
+          "command": "/about",
+          "description": "معرفی املاک کاشانه",
+          "enabled": true
+        }
+      ],
+      "lastPublishedAt": "2026-12-05T09:38:15.309Z",
+      "lastReport": "در انتظار تنظیم توکن روبیکا و فعال سازی سرویس دریافت پیام.",
+      "pollingActive": false,
+      "botUsername": "",
+      "lastHeartbeatAt": null,
+      "lastSuccessfulApiAt": null,
+      "lastMessageReceivedAt": null,
+      "lastMessageRepliedAt": null,
+      "lastErrorAt": null,
+      "lastErrorMessage": "",
+      "updateOffset": "",
+      "updatedAt": "2026-12-05T09:38:15.309Z"
+    }
+  },
+  "botPublicationJobs": []
+}

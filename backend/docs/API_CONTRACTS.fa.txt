@@ -1,0 +1,542 @@
+================================================================================
+مستندات کامل قراردادهای API (نسخه v1) سامانه املاک کاشانه
+================================================================================
+
+پیش گفتار و قواعد مشترک تمامی Endpointها
+--------------------------------------------------------------------------------
+1. پیشوند تمامی مسیرها: `/api/v1/`
+2. فرمت تبادل داده: `application/json; charset=utf-8` (بجز بارگذاری رسانه با `multipart/form-data` و خروجی `text/plain` یا `text/csv`).
+3. ساختار استاندارد خطا در تمامی خطاهای 4xx و 5xx (بدون افشای Stack Trace یا Secret):
+   ```json
+   {
+     "error": {
+       "code": "VALIDATION_ERROR",
+       "message": "پیام خطای قابل فهم به فارسی",
+       "field_errors": {
+         "field_name": ["توضیح خطا"]
+       }
+     }
+   }
+   ```
+4. جداسازی کامل احراز هویت:
+   - `Customer JWT`: هدر `Authorization: Bearer <customer_access_token>` (توکن مشتری هرگز اجازه دسترسی به `/api/v1/admin/...` را ندارد).
+   - `Admin JWT`: هدر `Authorization: Bearer <admin_access_token>` (توکن مدیر از مسیر مستقل `/api/v1/admin/auth/login/` صادر می شود).
+   - سطوح دسترسی مدیران:
+     - `super_admin`: دسترسی کامل شامل مدیریت حساب های مدیران، مشاهده تنظیمات مرکزی ماسک شده و مشاهده لاگ محرمانه.
+     - `admin`: مدیریت املاک، فیلدهای پویا، رسانه، CMS، کدگذاری، تنظیمات سایت، کمیسیون و ربات ها.
+     - `operator`: ایجاد و ویرایش املاک، رسانه، مدیریت وضعیت و دسترسی خواندنی به گزارش ها و املاک.
+     - مجوز `can_view_confidential`: مجوز صریح برای مشاهده و ویرایش اطلاعات محرمانه مالک و مختصات دقیق ملک (همراه با ثبت اجباری `ConfidentialAccessLog`).
+5. واحد مالی: تمامی مبالغ به `تومان` (`BigInteger` یا عدد صحیح غیرمنفی) ذخیره و تبادل می شوند.
+6. محدوده جغرافیایی مجاز: فقط استان `آذربایجان شرقی` (پیش فرض `تبریز`).
+
+================================================================================
+بخش ۱: سلامت سرویس (Health Check)
+================================================================================
+
+1) GET `/api/v1/health/`
+- دسترسی: `AllowAny` (معاف از Redirect اجباری HTTPS برای Healthcheck داخلی داکر)
+- ورودی: ندارد
+- نمونه پاسخ (200 OK):
+  ```json
+  {
+    "service": "kashaneh-backend",
+    "version": "1.0.0",
+    "status": "ok",
+    "database": "up",
+    "redis": "up",
+    "timestamp": "2026-12-01T10:00:00+03:30"
+  }
+  ```
+- خطا: `503 Service Unavailable` در صورت قطع PostgreSQL یا Redis (همراه با `"status": "degraded"`).
+
+================================================================================
+بخش ۲: احراز هویت کاربران عادی (Customer Auth)
+================================================================================
+
+1) POST `/api/v1/auth/register/`
+- دسترسی: `AllowAny`
+- قانون سختگیرانه: دقیقا ۴ فیلد (`first_name`, `last_name`, `phone`, `password`). ارسال فیلدهای اضافی مثل `email`, `username`, `role`, `confirm_password` با خطای 400 رد می شود و نقش مدیریتی هرگز ایجاد نمی شود.
+- نمونه درخواست:
+  ```json
+  {
+    "first_name": "علی",
+    "last_name": "محمدی",
+    "phone": "09140000001",
+    "password": "StrongPass#2026"
+  }
+  ```
+- نمونه پاسخ (201 Created):
+  ```json
+  {
+    "access": "<jwt_access>",
+    "refresh": "<jwt_refresh>",
+    "user": {
+      "id": "uuid",
+      "first_name": "علی",
+      "last_name": "محمدی",
+      "phone": "09140000001",
+      "phone_verified": false
+    },
+    "verification": {
+      "purpose": "register",
+      "expires_in": 120,
+      "resend_cooldown": 60
+    }
+  }
+  ```
+- خطاها: `400 VALIDATION_ERROR` (شماره نامعتبر، فیلد اضافه، رمز ضعیف، شماره تکراری).
+
+2) POST `/api/v1/auth/otp/request/`
+- دسترسی: `AllowAny` (Rate Limit: `5/15minute`)
+- ورودی: `{"phone": "09140000001", "purpose": "login"}` (`purpose` از مقادیر `register`, `login`, `password_reset`)
+- نمونه پاسخ (200 OK): `{"purpose": "login", "expires_in": 120, "resend_cooldown": 60}`
+- خطاها: `400 VALIDATION_ERROR`، `429 THROTTLED` (رعایت فاصله زمانی ارسال مجدد).
+
+3) POST `/api/v1/auth/verify-phone/`
+- دسترسی: `AllowAny`
+- ورودی: `{"phone": "09140000001", "code": "123456"}`
+- نمونه پاسخ (200 OK): `{"message": "شماره همراه شما با موفقیت تایید شد.", "user": {...}}`
+- خطاها: `400 VALIDATION_ERROR` (کد نامعتبر، منقضی شده، مصرف شده یا اتمام سقف تلاش).
+
+4) POST `/api/v1/auth/login/`
+- دسترسی: `AllowAny`
+- ورودی: `{"phone": "09140000001", "password": "StrongPass#2026"}`
+- نمونه پاسخ (200 OK): `{"access": "<jwt>", "refresh": "<jwt>", "user": {...}}`
+- خطاها: `401 UNAUTHORIZED`.
+
+5) POST `/api/v1/auth/login-otp/`
+- دسترسی: `AllowAny`
+- ورودی: `{"phone": "09140000001", "code": "123456"}`
+- نمونه پاسخ (200 OK): `{"access": "<jwt>", "refresh": "<jwt>", "user": {...}}`
+- خطاها: `400 VALIDATION_ERROR` / `401 UNAUTHORIZED`.
+
+6) POST `/api/v1/auth/refresh/`
+- دسترسی: `AllowAny` (فقط توکن با scope مشتری پذیرفته می شود)
+- ورودی: `{"refresh": "<jwt_refresh>"}`
+- نمونه پاسخ (200 OK): `{"access": "<new_access>", "refresh": "<new_refresh>"}`
+
+7) POST `/api/v1/auth/logout/`
+- دسترسی: `IsCustomerAuthenticated` (`CustomerJWTAuthentication`)
+- ورودی: `{}` (نشست فعلی باطل می شود)
+- نمونه پاسخ (200 OK): `{"message": "خروج از حساب کاربری با موفقیت انجام شد."}`
+
+8) POST `/api/v1/auth/password-reset/` و POST `/api/v1/auth/password-reset/confirm/`
+- دسترسی: `AllowAny` (`password-reset` دارای Rate Limit `5/15minute`)
+- ورودی مرحله اول: `{"phone": "09140000001"}`
+- ورودی مرحله دوم: `{"phone": "09140000001", "token": "123456", "new_password": "NewStrongPass#2026"}`
+- نمونه پاسخ (200 OK): `{"message": "رمز عبور جدید با موفقیت تنظیم شد."}`
+
+================================================================================
+بخش ۳: احراز هویت مدیران، TOTP، نشست ها و حساب مدیران
+================================================================================
+
+1) POST `/api/v1/admin/auth/login/`
+- دسترسی: `AllowAny` (Rate Limit: `10/15minute` + قفل موقت پس از ۵ تلاش ناموفق)
+- ورودی: `{"username": "admin", "password": "...", "totp_code": "123456"}` (یا `recovery_code` یکبارمصرف در صورت فعال بودن TOTP)
+- نمونه پاسخ (200 OK):
+  ```json
+  {
+    "access": "<admin_jwt_access>",
+    "refresh": "<admin_jwt_refresh>",
+    "user": {
+      "id": "uuid",
+      "username": "admin",
+      "first_name": "مدیر",
+      "last_name": "سیستم",
+      "role": "super_admin",
+      "can_view_confidential": true,
+      "totp_enabled": false,
+      "is_active": true
+    }
+  }
+  ```
+- خطاها: `401 UNAUTHORIZED`، `403 FORBIDDEN` (عدم ارسال یا نادرست بودن TOTP هنگام فعال بودن)، `429 THROTTLED`.
+
+2) POST `/api/v1/admin/auth/refresh/`
+- ورودی: `{"refresh": "<admin_refresh>"}` | خروجی (200): `{"access": "...", "refresh": "..."}`
+
+3) POST `/api/v1/admin/auth/logout/`
+- دسترسی: `IsAdminAuthenticated` | خروجی (200): `{"message": "خروج از نشست مدیریت انجام شد."}`
+
+3-1) GET `/api/v1/admin/auth/session-check/`
+- دسترسی: `IsAdminAuthenticated` (`AdminJWTAuthentication` — توکن مشتری و مهمان با 401/403 رد می شوند)
+- خروجی (200 OK): `{"authenticated": true, "can_access_admin": true, "session_id": "uuid", "user": {...}}`
+- کاربرد: بررسی اعتبار واقعی نشست مدیریتی سمت سرور هنگام بازگشت مدیر از سایت به پنل مدیریت بدون نیاز به ورود مجدد در صورت معتبر بودن توکن.
+
+4) POST `/api/v1/admin/auth/totp/setup/`
+- دسترسی: `IsAdminAuthenticated`
+- خروجی (200): `{"otpauth_uri": "otpauth://totp/...", "secret_base32": "...", "recovery_codes": ["..."]}` (secret در دیتابیس با Fernet رمزنگاری می شود).
+
+5) POST `/api/v1/admin/auth/totp/verify/`
+- دسترسی: `IsAdminAuthenticated`
+- ورودی: `{"code": "123456"}` | خروجی (200): `{"message": "تایید دومرحله ای TOTP برای حساب شما فعال شد."}`
+
+6) POST `/api/v1/admin/auth/totp/disable/`
+- دسترسی: `IsAdminAuthenticated`
+- ورودی: `{"password": "...", "code": "123456"}` | خروجی (200): `{"message": "تایید دومرحله ای TOTP غیرفعال شد."}`
+
+7) GET `/api/v1/admin/auth/sessions/` و POST `/api/v1/admin/auth/sessions/<uuid:session_id>/revoke/`
+- دسترسی `GET`: `IsAdminAuthenticated` | دسترسی `POST revoke`: `IsSuperAdmin`
+- خروجی `GET` (200): آرایه ای از نشست های مدیریت (`id`, `subject_label`, `ip_address`, `device_label`, `is_revoked`, `created_at`).
+- خروجی `POST revoke` (200): `{"message": "نشست مدیریت مورد نظر لغو شد."}`
+
+8) GET, POST `/api/v1/admin/accounts/` و PATCH `/api/v1/admin/accounts/<uuid:admin_id>/`
+- دسترسی: `IsSuperAdmin` (حداکثر ۱۰۰ حساب مدیر فعال/ثبت شده)
+- نمونه ورودی `POST`: `{"username": "op1", "first_name": "کاربر", "last_name": "اپراتور", "role": "operator", "password": "..."}`
+- خروجی (201/200): اطلاعات عمومی مدیر (`AdminUserPublicSerializer`) بدون رمز عبور یا کلید TOTP.
+
+9) GET `/api/v1/admin/user-logins/`
+- دسترسی: `IsAdminAuthenticated` (`AdminJWTAuthentication`)
+- Query: `?search=<نام یا شماره>`، `?date=YYYY-MM-DD`، `?event_type=login_password|login_otp|register|logout`
+- خروجی (200 OK): آمار خلاصه و فهرست رویدادهای ورود و فعالیت کاربران عادی شامل نام، شماره تلفن، روش ورود، وضعیت، IP ماسک شده، مشخصات دستگاه و زمان رویداد بدون هیچ رمز عبور، کد OTP یا توکن.
+
+================================================================================
+بخش ۴: دسته ها، جست و جو، فیلتر، موقعیت و آگهی های عمومی
+================================================================================
+
+1) GET `/api/v1/categories/`
+- دسترسی: `AllowAny`
+- خروجی (200): فهرست ۶ دسته رسمی (`apartment`, `courtyard`, `shop`, `villa_garden`, `land`, `industrial`) به همراه `allowed_deals`، `prefix`، `route_path` و تعداد آگهی های فعال (`count`).
+
+2) GET `/api/v1/locations/` و GET `/api/v1/locations/available/`
+- دسترسی: `AllowAny`
+- رفتار: فقط شهرها و محله های `آذربایجان شرقی` که دارای آگهی `active` واقعی هستند برگردانده می شوند (پیش فرض `تبریز`).
+- نمونه پاسخ `/api/v1/locations/available/` (200):
+  ```json
+  {
+    "province": "آذربایجان شرقی",
+    "default_city": "تبریز",
+    "cities": [{"slug": "tabriz", "name": "تبریز", "active_properties_count": 12}],
+    "districts": [{"slug": "vali-asr", "name": "ولیعصر", "city_slug": "tabriz", "active_properties_count": 5}]
+  }
+  ```
+
+3) GET `/api/v1/properties/` (فهرست عمومی عادی)
+4) GET `/api/v1/properties/featured/` (فهرست ویژه — فقط `status=active` و `is_featured=true`)
+- دسترسی: `AllowAny`
+- Query Params پشتیبانی شده و اعتبارسنجی شده سمت سرور:
+  `category`, `deal_type`, `city`, `district`, `min_price`, `max_price`, `min_deposit`, `max_deposit`, `min_rent`, `max_rent`, `min_area`, `max_area`, `min_year`, `max_year`, `bedrooms`, `elevator`, `parking`, `storage`, `balcony`, `document_type`, `has_photo`, `is_featured`, `sort` (`newest`, `price_asc`, `price_desc`), `page`, `page_size`.
+- قواعد امنیتی:
+  - ترکیب نامعتبر `category` + `deal_type` (مثلا `presale` برای غیرآپارتمان یا `rent` برای زمین/سوله) با `400 VALIDATION_ERROR` رد می شود.
+  - فقط آگهی های `status=active` در `آذربایجان شرقی` برمی گردند.
+  - اطلاعات محرمانه مالک و مختصات دقیق هرگز بازگردانده نمی شود (`approx_lat`, `approx_lng` با دقت گردشده).
+- نمونه پاسخ (200): `{"count": 1, "page": 1, "page_size": 12, "total_pages": 1, "results": [{"id": "...", "code": "APT-0001", "title": "...", ...}]}`
+
+5) GET `/api/v1/properties/filter-ranges/`
+- دسترسی: `AllowAny` (کش شده در Redis و باطل شونده خودکار با سیگنال های ORM)
+- Query Params اختیاری: `category`, `deal_type`
+- خروجی (200): `area_ranges_by_category`، `price_ranges_by_category_deal` (در `rent` بازه رهن و اجاره مجزا و در `full_mortgage` فقط بازه رهن)، `selected_area_range`، `selected_price_range`.
+
+6) GET `/api/v1/properties/<str:code_or_slug>/`
+- دسترسی: `AllowAny` (فقط اگر `status=active` باشد؛ سایر وضعیت ها `404 Not Found`)
+- رفتار جانبی: ثبت بازدید یکتا (Deduplicated 24h) در `PropertyViewEvent`.
+- خروجی (200): جزئیات کامل عمومی ملک + مقادیر فیلدهای پویا (فقط مقادیر ثبت شده) + رسانه ها بدون هیچ داده محرمانه.
+
+================================================================================
+بخش ۵: مدیریت آگهی، فیلدهای پویا، قیمت، حذف زمان بندی شده و اطلاعات محرمانه (Admin)
+================================================================================
+
+1) GET, POST `/api/v1/admin/properties/`
+- دسترسی: `GET`: `IsAdminAuthenticated` | `POST`: `CanManageProperties`
+- Query Params در `GET`: `status`, `category`, `search`
+- نمونه درخواست `POST`:
+  ```json
+  {
+    "title": "آپارتمان ۱۵۰ متری ولیعصر",
+    "category_slug": "apartment",
+    "deal_type": "sale",
+    "city_id": "uuid",
+    "district_id": "uuid",
+    "area": 150,
+    "price": 8500000000,
+    "status": "active",
+    "is_featured": false,
+    "summary": "توضیح کوتاه",
+    "description": "توضیحات کامل ملک",
+    "dynamic_values": {"bedrooms": 3, "elevator": true, "document_type": "official"}
+  }
+  ```
+- خروجی: `201 Created` با کد یکتای تولیدشده خودکار (مانند `APT-0001`).
+
+2) GET, PUT, PATCH, DELETE `/api/v1/admin/properties/<uuid:property_id>/`
+- دسترسی: `GET`: `IsAdminAuthenticated` | `PUT/PATCH`: `CanManageProperties` | `DELETE`: `IsAdminOrSuperAdmin`
+- رفتار `DELETE`: ملک را مستقیما پاک نمی کند، بلکه به وضعیت `pending_deletion` با مهلت ۲۴ ساعت (`scheduled_purge_at`) منتقل می کند.
+
+3) POST `/api/v1/admin/properties/<uuid:property_id>/duplicate/`
+- دسترسی: `CanManageProperties` | خروجی: `201 Created` با کد جدید و مجزا.
+
+4) POST `/api/v1/admin/properties/<uuid:property_id>/status/`
+- دسترسی: `CanManageProperties`
+- ورودی: `{"status": "sold", "reason": "فروش انجام شد"}`
+- خروجی (200): اطلاعات بروزشده ملک + ثبت خودکار `PropertyStatusHistory`. (وضعیت `pending_deletion` باعث حذف پست ربات ها و مخفی شدن فوری از سایت می شود).
+
+5) POST `/api/v1/admin/properties/<uuid:property_id>/cancel-deletion/`
+- دسترسی: `CanManageProperties`
+- خروجی (200): بازگرداندن ملک به وضعیت قابل انتشار قبلی پیش از اتمام ۲۴ ساعت.
+
+6) GET `/api/v1/admin/properties/pending-deletion/`
+- دسترسی: `IsAdminAuthenticated`
+- خروجی (200): `{"count": 1, "results": [{..., "scheduled_purge_at": "...", "remaining_seconds": 86320}]}`
+
+7) POST `/api/v1/admin/properties/<uuid:property_id>/purge-now/`
+- دسترسی: `IsAdminOrSuperAdmin` (فقط برای املاک در وضعیت `pending_deletion`)
+- خروجی (200): `{"outcome": "purged", "message": "آگهی و تمامی فایل های رسانه مرتبط به صورت دائمی و فیزیکی حذف شدند."}`
+- خطا: `500` در صورت شکست حذف فیزیکی رسانه از دیسک (Transaction Rollback می شود تا موفقیت دروغین اعلام نشود).
+
+8) POST `/api/v1/admin/properties/bulk-status/`
+- دسترسی: `CanManageProperties`
+- ورودی: `{"property_ids": ["uuid1", "uuid2"], "status": "archived", "reason": "بایگانی فصلی"}`
+- خروجی (200): `{"updated_count": 2, "status": "archived"}`
+
+9) PATCH `/api/v1/admin/properties/<uuid:property_id>/price/`
+- دسترسی: `CanManageProperties`
+- ورودی: `{"price": 9000000000, "deposit": 0, "monthly_rent": 0, "note": "تعدیل قیمت"}`
+- خروجی (200): ملک بروزشده + ثبت `PropertyPriceHistory` با مقدار قبلی/جدید/مدیر.
+
+10) GET `/api/v1/admin/properties/<uuid:property_id>/history/`
+- دسترسی: `IsAdminAuthenticated`
+- خروجی (200): `{"price_history": [...], "status_history": [...]}`
+
+11) GET, PUT `/api/v1/admin/properties/<uuid:property_id>/confidential/`
+- دسترسی: `CanAccessConfidential` (SuperAdmin یا Admin/Operator دارای `can_view_confidential=true`)
+- ورودی `PUT`: `{"owner_name": "...", "owner_phone": "...", "exact_address": "...", "alley_and_plaque": "...", "exact_lat": 38.07, "exact_lng": 46.29, "internal_notes": "..."}`
+- خروجی (200): اطلاعات جدول مجزای `PropertyConfidential` + ثبت اجباری رکورد در `ConfidentialAccessLog`.
+
+12) GET, POST `/api/v1/admin/dynamic-fields/` و PATCH, DELETE `/api/v1/admin/dynamic-fields/<uuid:field_id>/`
+13) POST `/api/v1/admin/dynamic-fields/<uuid:field_id>/options/` و PATCH, DELETE `/api/v1/admin/dynamic-fields/options/<uuid:option_id>/`
+- دسترسی: `IsAdminOrSuperAdmin`
+- نکته کلیدی: `DELETE` به صورت Soft-Deactivate (`is_active=false`) انجام می شود تا مقادیر ثبت شده قبلی در املاک از بین نروند.
+
+================================================================================
+بخش ۶: سیستم کدگذاری ملک (Coding Registry)
+================================================================================
+
+1) GET, POST `/api/v1/admin/coding/prefixes/` و PATCH `/api/v1/admin/coding/prefixes/<str:prefix>/`
+- دسترسی: `IsAdminOrSuperAdmin`
+- نمونه `POST`: `{"prefix": "VIP", "category_slug": "apartment", "title_fa": "آپارتمان ویژه", "digits_count": 4, "next_sequence": 1}`
+
+2) GET `/api/v1/admin/coding/history/`
+- دسترسی: `IsAdminAuthenticated` | Query: `?search=APT`
+- خروجی (200): تاریخچه دائمی `PropertyCodeRegistry` (کدهای تخصیص داده شده حتی پس از حذف ملک آزاد یا بازاستفاده نمی شوند).
+
+================================================================================
+بخش ۷: مدیریت رسانه و تحویل امن فایل (Media & Protected Delivery)
+================================================================================
+
+1) GET `/api/v1/media/<uuid:media_id>/file/`
+- دسترسی: `AllowAny` برای آگهی `active` در آذربایجان شرقی؛ برای وضعیت های غیرعمومی فقط با `AdminJWTAuthentication` (`403` در غیر این صورت).
+- Query: `?variant=optimized|thumbnail|original`
+- رفتار: در صورت فعال بودن `USE_X_ACCEL_REDIRECT=true` هدر `X-Accel-Redirect: /internal-protected-media/<key>` به Nginx برمی گرداند؛ در غیر این صورت از `PRIVATE_MEDIA_ROOT` با `FileResponse` استریم می کند.
+
+2) GET, POST `/api/v1/admin/properties/<uuid:property_id>/media/`
+- دسترسی: `CanManageProperties` | `POST` با `multipart/form-data` (`file`, `alt_text`, `is_primary`).
+- محدودیت ها: حداکثر ۳۰ تصویر، سقف حجم ویدئو قابل تنظیم (پیش فرض 100MB)، بررسی Magic Bytes، MIME و پسوند (`jpg,jpeg,png,webp,mp4,webm`)، حذف EXIF/GPS، تولید WebP و Thumbnail، نام گذاری تصادفی در مسیر ایزوله.
+
+3) POST `/api/v1/admin/properties/<uuid:property_id>/media/reorder/`
+- ورودی: `{"media_ids": ["uuid1", "uuid2"]}` | خروجی (200): لیست مرتب شده جدید.
+
+4) PUT `/api/v1/admin/media/<uuid:media_id>/replace/` (`multipart/form-data` با فیلد `file`)
+5) POST `/api/v1/admin/media/<uuid:media_id>/set-primary/`
+6) DELETE `/api/v1/admin/media/<uuid:media_id>/` (حذف فیزیکی بدون بازگشت از دیسک + دیتابیس)
+
+================================================================================
+بخش ۸: علاقمندی و مقایسه املاک (Favorites & Compare)
+================================================================================
+
+1) GET `/api/v1/favorites/`
+2) POST `/api/v1/favorites/toggle/` (`{"property_id": "uuid"}`)
+3) POST, DELETE `/api/v1/favorites/<uuid:property_id>/`
+- دسترسی: `IsCustomerAuthenticated` (مهمان به هیچ وجه `401` می گیرد و داده مهمان ذخیره نمی شود؛ علاقمندی پس از خروج و ورود مجدد در حساب کاربر حفظ می شود).
+
+4) GET, POST `/api/v1/compare/`
+- دسترسی: `AllowAny` | ورودی `GET ?ids=uuid1,uuid2` یا `POST {"property_ids": ["uuid1", "uuid2"]}` (حداکثر ۴ ملک فعال).
+- خروجی (200): ماتریس مقایسه عمومی (`properties` و `comparison_rows` بدون اطلاعات محرمانه).
+
+5) GET, PUT, DELETE `/api/v1/compare/my/`
+- دسترسی: `IsCustomerAuthenticated` (لیست مقایسه ذخیره شده کاربر واردشده؛ سقف ۴ ملک فعال).
+
+================================================================================
+بخش ۹: آمار بازدید و گزارش های مدیریتی (Analytics)
+================================================================================
+
+1) POST `/api/v1/properties/<str:code_or_slug>/view/`
+- دسترسی: `AllowAny`
+- رفتار: شمارش بازدید یکتای ۲۴ ساعته با امضای HMAC (IP + User-Agent).
+- خروجی (200): `{"code": "APT-0001", "counted": true, "views_count": 45}`
+
+2) GET `/api/v1/admin/analytics/overview/`
+- دسترسی: `IsAdminAuthenticated` | Query: `?days=30` یا `?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+- خروجی (200): آمار کل املاک به تفکیک وضعیت، تعداد ویژه، فروخته شده/اجاره رفته، جمع بازدید، پربازدیدها و روند روزانه.
+
+3) GET `/api/v1/admin/analytics/properties/<uuid:property_id>/`
+- دسترسی: `IsAdminAuthenticated` | خروجی (200): جزئیات بازدید یکتای همان ملک در بازه انتخابی.
+
+4) GET `/api/v1/admin/analytics/export/`
+- دسترسی: `IsAdminAuthenticated` | Query: `?output=json|csv&days=30`
+- خروجی: JSON ساخت یافته یا فایل CSV دارای UTF-8 BOM و ایمن سازی شده در برابر CSV Formula Injection.
+
+================================================================================
+بخش ۱۰: محتوای قابل مدیریت (CMS)، سئو، تنظیمات، کمیسیون و لاگ ها
+================================================================================
+
+1) GET `/api/v1/cms/homepage/` (چیدمان بخش های صفحه اصلی شامل `sections_layout`، `regular_properties` برای بخش «ملک ها»، `featured_properties` و `featured_count` منحصرا برای املاک دارای `is_featured=true`، اسلایدر فعال، جدیدترین املاک فعال، متن صفحه اصلی و تماس عمومی)
+2) GET `/api/v1/cms/testimonials/` (فقط نظرات تاییدشده `approved=true`)
+3) GET `/api/v1/cms/about-contact/` (درباره ما، فوتر و تماس عمومی)
+4) GET `/api/v1/seo/robots.txt` (`text/plain`) و GET `/api/v1/seo/sitemap.json` (فقط املاک فعال در آذربایجان شرقی)
+5) GET `/api/v1/commission/config/` و POST `/api/v1/commission/calculate/`
+- نمونه `POST /api/v1/commission/calculate/`:
+  ورودی: `{"deal_type": "sale", "price": 5000000000, "parties_count": 2}`
+  خروجی (200): `{"base_commission": 25000000, "tax_amount": 2500000, "total_per_party": 27500000, "total_both_parties": 55000000, ...}`
+
+6) Admin CMS:
+- GET, PUT, PATCH `/api/v1/admin/cms/homepage/`
+- GET, PUT, PATCH `/api/v1/admin/cms/about-contact/` (مدیریت کامل متون، کارت ها، تصاویر دفتر و مدیریت، اطلاعات تماس دفتر، شبکه ها و تنظیمات نقشه صفحات درباره ما و تماس با ما)
+- GET, POST `/api/v1/admin/cms/slides/` و PATCH, PUT, DELETE `/api/v1/admin/cms/slides/<uuid:slide_id>/`
+- GET, POST `/api/v1/admin/cms/testimonials/` و PATCH, PUT, DELETE `/api/v1/admin/cms/testimonials/<uuid:testimonial_id>/`
+
+7) Admin Settings, SEO, Commission & Masked Central Config:
+- GET, PUT, PATCH `/api/v1/admin/settings/site/` (`GET`: `IsAdminAuthenticated` | `PUT/PATCH`: `IsAdminOrSuperAdmin`)
+- GET, PUT, PATCH `/api/v1/admin/settings/seo/` (`GET`: `IsAdminAuthenticated` | `PUT/PATCH`: `IsAdminOrSuperAdmin`)
+- GET, PUT, PATCH `/api/v1/admin/commission/` (`GET`: `IsAdminAuthenticated` | `PUT/PATCH`: `IsAdminOrSuperAdmin`)
+- GET `/api/v1/admin/settings/central/` (`IsSuperAdmin` — بازگشت کلیدهای حساس فقط به صورت ماسک شده + وضعیت متغیرهای `CHANGE_ME`)
+
+8) Admin Logs:
+- GET `/api/v1/admin/audit-logs/` (`IsAdminOrSuperAdmin` — فیلتر با `?module=&level=`)
+- GET `/api/v1/admin/confidential-logs/` (`IsSuperAdmin` — فیلتر با `?property_code=`)
+
+================================================================================
+بخش ۱۱: ربات های تلگرام و روبیکا (Bots & Gateway)
+================================================================================
+
+1) GET `/api/v1/admin/bots/` (`IsAdminAuthenticated`)
+- خروجی (200): پیکربندی ربات های فعال (تلگرام و روبیکا)، وضعیت واقعی اتصال (`connected`, `connecting`, `disconnected`, `error` مبتنی بر Heartbeat سرویس Polling و نتیجه API)، دلیل وضعیت (`status_reason`)، زمان آخرین Heartbeat و آخرین اتصال موفق API، و `capabilities_matrix`.
+
+2) PATCH, PUT `/api/v1/admin/bots/<str:platform>/` (`IsAdminOrSuperAdmin`; `platform` در `{telegram, rubika}`)
+- ورودی: `{"enabled": true, "destination": "@channel_or_id", "auto_share_featured": false}`
+
+2-1) POST `/api/v1/admin/bots/<str:platform>/check/` (`IsAdminOrSuperAdmin`)
+- ورودی: `{}`
+- رفتار: بررسی مستقیم اتصال API پلتفرم (`getMe`)، ثبت زمان آخرین اتصال موفق یا پیام خطای ایمن شده (بدون افشای توکن)، و محاسبه وضعیت صادقانه اتصال (`connected` فقط در صورت فعال بودن سرویس Listener/Polling و معتبر بودن Heartbeat).
+
+3) POST `/api/v1/admin/bots/<str:platform>/preview/` (`CanManageProperties`)
+- ورودی: `{"property_id": "uuid", "include_price": true}`
+- خروجی (200): متن قالب بندی شده اختصاصی پلتفرم بدون هیچ اطلاعات محرمانه یا آدرس دقیق.
+
+4) POST `/api/v1/admin/bots/<str:platform>/publish/` (`CanManageProperties`)
+- ورودی: `{"property_id": "uuid", "destination": "optional_override"}`
+- رفتار: فقط املاک `active` قابل انتشارند؛ جلوگیری از انتشار تکراری با کلید یکتا؛ بازگشت `PublicationJob` به همراه `external_message_id` یا وضعیت خطا.
+
+5) GET `/api/v1/admin/bots/jobs/` (`IsAdminAuthenticated` — فیلتر با `?platform=&status=`)
+
+6) POST `/api/v1/bots/internal/<str:platform>/command/`
+- احراز هویت داخلی: هدر الزامی `X-Kashaneh-Bot-Secret` برابر `BOTS_INTERNAL_SECRET` در `.env` (در غیر این صورت `403`).
+- قابلیت مجاز: فقط منوهای خواندنی (`/start`, `/search`, `/latest`, `/sale`, `/rent`, `/contact`, `/about`) و منوی مدیریت برای شناسه های مجاز (`admin_ids`).
+- محدودیت امنیتی صریح: هرگز درخواست مشتری را ذخیره نمی کند، گفت و گوی آزاد/AI ندارد و هرگز داده محرمانه برنمی گرداند.
+
+================================================================================
+بخش ۱۲: دانلود اپلیکیشن Android و آمار کلیک
+================================================================================
+
+1) GET `/api/v1/app/android/`
+- دسترسی: `AllowAny`
+- خروجی (200 OK): اطلاعات نسخه، حجم فایل، یادداشت انتشار، وضعیت فعال بودن هر روش دانلود و لینک های اعتبارسنجی شده (در صورت نبود یا غیرفعال بودن لینک، `available: false` و `status_label: "به زودی"` برمی گردد و هیچ لینک جعلی بازگردانده نمی شود).
+
+2) POST `/api/v1/app/android/track/`
+- دسترسی: `AllowAny`
+- ورودی: `{"action": "modal_open" | "direct_download" | "bazaar_redirect"}`
+- خروجی (200 OK): آمار بروزرسانی شده (`modal_open_count`, `direct_download_clicks`, `bazaar_redirect_clicks`). برای دانلود غیرفعال خطای 400 برمی گرداند.
+
+3) GET `/api/v1/app/android/direct/`
+- دسترسی: `AllowAny`
+- رفتار: ثبت شمارش دانلود مستقیم و ریدایرکت امن به آدرس فایل APK معتبر (در صورت نبود یا غیرفعال بودن لینک: `404`).
+
+4) GET `/api/v1/app/android/bazaar/`
+- دسترسی: `AllowAny`
+- رفتار: ثبت شمارش هدایت به فروشگاه و ریدایرکت امن به لینک رسمی `cafebazaar.ir` (در صورت نبود یا غیرفعال بودن لینک: `404`).
+
+5) GET, PUT, PATCH `/api/v1/admin/app/android/`
+- دسترسی: `GET`: `IsAdminAuthenticated` | `PUT/PATCH`: `IsAdminOrSuperAdmin`
+- رفتار: مدیریت مرکزی نسخه اپلیکیشن، فعال/غیرفعال سازی روش های دانلود، لینک APK، لینک کافه بازار، SHA-256 و مشاهده آمار کلیک و دانلود بدون نیاز به تغییر کد Frontend.
+
+================================================================================
+بخش ۱۳: چت بات هوشمند (AI Chatbot Proxy & History)
+================================================================================
+
+1) GET `/api/v1/chatbot/config/`
+- دسترسی: `IsAuthenticatedChatbotUser` (`CustomerJWTAuthentication` یا `AdminJWTAuthentication` — مهمان با خطای 401/403 رد می شود)
+- خروجی (200 OK): وضعیت فعال بودن چت بات، مدل، پیام خوش آمدگویی و سقف ارسال پیام بدون افشای کلید API.
+
+2) GET, POST `/api/v1/chatbot/conversations/`
+- دسترسی: `IsAuthenticatedChatbotUser`
+- خروجی: لیست گفتگوهای اختصاصی کاربر یا ایجاد گفتگوی جدید (`گفتگوی جدید`).
+
+3) GET, DELETE `/api/v1/chatbot/conversations/<uuid:conversation_id>/`
+- دسترسی: `IsAuthenticatedChatbotUser` (مالکیت گفتگو فقط به همان کاربر محدود است)
+- خروجی: دریافت پیام های گفتگو یا حذف گفتگو.
+
+4) POST `/api/v1/chatbot/messages/`
+- دسترسی: `IsAuthenticatedChatbotUser`
+- ورودی: `{"conversation_id": "optional_uuid", "message": "متن پیام کاربر"}`
+- رفتار: اعمال Rate Limit به ازای هر کاربر، فراخوانی امن سرویس دهنده هوش مصنوعی از سمت سرور (کلید API هرگز به فرانت اند ارسال نمی شود) و ذخیره تاریخچه پیام و لاگ مصرف.
+
+5) GET, PUT, PATCH `/api/v1/admin/chatbot/settings/`
+- دسترسی: `GET`: `IsAdminAuthenticated` | `PUT/PATCH`: `IsAdminOrSuperAdmin`
+- رفتار: تنظیم وضعیت فعال/غیرفعال، انتخاب ارائه دهنده (`openai`, `openrouter`, `gemini`, `custom`)، آدرس وب سرویس HTTPS (محافظت شده در برابر SSRF)، کلید API (ذخیره به صورت رمزنگاری شده و بازگشت ماسک شده)، مدل، حداکثر طول پاسخ، محدودیت تعداد پیام کاربر و پیام خوش آمدگویی.
+
+6) POST `/api/v1/admin/chatbot/test/`
+- دسترسی: `IsAdminOrSuperAdmin`
+- رفتار: ارسال پیام آزمایشی به وب سرویس هوش مصنوعی و ثبت نتیجه اتصال، تاخیر و خطا.
+
+7) GET `/api/v1/admin/chatbot/logs/`
+- دسترسی: `IsAdminAuthenticated`
+- خروجی (200 OK): خلاصه آمار مصرف چت بات و آخرین گزارش های اتصال و خطا.
+
+================================================================================
+یادداشت معماری مدل CustomerAdRequest (apps/requests_flow)
+================================================================================
+جدول `kashaneh_customer_ad_requests` در پایگاه داده به صورت نرمال شده برای سپردن ملک در وب سایت آماده سازی شده است؛ اما مطابق صراحت سیاست امنیتی، در ربات های تلگرام و روبیکا هیچ مسیر ثبت درخواست مشتری فعال نشده است.
+
+================================================================================
+بخش ۱۴: سرویس نقشه نشان، جستجوی مکان، تبدیل مختصات و مکان های ذخیره شده
+================================================================================
+
+1) GET `/api/v1/properties/<str:code_or_slug>/location/`
+- دسترسی: `AllowAny` (هرگز مختصات دقیق را برنمی گرداند)
+- خروجی (200 OK): `{"property_id": "uuid", "location_selected": true, "public_latitude": 38.08, "public_longitude": 46.29, "is_approximate": true}` (فقط محدوده تقریبی ۲ رقم اعشار؛ حدود ۱.۱ کیلومتر)
+
+2) GET, POST, PUT, PATCH, DELETE `/api/v1/admin/properties/<uuid:property_id>/location/`
+- دسترسی: `GET`: `IsAdminAuthenticated` | `POST/PUT/PATCH/DELETE`: `CanManageProperties`
+- رفتار: دریافت، ثبت، بروزرسانی یا پاک کردن مختصات دقیق (`latitude`, `longitude` تا ۶ رقم اعشار) در `PropertyConfidential` همراه با محاسبه خودکار مختصات تقریبی عمومی.
+
+3) GET `/api/v1/neshan/search/` و `/api/neshan/search/`
+- دسترسی: `AllowAny` (محدود شده با `ScopedRateThrottle` با نرخ `30/minute`)
+- Query Params: `?q=<عبارت حداقل ۲ کاراکتر>` (یا `term`) و اختیاری `lat`, `lng` برای تمرکز جستجو روی محدوده نقشه.
+- رفتار امنیتی: درخواست با کلید محرمانه سمت سرور (`NESHAN_SEARCH_API_KEY` یا `MAP_API_KEY`) به `https://api.neshan.org/v1/search` ارسال می شود و کلید هرگز به فرانت اند فرستاده نمی شود.
+- خروجی (200 OK): `{"results": [{"title": "...", "address": "...", "neighbourhood": "...", "region": "...", "type": "...", "category": "...", "lat": 38.061234, "lng": 46.351234}], "provider": "neshan"}`
+
+4) GET `/api/v1/neshan/reverse/` و `/api/neshan/reverse/`
+- دسترسی: `AllowAny` (`ScopedRateThrottle` با نرخ `30/minute`)
+- Query Params: `?lat=<float>&lng=<float>`
+- خروجی (200 OK): `{"formattedAddress": "...", "neighbourhood": "...", "routeName": "...", "city": "...", "state": "...", "lat": ..., "lng": ...}`
+
+5) GET, POST `/api/v1/admin/saved-locations/` و `/api/admin/saved-locations/`
+- دسترسی: `AdminJWTAuthentication` + `IsAdminAuthenticated`
+- Query در `GET`: `?search=<عبارت اختیاری>`
+- ورودی `POST`: `{"name": "دفتر مرکزی کاشانه", "latitude": 38.079200, "longitude": 46.288700, "description": "..."}`
+- ایزوله سازی: جدول `kashaneh_saved_locations` (`SavedLocation`) هیچ کلید خارجی (FK) یا وابستگی به جدول املاک (`Property`) ندارد.
+
+6) GET, PUT, PATCH, DELETE `/api/v1/admin/saved-locations/<uuid:location_id>/` و `/api/admin/saved-locations/<uuid:location_id>/`
+- دسترسی: `AdminJWTAuthentication` + `IsAdminAuthenticated`
+- رفتار `DELETE`: رکورد مکان ذخیره شده را حذف و `{"deleted": true, "id": "uuid"}` برمی گرداند بدون اینکه کوچک ترین تغییری در موقعیت یا اطلاعات املاک ایجاد کند.
+
+================================================================================
+تکمله مسیرهای رسانه، انتشار ربات و سوالات پیشنهادی چت بات
+================================================================================
+- `GET /api/v1/admin/bots/publications/`: گزارش تاریخچه انتشار ربات های تلگرام و روبیکا.
+- `GET /api/v1/chatbot/suggested-questions/`: دریافت سوالات پیشنهادی فعال چت بات هوشمند.
+- `GET, POST /api/v1/admin/chatbot/suggested-questions/`: مدیریت و ایجاد سوالات پیشنهادی چت بات.
+- `POST /api/v1/admin/chatbot/suggested-questions/reorder/`: تغییر ترتیب نمایش سوالات پیشنهادی.
+- `GET, PUT, PATCH, DELETE /api/v1/admin/chatbot/suggested-questions/<uuid:question_id>/`: ویرایش یا حذف سوال پیشنهادی.
+- `POST /api/v1/media/upload/`: بارگذاری فایل رسانه ای برای درخواست ثبت آگهی کاربران.
+- `PATCH /api/v1/admin/media/<uuid:media_id>/metadata/`: بروزرسانی عنوان و متن جایگزین فایل رسانه ای.
+================================================================================
