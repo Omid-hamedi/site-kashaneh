@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, MapPin, Phone } from 'lucide-react';
 import { ORDERED_CATEGORIES } from '../../lib/formatters';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { kashanehApi } from '../../services/kashanehApi';
 import { INITIAL_HOMEPAGE_CONFIG, INITIAL_SITE_SETTINGS } from '../../services/seedData';
 import type { HomepageConfig, SiteSettings } from '../../types/kashaneh';
@@ -15,6 +16,7 @@ import {
 } from './SocialBrandIcons';
 
 export function Footer() {
+  const { isVisibleAnyDevice, getResponsiveVisibilityClass } = useSiteExperience();
   const [settings, setSettings] = useState<SiteSettings>(INITIAL_SITE_SETTINGS);
   const [homepage, setHomepage] = useState<HomepageConfig>(INITIAL_HOMEPAGE_CONFIG);
 
@@ -92,60 +94,78 @@ export function Footer() {
           </div>
 
           {/* 6 Property Categories */}
-          <div>
-            <h3 className="text-sm font-semibold text-[#D4AF37]">دسته بندی املاک</h3>
-            <ul className="mt-4 space-y-2.5 text-sm">
-              {ORDERED_CATEGORIES.map((cat) => (
-                <li key={cat.slug}>
-                  <Link to={`/properties/category/${cat.slug}`} className="hover:text-white">
-                    {cat.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {isVisibleAnyDevice('footer_categories_links') && (
+            <div className={getResponsiveVisibilityClass('footer_categories_links')}>
+              <h3 className="text-sm font-semibold text-[#D4AF37]">دسته بندی املاک</h3>
+              <ul className="mt-4 space-y-2.5 text-sm">
+                {ORDERED_CATEGORIES.map((cat) => (
+                  <li key={cat.slug}>
+                    <Link to={`/properties/category/${cat.slug}`} className="hover:text-white">
+                      {cat.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Main Website Links */}
-          <div>
-            <h3 className="text-sm font-semibold text-[#D4AF37]">دسترسی سریع</h3>
-            <ul className="mt-4 space-y-2.5 text-sm">
-              <li>
-                <Link to="/properties" className="hover:text-white">
-                  ملک ها
-                </Link>
-              </li>
-              <li>
-                <Link to="/properties/special" className="hover:text-white">
-                  ملک های ویژه
-                </Link>
-              </li>
-              <li>
-                <Link to="/submit-ad" className="hover:text-white">
-                  ثبت آگهی
-                </Link>
-              </li>
-              <li>
-                <Link to="/chatbot" className="hover:text-white">
-                  چت بات هوشمند
-                </Link>
-              </li>
-              <li>
-                <Link to="/tools" className="hover:text-white">
-                  ابزارها
-                </Link>
-              </li>
-              <li>
-                <Link to="/about" className="hover:text-white">
-                  درباره ما
-                </Link>
-              </li>
-              <li>
-                <Link to="/contact" className="hover:text-white">
-                  تماس با ما
-                </Link>
-              </li>
-            </ul>
-          </div>
+          {isVisibleAnyDevice('footer_quick_links') && (
+            <div className={getResponsiveVisibilityClass('footer_quick_links')}>
+              <h3 className="text-sm font-semibold text-[#D4AF37]">دسترسی سریع</h3>
+              <ul className="mt-4 space-y-2.5 text-sm">
+                {isVisibleAnyDevice('nav_properties') && (
+                  <li className={getResponsiveVisibilityClass('nav_properties')}>
+                    <Link to="/properties" className="hover:text-white">
+                      ملک ها
+                    </Link>
+                  </li>
+                )}
+                {isVisibleAnyDevice('nav_special_properties') && (
+                  <li className={getResponsiveVisibilityClass('nav_special_properties')}>
+                    <Link to="/properties/special" className="hover:text-white">
+                      ملک های ویژه
+                    </Link>
+                  </li>
+                )}
+                {isVisibleAnyDevice('nav_submit_ad') && (
+                  <li className={getResponsiveVisibilityClass('nav_submit_ad')}>
+                    <Link to="/submit-ad" className="hover:text-white">
+                      ثبت آگهی
+                    </Link>
+                  </li>
+                )}
+                {isVisibleAnyDevice('nav_chatbot') && isVisibleAnyDevice('feature_chatbot') && (
+                  <li className={getResponsiveVisibilityClass('feature_chatbot')}>
+                    <Link to="/chatbot" className="hover:text-white">
+                      چت بات هوشمند
+                    </Link>
+                  </li>
+                )}
+                {isVisibleAnyDevice('nav_tools') && (
+                  <li className={getResponsiveVisibilityClass('nav_tools')}>
+                    <Link to="/tools" className="hover:text-white">
+                      ابزارها
+                    </Link>
+                  </li>
+                )}
+                {isVisibleAnyDevice('nav_about') && (
+                  <li className={getResponsiveVisibilityClass('nav_about')}>
+                    <Link to="/about" className="hover:text-white">
+                      درباره ما
+                    </Link>
+                  </li>
+                )}
+                {isVisibleAnyDevice('nav_contact') && (
+                  <li className={getResponsiveVisibilityClass('nav_contact')}>
+                    <Link to="/contact" className="hover:text-white">
+                      تماس با ما
+                    </Link>
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
 
           {/* Public Office Info & Official Social Brand Icons */}
           <div>
@@ -165,35 +185,41 @@ export function Footer() {
               </li>
             </ul>
 
-            <div className="mt-5 border-t border-white/10 pt-4">
-              <p className="text-xs font-semibold text-[#D4AF37]">شبکه های اجتماعی رسمی</p>
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                {socialItems.map(({ key, label, safeUrl, Icon }) =>
-                  safeUrl ? (
-                    <a
-                      key={key}
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`صفحه رسمی ${label} املاک کاشانه`}
-                      title={label}
-                      className="group inline-flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#D4AF37] hover:bg-white/15"
-                    >
-                      <Icon className="h-7 w-7 transition-transform duration-200 group-hover:scale-105" />
-                    </a>
-                  ) : (
-                    <span
-                      key={key}
-                      aria-disabled="true"
-                      title={`${label} (لینک هنوز در پنل مدیریت ثبت نشده است)`}
-                      className="inline-flex h-11 w-11 cursor-default items-center justify-center rounded-xl border border-white/10 bg-white/5 opacity-60"
-                    >
-                      <Icon className="h-7 w-7" />
-                    </span>
-                  )
-                )}
+            {isVisibleAnyDevice('footer_social_icons') && (
+              <div
+                className={`mt-5 border-t border-white/10 pt-4 ${getResponsiveVisibilityClass(
+                  'footer_social_icons'
+                )}`}
+              >
+                <p className="text-xs font-semibold text-[#D4AF37]">شبکه های اجتماعی رسمی</p>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  {socialItems.map(({ key, label, safeUrl, Icon }) =>
+                    safeUrl ? (
+                      <a
+                        key={key}
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`صفحه رسمی ${label} املاک کاشانه`}
+                        title={label}
+                        className="group inline-flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#D4AF37] hover:bg-white/15"
+                      >
+                        <Icon className="h-7 w-7 transition-transform duration-200 group-hover:scale-105" />
+                      </a>
+                    ) : (
+                      <span
+                        key={key}
+                        aria-disabled="true"
+                        title={`${label} (لینک هنوز در پنل مدیریت ثبت نشده است)`}
+                        className="inline-flex h-11 w-11 cursor-default items-center justify-center rounded-xl border border-white/10 bg-white/5 opacity-60"
+                      >
+                        <Icon className="h-7 w-7" />
+                      </span>
+                    )
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
 

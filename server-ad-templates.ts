@@ -1,0 +1,1226 @@
+import crypto from 'node:crypto';
+
+export type AdTemplateDealScope = 'all' | 'sale_only' | 'rent_only' | 'mortgage_only';
+export type AdTemplateDealType = 'all' | 'sale_presale' | 'sale' | 'presale' | 'rent_mortgage' | 'rent' | 'mortgage';
+
+export interface AdTemplateFieldConfig {
+  id: string;
+  fieldKey: string;
+  label: string;
+  enabled: boolean;
+  showLabel: boolean;
+  prefixText: string;
+  suffixText: string;
+  staticValue: string;
+  dealScope: AdTemplateDealScope;
+  booleanTrueText: string;
+  booleanFalseText: string;
+  sourceType: string;
+}
+
+export interface StoredAdTemplate {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  categorySlug: string;
+  dealType: AdTemplateDealType;
+  isActive: boolean;
+  isDefault: boolean;
+  isSystemCore: boolean;
+  headerText: string;
+  footerText: string;
+  dividerText: string;
+  includeContactInfo: boolean;
+  includeSocialLinks: boolean;
+  includeSiteUrl: boolean;
+  fieldsConfig: AdTemplateFieldConfig[];
+  sortOrder: number;
+  createdByLabel: string;
+  updatedByLabel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredAdTemplateAuditLog {
+  id: string;
+  templateId: string | null;
+  templateKey: string;
+  templateName: string;
+  action: string;
+  source: string;
+  actorType: string;
+  actorLabel: string;
+  details: string;
+  beforeSnapshot?: Record<string, unknown>;
+  afterSnapshot?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface StoredChatbotAdDraft {
+  id: string;
+  conversationId: string | null;
+  actorScope: 'admin' | 'customer' | 'guest';
+  actorLabel: string;
+  templateId: string | null;
+  templateKey: string;
+  templateName: string;
+  propertyId: string | null;
+  propertyCode: string;
+  categorySlug: string;
+  dealType: string;
+  inputPayload: Record<string, unknown>;
+  renderedText: string;
+  editedText: string;
+  status: 'draft' | 'published';
+  publishedPlatforms: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdContactContext {
+  brandName: string;
+  officeAddress: string;
+  mainPhone: string;
+  supportPhone: string;
+  workingHours: string;
+  telegramUrl: string;
+  instagramUrl: string;
+  rubikaUrl: string;
+  whatsappUrl: string;
+  publicSiteUrl: string;
+}
+
+export const AVAILABLE_AD_FIELD_CATALOG: Array<{
+  field_key: string;
+  default_label: string;
+  kind: string;
+  deal_scope?: AdTemplateDealScope;
+  default_suffix?: string;
+}> = [
+  { field_key: 'code', default_label: 'کد ملک', kind: 'core' },
+  { field_key: 'title', default_label: 'عنوان آگهی', kind: 'core' },
+  { field_key: 'category_title', default_label: 'نوع ملک', kind: 'core' },
+  { field_key: 'deal_type_label', default_label: 'نوع معامله', kind: 'core' },
+  { field_key: 'location', default_label: 'محدوده', kind: 'core' },
+  { field_key: 'city_district', default_label: 'شهر و محله', kind: 'core' },
+  { field_key: 'area', default_label: 'متراژ', kind: 'core', default_suffix: 'متر مربع' },
+  { field_key: 'land_area', default_label: 'مساحت زمین', kind: 'core', default_suffix: 'متر مربع' },
+  { field_key: 'bedrooms', default_label: 'تعداد خواب', kind: 'core', default_suffix: 'خواب' },
+  { field_key: 'bathrooms', default_label: 'سرویس و حمام', kind: 'core' },
+  { field_key: 'floor', default_label: 'طبقه', kind: 'core' },
+  { field_key: 'total_floors', default_label: 'تعداد طبقات', kind: 'core' },
+  { field_key: 'has_elevator', default_label: 'آسانسور', kind: 'boolean' },
+  { field_key: 'has_parking', default_label: 'پارکینگ', kind: 'boolean' },
+  { field_key: 'year_built', default_label: 'سال ساخت', kind: 'core' },
+  { field_key: 'car_accessible_alley', default_label: 'وضعیت کوچه', kind: 'boolean' },
+  { field_key: 'habitable', default_label: 'وضعیت سکونت', kind: 'boolean' },
+  { field_key: 'utilities', default_label: 'انشعابات', kind: 'dynamic' },
+  { field_key: 'document_type', default_label: 'نوع سند', kind: 'dynamic' },
+  { field_key: 'features', default_label: 'امکانات ویژه', kind: 'list' },
+  { field_key: 'price', default_label: 'قیمت کل', kind: 'financial', deal_scope: 'sale_only', default_suffix: 'تومان' },
+  { field_key: 'price_per_meter', default_label: 'قیمت هر متر', kind: 'financial', deal_scope: 'sale_only', default_suffix: 'تومان' },
+  { field_key: 'deposit', default_label: 'رهن', kind: 'financial', deal_scope: 'rent_only', default_suffix: 'تومان' },
+  { field_key: 'monthly_rent', default_label: 'اجاره', kind: 'financial', deal_scope: 'rent_only', default_suffix: 'تومان' },
+  { field_key: 'full_mortgage', default_label: 'رهن کامل', kind: 'financial', deal_scope: 'mortgage_only', default_suffix: 'تومان' },
+  { field_key: 'description', default_label: 'توضیحات', kind: 'text' },
+  { field_key: 'divider', default_label: 'خط جداکننده', kind: 'static' },
+  { field_key: 'office_address', default_label: 'آدرس دفتر', kind: 'contact' },
+  { field_key: 'office_phones', default_label: 'تلفن دفتر', kind: 'contact' },
+  { field_key: 'contact_links', default_label: 'لینک ها و راه های ارتباطی', kind: 'contact' },
+  { field_key: 'site_link', default_label: 'لینک مشاهده آگهی در سایت', kind: 'contact' },
+  { field_key: 'static', default_label: 'متن یا فیلد سفارشی', kind: 'static' },
+];
+
+const CONFIDENTIAL_FORBIDDEN_KEYS = [
+  'owner_name',
+  'owner_phone',
+  'exact_address',
+  'alley_plaque',
+  'exact_lat',
+  'exact_lng',
+  'internal_notes',
+];
+
+export class ConfidentialLeakDetectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfidentialLeakDetectedError';
+  }
+}
+
+export function assertNoConfidentialLeak(
+  renderedText: string,
+  confidentialValues?: Record<string, unknown> | null,
+): void {
+  const lowered = renderedText.toLowerCase();
+  for (const key of CONFIDENTIAL_FORBIDDEN_KEYS) {
+    if (lowered.includes(key)) {
+      throw new ConfidentialLeakDetectedError('افشای کلید محرمانه در خروجی آگهی شناسایی شد.');
+    }
+  }
+  if (confidentialValues) {
+    for (const k of ['owner_name', 'owner_phone', 'exact_address', 'alley_plaque']) {
+      const val = String(confidentialValues[k] ?? '').trim();
+      if (val.length >= 4 && renderedText.includes(val)) {
+        throw new ConfidentialLeakDetectedError(
+          'اطلاعات محرمانه مالک یا آدرس دقیق نباید در خروجی آگهی منتشر شود.',
+        );
+      }
+    }
+  }
+}
+
+function makeField(
+  fieldKey: string,
+  label: string,
+  opts: Partial<AdTemplateFieldConfig> = {},
+): AdTemplateFieldConfig {
+  return {
+    id: opts.id ?? fieldKey,
+    fieldKey,
+    label,
+    enabled: opts.enabled ?? true,
+    showLabel: opts.showLabel ?? true,
+    prefixText: opts.prefixText ?? '',
+    suffixText: opts.suffixText ?? '',
+    staticValue: opts.staticValue ?? '',
+    dealScope: opts.dealScope ?? 'all',
+    booleanTrueText: opts.booleanTrueText ?? 'دارد',
+    booleanFalseText: opts.booleanFalseText ?? 'ندارد',
+    sourceType: opts.sourceType ?? 'auto',
+  };
+}
+
+interface DefaultTemplateSeed {
+  key: string;
+  name: string;
+  description: string;
+  categorySlug: string;
+  dealType: AdTemplateDealType;
+  isActive: boolean;
+  isDefault: boolean;
+  isSystemCore: boolean;
+  headerText: string;
+  footerText: string;
+  dividerText: string;
+  includeContactInfo: boolean;
+  includeSocialLinks: boolean;
+  includeSiteUrl: boolean;
+  sortOrder: number;
+  fieldsConfig: AdTemplateFieldConfig[];
+}
+
+export const DEFAULT_AD_TEMPLATES: DefaultTemplateSeed[] = [
+  {
+    key: 'sale_apartment',
+    name: 'فروش آپارتمان',
+    description: 'قالب استاندارد فروش و پیش فروش آپارتمان با مشخصات امکانات و قیمت کل',
+    categorySlug: 'apartment',
+    dealType: 'sale_presale',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'فروش آپارتمان | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 10,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('bedrooms', 'تعداد خواب', { suffixText: 'خواب' }),
+      makeField('has_elevator', 'آسانسور', { booleanTrueText: 'دارد', booleanFalseText: 'ندارد' }),
+      makeField('has_parking', 'پارکینگ', { booleanTrueText: 'دارد', booleanFalseText: 'ندارد' }),
+      makeField('year_built', 'سال ساخت'),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'sale_courtyard',
+    name: 'فروش حیاط',
+    description: 'قالب استاندارد فروش خانه ویلایی و حیاط با وضعیت کوچه و سکونت',
+    categorySlug: 'courtyard',
+    dealType: 'sale_presale',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'فروش حیاط | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 20,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('car_accessible_alley', 'وضعیت کوچه', {
+        booleanTrueText: 'ماشین رو',
+        booleanFalseText: 'ماشین نرو',
+      }),
+      makeField('habitable', 'وضعیت سکونت', {
+        booleanTrueText: 'قابل سکونت است',
+        booleanFalseText: 'قابل سکونت نیست',
+      }),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'sale_villa_garden',
+    name: 'فروش باغ و ویلا',
+    description: 'قالب استاندارد فروش باغ و ویلا',
+    categorySlug: 'villa_garden',
+    dealType: 'sale_presale',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'فروش باغ و ویلا | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 30,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'sale_land',
+    name: 'فروش زمین',
+    description: 'قالب استاندارد فروش زمین',
+    categorySlug: 'land',
+    dealType: 'sale_presale',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'فروش زمین | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 40,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'sale_shop',
+    name: 'فروش مغازه',
+    description: 'قالب استاندارد فروش مغازه و واحد تجاری با انشعابات و نوع سند',
+    categorySlug: 'shop',
+    dealType: 'sale_presale',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'فروش مغازه | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 50,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('utilities', 'انشعابات'),
+      makeField('document_type', 'نوع سند'),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'sale_industrial',
+    name: 'فروش سوله و کارخانه',
+    description: 'قالب استاندارد فروش سوله، انبار و ملک صنعتی',
+    categorySlug: 'industrial',
+    dealType: 'sale_presale',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'فروش سوله و کارخانه | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 60,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'sale_kolangi',
+    name: 'فروش کلنگی',
+    description: 'قالب اختصاصی ملک های کلنگی و زمین دارای بنای فرسوده',
+    categorySlug: 'land',
+    dealType: 'sale',
+    isActive: true,
+    isDefault: false,
+    isSystemCore: true,
+    headerText: 'فروش کلنگی | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 70,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('location', 'محدوده'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('description', 'توضیحات'),
+      makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'rent_apartment',
+    name: 'رهن و اجاره آپارتمان',
+    description: 'قالب رهن و اجاره یا رهن کامل آپارتمان با تفکیک خودکار شرایط مالی',
+    categorySlug: 'apartment',
+    dealType: 'rent_mortgage',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'رهن و اجاره آپارتمان | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 80,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('city_district', 'شهر و محله'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('bedrooms', 'تعداد خواب', { suffixText: 'خواب' }),
+      makeField('deposit', 'رهن', { suffixText: 'تومان', dealScope: 'rent_only' }),
+      makeField('monthly_rent', 'اجاره', { suffixText: 'تومان', dealScope: 'rent_only' }),
+      makeField('divider', 'خط جداکننده', {
+        showLabel: false,
+        staticValue: '------------------------',
+        dealScope: 'rent_only',
+        sourceType: 'static',
+      }),
+      makeField('full_mortgage', 'رهن کامل', { suffixText: 'تومان', dealScope: 'mortgage_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'rent_courtyard',
+    name: 'رهن و اجاره حیاط',
+    description: 'قالب رهن و اجاره یا رهن کامل حیاط با تفکیک خودکار شرایط مالی',
+    categorySlug: 'courtyard',
+    dealType: 'rent_mortgage',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'رهن و اجاره حیاط | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 90,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('city_district', 'شهر و محله'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('deposit', 'رهن', { suffixText: 'تومان', dealScope: 'rent_only' }),
+      makeField('monthly_rent', 'اجاره', { suffixText: 'تومان', dealScope: 'rent_only' }),
+      makeField('divider', 'خط جداکننده', {
+        showLabel: false,
+        staticValue: '------------------------',
+        dealScope: 'rent_only',
+        sourceType: 'static',
+      }),
+      makeField('full_mortgage', 'رهن کامل', { suffixText: 'تومان', dealScope: 'mortgage_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+  {
+    key: 'rent_shop',
+    name: 'رهن و اجاره مغازه',
+    description: 'قالب رهن و اجاره یا رهن کامل مغازه با انشعابات',
+    categorySlug: 'shop',
+    dealType: 'rent_mortgage',
+    isActive: true,
+    isDefault: true,
+    isSystemCore: true,
+    headerText: 'رهن و اجاره مغازه | املاک کاشانه',
+    footerText: '',
+    dividerText: '------------------------',
+    includeContactInfo: true,
+    includeSocialLinks: true,
+    includeSiteUrl: true,
+    sortOrder: 100,
+    fieldsConfig: [
+      makeField('code', 'کد ملک'),
+      makeField('city_district', 'شهر و محله'),
+      makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('utilities', 'انشعابات'),
+      makeField('deposit', 'رهن', { suffixText: 'تومان', dealScope: 'rent_only' }),
+      makeField('monthly_rent', 'اجاره', { suffixText: 'تومان', dealScope: 'rent_only' }),
+      makeField('divider', 'خط جداکننده', {
+        showLabel: false,
+        staticValue: '------------------------',
+        dealScope: 'rent_only',
+        sourceType: 'static',
+      }),
+      makeField('full_mortgage', 'رهن کامل', { suffixText: 'تومان', dealScope: 'mortgage_only' }),
+      makeField('description', 'توضیحات'),
+      makeField('office_address', 'آدرس دفتر'),
+      makeField('contact_links', 'راه های ارتباطی', { showLabel: false }),
+    ],
+  },
+];
+
+const VALID_DEAL_SCOPES = new Set<string>(['all', 'sale_only', 'rent_only', 'mortgage_only']);
+const VALID_TEMPLATE_DEAL_TYPES = new Set<string>([
+  'all',
+  'sale_presale',
+  'sale',
+  'presale',
+  'rent_mortgage',
+  'rent',
+  'mortgage',
+]);
+
+export function ensureDefaultAdTemplates(
+  existing: StoredAdTemplate[] | undefined,
+  timestamp: string,
+): StoredAdTemplate[] {
+  const byKey = new Map<string, StoredAdTemplate>();
+  const custom: StoredAdTemplate[] = [];
+  if (Array.isArray(existing)) {
+    for (const row of existing) {
+      if (row && typeof row.key === 'string' && row.key) {
+        if (DEFAULT_AD_TEMPLATES.some((d) => d.key === row.key)) {
+          byKey.set(row.key, row);
+        } else {
+          custom.push(row);
+        }
+      }
+    }
+  }
+
+  const out: StoredAdTemplate[] = [];
+  for (const seed of DEFAULT_AD_TEMPLATES) {
+    const prev = byKey.get(seed.key);
+    if (prev) {
+      out.push({
+        ...prev,
+        isSystemCore: true,
+        fieldsConfig: Array.isArray(prev.fieldsConfig) && prev.fieldsConfig.length > 0
+          ? prev.fieldsConfig
+          : seed.fieldsConfig.map((f) => ({ ...f })),
+      });
+    } else {
+      out.push({
+        id: `adtmpl-${crypto.createHash('md5').update(seed.key).digest('hex').slice(0, 12)}`,
+        key: seed.key,
+        name: seed.name,
+        description: seed.description,
+        categorySlug: seed.categorySlug,
+        dealType: seed.dealType,
+        isActive: seed.isActive,
+        isDefault: seed.isDefault,
+        isSystemCore: true,
+        headerText: seed.headerText,
+        footerText: seed.footerText,
+        dividerText: seed.dividerText,
+        includeContactInfo: seed.includeContactInfo,
+        includeSocialLinks: seed.includeSocialLinks,
+        includeSiteUrl: seed.includeSiteUrl,
+        fieldsConfig: seed.fieldsConfig.map((f) => ({ ...f })),
+        sortOrder: seed.sortOrder,
+        createdByLabel: 'system',
+        updatedByLabel: 'system',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    }
+  }
+  out.push(...custom);
+  out.sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, 'fa'));
+  return out;
+}
+
+export function normalizeFieldsConfigInput(rawFields: unknown): AdTemplateFieldConfig[] {
+  if (!Array.isArray(rawFields)) {
+    throw new Error('ساختار فیلدهای قالب باید به صورت آرایه ارسال شود.');
+  }
+  const normalized: AdTemplateFieldConfig[] = [];
+  const seen = new Map<string, number>();
+  for (let idx = 0; idx < rawFields.length; idx += 1) {
+    const item = rawFields[idx] as Record<string, unknown> | null;
+    if (!item || typeof item !== 'object') continue;
+    const fkey = String(item.field_key ?? item.fieldKey ?? '').trim().slice(0, 80);
+    if (!fkey) continue;
+    const label = (String(item.label ?? fkey).trim() || fkey).slice(0, 120);
+    const baseId = (String(item.id ?? fkey).trim() || `${fkey}_${idx}`).slice(0, 90);
+    const cnt = (seen.get(baseId) ?? 0) + 1;
+    seen.set(baseId, cnt);
+    const uid = cnt === 1 ? baseId : `${baseId}_${cnt}`;
+    const rawScope = String(item.deal_scope ?? item.dealScope ?? 'all').trim();
+    const dealScope: AdTemplateDealScope = VALID_DEAL_SCOPES.has(rawScope)
+      ? (rawScope as AdTemplateDealScope)
+      : 'all';
+    normalized.push({
+      id: uid,
+      fieldKey: fkey,
+      label,
+      enabled: item.enabled === undefined ? true : Boolean(item.enabled),
+      showLabel: (item.show_label ?? item.showLabel) === undefined ? true : Boolean(item.show_label ?? item.showLabel),
+      prefixText: String(item.prefix_text ?? item.prefixText ?? '').trim().slice(0, 120),
+      suffixText: String(item.suffix_text ?? item.suffixText ?? '').trim().slice(0, 120),
+      staticValue: String(item.static_value ?? item.staticValue ?? '').trim().slice(0, 500),
+      dealScope,
+      booleanTrueText: String(item.boolean_true_text ?? item.booleanTrueText ?? 'دارد').trim().slice(0, 60) || 'دارد',
+      booleanFalseText: String(item.boolean_false_text ?? item.booleanFalseText ?? 'ندارد').trim().slice(0, 60) || 'ندارد',
+      sourceType: String(item.source_type ?? item.sourceType ?? 'auto').trim().slice(0, 24) || 'auto',
+    });
+  }
+  if (normalized.length === 0) {
+    throw new Error('قالب آگهی باید حداقل یک فیلد معتبر داشته باشد.');
+  }
+  return normalized;
+}
+
+export function normalizeAdTemplateInput(
+  raw: Record<string, unknown>,
+  partial: boolean,
+): Partial<StoredAdTemplate> {
+  const out: Partial<StoredAdTemplate> = {};
+
+  if ('name' in raw || !partial) {
+    const name = String(raw.name ?? '').trim().slice(0, 160);
+    if (!name) throw new Error('نام قالب آگهی الزامی است.');
+    out.name = name;
+  }
+
+  if ('key' in raw || !partial) {
+    let rawKey = String(raw.key ?? '').trim().toLowerCase();
+    if (!rawKey && out.name) {
+      rawKey = out.name.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'custom_template';
+    }
+    rawKey = rawKey.replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+    if (!rawKey) throw new Error('شناسه کلیدی قالب نامعتبر است.');
+    out.key = rawKey;
+  }
+
+  if ('description' in raw || !partial) {
+    out.description = String(raw.description ?? '').trim().slice(0, 500);
+  }
+
+  if ('category_slug' in raw || 'categorySlug' in raw || !partial) {
+    out.categorySlug = String(raw.category_slug ?? raw.categorySlug ?? '').trim().slice(0, 40);
+  }
+
+  if ('deal_type' in raw || 'dealType' in raw || !partial) {
+    const dt = String(raw.deal_type ?? raw.dealType ?? 'sale_presale').trim();
+    if (!VALID_TEMPLATE_DEAL_TYPES.has(dt)) {
+      throw new Error('نوع معامله انتخاب شده برای قالب معتبر نیست.');
+    }
+    out.dealType = dt as AdTemplateDealType;
+  }
+
+  if ('is_active' in raw || 'isActive' in raw || !partial) {
+    const v = raw.is_active ?? raw.isActive;
+    out.isActive = v === undefined && !partial ? true : Boolean(v);
+  }
+
+  if ('is_default' in raw || 'isDefault' in raw || !partial) {
+    const v = raw.is_default ?? raw.isDefault;
+    out.isDefault = v === undefined && !partial ? false : Boolean(v);
+  }
+
+  if ('header_text' in raw || 'headerText' in raw || !partial) {
+    out.headerText = String(raw.header_text ?? raw.headerText ?? '').trim().slice(0, 240);
+  }
+
+  if ('footer_text' in raw || 'footerText' in raw || !partial) {
+    out.footerText = String(raw.footer_text ?? raw.footerText ?? '').trim().slice(0, 600);
+  }
+
+  if ('divider_text' in raw || 'dividerText' in raw || !partial) {
+    const div = String(raw.divider_text ?? raw.dividerText ?? '------------------------').trim().slice(0, 64);
+    out.dividerText = div || '------------------------';
+  }
+
+  if ('include_contact_info' in raw || 'includeContactInfo' in raw || !partial) {
+    const v = raw.include_contact_info ?? raw.includeContactInfo;
+    out.includeContactInfo = v === undefined && !partial ? true : Boolean(v);
+  }
+
+  if ('include_social_links' in raw || 'includeSocialLinks' in raw || !partial) {
+    const v = raw.include_social_links ?? raw.includeSocialLinks;
+    out.includeSocialLinks = v === undefined && !partial ? true : Boolean(v);
+  }
+
+  if ('include_site_url' in raw || 'includeSiteUrl' in raw || !partial) {
+    const v = raw.include_site_url ?? raw.includeSiteUrl;
+    out.includeSiteUrl = v === undefined && !partial ? true : Boolean(v);
+  }
+
+  if ('sort_order' in raw || 'sortOrder' in raw || !partial) {
+    const num = Number(raw.sort_order ?? raw.sortOrder ?? 100);
+    out.sortOrder = Number.isFinite(num) ? Math.max(1, Math.min(999, Math.round(num))) : 100;
+  }
+
+  if ('fields_config' in raw || 'fieldsConfig' in raw || !partial) {
+    out.fieldsConfig = normalizeFieldsConfigInput(raw.fields_config ?? raw.fieldsConfig);
+  }
+
+  return out;
+}
+
+export function serializeAdTemplate(tmpl: StoredAdTemplate) {
+  return {
+    id: tmpl.id,
+    key: tmpl.key,
+    name: tmpl.name,
+    description: tmpl.description,
+    category_slug: tmpl.categorySlug,
+    deal_type: tmpl.dealType,
+    is_active: tmpl.isActive,
+    is_default: tmpl.isDefault,
+    is_system_core: tmpl.isSystemCore,
+    header_text: tmpl.headerText,
+    footer_text: tmpl.footerText,
+    divider_text: tmpl.dividerText,
+    include_contact_info: tmpl.includeContactInfo,
+    include_social_links: tmpl.includeSocialLinks,
+    include_site_url: tmpl.includeSiteUrl,
+    fields_config: tmpl.fieldsConfig.map((f) => ({
+      id: f.id,
+      field_key: f.fieldKey,
+      label: f.label,
+      enabled: f.enabled,
+      show_label: f.showLabel,
+      prefix_text: f.prefixText,
+      suffix_text: f.suffixText,
+      static_value: f.staticValue,
+      deal_scope: f.dealScope,
+      boolean_true_text: f.booleanTrueText,
+      boolean_false_text: f.booleanFalseText,
+      source_type: f.sourceType,
+    })),
+    sort_order: tmpl.sortOrder,
+    created_by_label: tmpl.createdByLabel,
+    updated_by_label: tmpl.updatedByLabel,
+    created_at: tmpl.createdAt,
+    updated_at: tmpl.updatedAt,
+  };
+}
+
+export function serializeAdTemplateAudit(log: StoredAdTemplateAuditLog) {
+  return {
+    id: log.id,
+    template_id: log.templateId,
+    template_key: log.templateKey,
+    template_name: log.templateName,
+    action: log.action,
+    source: log.source,
+    actor_type: log.actorType,
+    actor_label: log.actorLabel,
+    details: log.details,
+    before_snapshot: log.beforeSnapshot ?? {},
+    after_snapshot: log.afterSnapshot ?? {},
+    created_at: log.createdAt,
+  };
+}
+
+export function serializeChatbotAdDraft(draft: StoredChatbotAdDraft) {
+  const effective = (draft.editedText || draft.renderedText || '').trim();
+  return {
+    id: draft.id,
+    conversation_id: draft.conversationId,
+    template_id: draft.templateId,
+    template_key: draft.templateKey,
+    template_name: draft.templateName,
+    property_id: draft.propertyId,
+    property_code: draft.propertyCode,
+    category_slug: draft.categorySlug,
+    deal_type: draft.dealType,
+    rendered_text: draft.renderedText,
+    edited_text: draft.editedText,
+    effective_text: effective,
+    status: draft.status,
+    published_platforms: [...draft.publishedPlatforms],
+    created_at: draft.createdAt,
+    updated_at: draft.updatedAt,
+  };
+}
+
+function dealMatchesTemplate(propDeal: string, tmplDeal: string): boolean {
+  const pd = (propDeal || '').trim().toLowerCase();
+  const td = (tmplDeal || '').trim().toLowerCase();
+  if (!td || td === 'all') return true;
+  if (pd === td) return true;
+  if (td === 'sale_presale' && ['sale', 'presale', 'sale_presale'].includes(pd)) return true;
+  if (td === 'rent_mortgage' && ['rent', 'mortgage', 'rent_mortgage'].includes(pd)) return true;
+  if (td === 'sale' && ['sale', 'presale'].includes(pd)) return true;
+  if (td === 'rent' && pd === 'rent') return true;
+  if (td === 'mortgage' && pd === 'mortgage') return true;
+  return false;
+}
+
+function detectKolangiHint(propertyData?: Record<string, unknown> | null): boolean {
+  if (!propertyData) return false;
+  if (String(propertyData.template_key ?? propertyData.templateKey ?? '').trim().toLowerCase() === 'sale_kolangi') {
+    return true;
+  }
+  const sub = String(propertyData.subcategory ?? propertyData.property_type ?? '').trim().toLowerCase();
+  if (sub === 'kolangi' || sub === 'کلنگی') return true;
+  const feats = Array.isArray(propertyData.features) ? propertyData.features.join(' ') : '';
+  const hay = `${propertyData.title ?? ''} ${propertyData.description ?? ''} ${propertyData.category_title ?? propertyData.categoryTitle ?? ''} ${feats}`;
+  return hay.includes('کلنگی');
+}
+
+export function resolveAdTemplate(
+  templates: StoredAdTemplate[],
+  opts: {
+    categorySlug?: string;
+    dealType?: string;
+    propertyData?: Record<string, unknown> | null;
+    templateKey?: string | null;
+    templateId?: string | null;
+  },
+): StoredAdTemplate {
+  const active = templates.filter((t) => t.isActive);
+  if (opts.templateId) {
+    const found = templates.find((t) => t.id === opts.templateId);
+    if (found) return found;
+  }
+  if (opts.templateKey) {
+    const found = templates.find((t) => t.key === opts.templateKey);
+    if (found) return found;
+  }
+
+  const cat = (opts.categorySlug ?? '').trim().toLowerCase();
+  const deal = (opts.dealType ?? 'sale').trim().toLowerCase();
+
+  if (cat === 'land' && ['sale', 'presale', 'sale_presale'].includes(deal) && detectKolangiHint(opts.propertyData)) {
+    const kol = active.find((t) => t.key === 'sale_kolangi');
+    if (kol) return kol;
+  }
+
+  const exactDefault = active
+    .filter((t) => t.categorySlug.toLowerCase() === cat && dealMatchesTemplate(deal, t.dealType) && t.isDefault)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  if (exactDefault[0]) return exactDefault[0];
+
+  const exactAny = active
+    .filter((t) => t.categorySlug.toLowerCase() === cat && dealMatchesTemplate(deal, t.dealType))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  if (exactAny[0]) return exactAny[0];
+
+  const dealFallback = active
+    .filter((t) => dealMatchesTemplate(deal, t.dealType))
+    .sort((a, b) => Number(!a.isDefault) - Number(!b.isDefault) || a.sortOrder - b.sortOrder);
+  if (dealFallback[0]) return dealFallback[0];
+
+  return active[0] ?? templates[0];
+}
+
+function inferDealMode(propertyData: Record<string, unknown>, pricing: Record<string, unknown>): 'sale' | 'rent' | 'mortgage' {
+  const raw = String(propertyData.deal_type ?? propertyData.dealType ?? '').trim().toLowerCase();
+  if (raw === 'sale' || raw === 'presale' || raw === 'sale_presale') return 'sale';
+  if (raw === 'mortgage') return 'mortgage';
+  if (raw === 'rent') return 'rent';
+
+  if (pricing.price || propertyData.price) return 'sale';
+  if ((pricing.deposit || propertyData.deposit) && (pricing.monthly_rent || pricing.monthlyRent || propertyData.monthly_rent || propertyData.monthlyRent)) {
+    return 'rent';
+  }
+  if (pricing.full_mortgage || pricing.deposit || propertyData.deposit) return 'mortgage';
+  const lbl = String(propertyData.deal_type_label ?? propertyData.dealTypeLabel ?? '');
+  if (lbl.includes('رهن کامل')) return 'mortgage';
+  if (lbl.includes('رهن') || lbl.includes('اجاره')) return 'rent';
+  return 'sale';
+}
+
+function formatNumberStr(raw: unknown): string {
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return '';
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  return Math.round(num).toLocaleString('en-US');
+}
+
+function formatBoolStr(val: unknown, trueText: string, falseText: string): string {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'boolean') return val ? trueText : falseText;
+  if (typeof val === 'number') return val !== 0 ? trueText : falseText;
+  const s = String(val).trim().toLowerCase();
+  if (['true', '1', 'yes', 'بله', 'دارد', 'ماشین رو', 'قابل سکونت است', 'قابل سکونت'].includes(s)) return trueText;
+  if (['false', '0', 'no', 'خیر', 'ندارد', 'ماشین نرو', 'قابل سکونت نیست'].includes(s)) return falseText;
+  return String(val).trim();
+}
+
+function buildDynamicLookup(propertyData: Record<string, unknown>): Record<string, unknown> {
+  const lookup: Record<string, unknown> = {};
+  const dyn = propertyData.dynamic_values ?? propertyData.dynamicValues;
+  if (Array.isArray(dyn)) {
+    for (const row of dyn) {
+      if (!row || typeof row !== 'object') continue;
+      const item = row as Record<string, unknown>;
+      const key = String(item.field_key ?? item.fieldKey ?? '').trim();
+      if (!key) continue;
+      let val: unknown = item.display_value ?? item.displayValue ?? item.value_text ?? item.valueText ?? item.value;
+      if (item.value_boolean !== undefined && item.value_boolean !== null) val = item.value_boolean;
+      else if (item.valueBoolean !== undefined && item.valueBoolean !== null) val = item.valueBoolean;
+      else if (item.value_number !== undefined && item.value_number !== null && (val === undefined || val === '')) val = item.value_number;
+      else if (item.valueNumber !== undefined && item.valueNumber !== null && (val === undefined || val === '')) val = item.valueNumber;
+      if (val !== undefined && val !== null && val !== '') lookup[key] = val;
+    }
+  } else if (dyn && typeof dyn === 'object') {
+    for (const [k, v] of Object.entries(dyn as Record<string, unknown>)) {
+      if (v !== undefined && v !== null && v !== '') lookup[k] = v;
+    }
+  }
+  const extra = (propertyData.custom_fields ?? propertyData.extra_fields) as Record<string, unknown> | undefined;
+  if (extra && typeof extra === 'object') {
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== undefined && v !== null && v !== '') lookup[k] = v;
+    }
+  }
+  return lookup;
+}
+
+function resolveFieldValue(opts: {
+  field: AdTemplateFieldConfig;
+  propertyData: Record<string, unknown>;
+  pricing: Record<string, unknown>;
+  dynamicLookup: Record<string, unknown>;
+  contactCtx: AdContactContext;
+  template: StoredAdTemplate;
+  includePrice: boolean;
+  dealMode: 'sale' | 'rent' | 'mortgage';
+}): { value: string; isCompleteBlock: boolean } {
+  const { field, propertyData, pricing, dynamicLookup, contactCtx, template, includePrice, dealMode } = opts;
+  const fkey = field.fieldKey;
+  const trueTxt = field.booleanTrueText || 'دارد';
+  const falseTxt = field.booleanFalseText || 'ندارد';
+
+  if (fkey === 'divider') {
+    return { value: field.staticValue || template.dividerText || '------------------------', isCompleteBlock: true };
+  }
+  if (fkey === 'static' || field.sourceType === 'static') {
+    return { value: (field.staticValue || '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'code') return { value: String(propertyData.code ?? '').trim(), isCompleteBlock: false };
+  if (fkey === 'title') return { value: String(propertyData.title ?? '').trim(), isCompleteBlock: false };
+  if (fkey === 'category_title') {
+    return { value: String(propertyData.category_title ?? propertyData.categoryTitle ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'deal_type_label') {
+    return { value: String(propertyData.deal_type_label ?? propertyData.dealTypeLabel ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'location' || fkey === 'city_district') {
+    const city = String(propertyData.city ?? 'تبریز').trim();
+    const district = String(propertyData.district ?? '').trim();
+    const locLabel = String(propertyData.public_location_label ?? propertyData.publicLocationLabel ?? '').trim();
+    const base = district ? `${city} - ${district}` : city;
+    if (fkey === 'location' && locLabel && !base.includes(locLabel)) {
+      return { value: `${base} (${locLabel})`, isCompleteBlock: false };
+    }
+    return { value: base, isCompleteBlock: false };
+  }
+  if (fkey === 'area') {
+    const v = propertyData.area ?? propertyData.land_area ?? propertyData.landArea;
+    return { value: formatNumberStr(v), isCompleteBlock: false };
+  }
+  if (fkey === 'land_area') {
+    return { value: formatNumberStr(propertyData.land_area ?? propertyData.landArea), isCompleteBlock: false };
+  }
+  if (fkey === 'bedrooms' || fkey === 'bathrooms' || fkey === 'floor' || fkey === 'total_floors' || fkey === 'year_built') {
+    const camel = fkey.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
+    const raw = propertyData[fkey] ?? propertyData[camel];
+    if (raw === undefined || raw === null || raw === '' || raw === 0) return { value: '', isCompleteBlock: false };
+    if (fkey === 'year_built') return { value: String(raw).trim(), isCompleteBlock: false };
+    return { value: formatNumberStr(raw), isCompleteBlock: false };
+  }
+  if (fkey === 'has_elevator' || fkey === 'elevator') {
+    let val: unknown = propertyData.has_elevator ?? propertyData.hasElevator ?? dynamicLookup.has_elevator ?? dynamicLookup.elevator;
+    if (val === undefined && Array.isArray(propertyData.features)) {
+      if (propertyData.features.some((x) => String(x).includes('آسانسور'))) val = true;
+    }
+    return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
+  }
+  if (fkey === 'has_parking' || fkey === 'parking') {
+    let val: unknown = propertyData.has_parking ?? propertyData.hasParking;
+    if (val === undefined && (propertyData.parking_count ?? propertyData.parkingCount) !== undefined) {
+      val = Number(propertyData.parking_count ?? propertyData.parkingCount) > 0;
+    }
+    if (val === undefined) val = dynamicLookup.has_parking ?? dynamicLookup.parking;
+    if (val === undefined && Array.isArray(propertyData.features)) {
+      if (propertyData.features.some((x) => String(x).includes('پارکینگ'))) val = true;
+    }
+    return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
+  }
+  if (fkey === 'car_accessible_alley') {
+    const val = propertyData.car_accessible_alley ?? propertyData.carAccessibleAlley ?? dynamicLookup.car_accessible_alley;
+    return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
+  }
+  if (fkey === 'habitable') {
+    const val = propertyData.habitable ?? dynamicLookup.habitable;
+    return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
+  }
+  if (fkey === 'utilities') {
+    const val = propertyData.utilities ?? dynamicLookup.utilities;
+    if (Array.isArray(val)) return { value: val.map((x) => String(x).trim()).filter(Boolean).join('، '), isCompleteBlock: false };
+    return { value: String(val ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'document_type') {
+    const val = propertyData.document_type ?? propertyData.documentType ?? dynamicLookup.document_type;
+    return { value: String(val ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'features') {
+    const feats = propertyData.features;
+    if (Array.isArray(feats)) return { value: feats.map((x) => String(x).trim()).filter(Boolean).join('، '), isCompleteBlock: false };
+    return { value: String(feats ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'description') {
+    return { value: String(propertyData.description ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'price') {
+    if (!includePrice || dealMode !== 'sale') return { value: '', isCompleteBlock: false };
+    return { value: formatNumberStr(pricing.price ?? propertyData.price), isCompleteBlock: false };
+  }
+  if (fkey === 'price_per_meter') {
+    if (!includePrice || dealMode !== 'sale') return { value: '', isCompleteBlock: false };
+    return {
+      value: formatNumberStr(pricing.price_per_meter ?? pricing.pricePerMeter ?? propertyData.price_per_meter ?? propertyData.pricePerMeter),
+      isCompleteBlock: false,
+    };
+  }
+  if (fkey === 'deposit') {
+    if (!includePrice || dealMode !== 'rent') return { value: '', isCompleteBlock: false };
+    return { value: formatNumberStr(pricing.deposit ?? propertyData.deposit), isCompleteBlock: false };
+  }
+  if (fkey === 'monthly_rent') {
+    if (!includePrice || dealMode !== 'rent') return { value: '', isCompleteBlock: false };
+    return {
+      value: formatNumberStr(pricing.monthly_rent ?? pricing.monthlyRent ?? propertyData.monthly_rent ?? propertyData.monthlyRent),
+      isCompleteBlock: false,
+    };
+  }
+  if (fkey === 'full_mortgage') {
+    if (!includePrice || dealMode !== 'mortgage') return { value: '', isCompleteBlock: false };
+    return {
+      value: formatNumberStr(pricing.full_mortgage ?? pricing.deposit ?? propertyData.full_mortgage ?? propertyData.deposit),
+      isCompleteBlock: false,
+    };
+  }
+  if (fkey === 'office_address') {
+    if (!template.includeContactInfo) return { value: '', isCompleteBlock: false };
+    return { value: (contactCtx.officeAddress || '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'office_phones') {
+    if (!template.includeContactInfo) return { value: '', isCompleteBlock: false };
+    const phones = Array.from(new Set([contactCtx.mainPhone.trim(), contactCtx.supportPhone.trim()].filter(Boolean)));
+    return { value: phones.join(' | '), isCompleteBlock: false };
+  }
+  if (fkey === 'site_link') {
+    if (!template.includeSiteUrl) return { value: '', isCompleteBlock: false };
+    const siteUrl = (contactCtx.publicSiteUrl || '').trim().replace(/\/+$/, '');
+    const slug = String(propertyData.slug ?? propertyData.code ?? '').trim();
+    if (siteUrl && slug) return { value: `${siteUrl}/properties/${slug}`, isCompleteBlock: false };
+    return { value: '', isCompleteBlock: false };
+  }
+  if (fkey === 'contact_links') {
+    const parts: string[] = [];
+    if (template.includeContactInfo) {
+      if (contactCtx.mainPhone.trim()) parts.push(`تماس: ${contactCtx.mainPhone.trim()}`);
+      if (contactCtx.supportPhone.trim() && contactCtx.supportPhone.trim() !== contactCtx.mainPhone.trim()) {
+        parts.push(`پشتیبانی: ${contactCtx.supportPhone.trim()}`);
+      }
+    }
+    if (template.includeSiteUrl) {
+      const siteUrl = (contactCtx.publicSiteUrl || '').trim().replace(/\/+$/, '');
+      const slug = String(propertyData.slug ?? propertyData.code ?? '').trim();
+      if (siteUrl && slug) parts.push(`مشاهده جزئیات: ${siteUrl}/properties/${slug}`);
+      else if (siteUrl) parts.push(`وب سایت: ${siteUrl}`);
+    }
+    if (template.includeSocialLinks) {
+      const socials: string[] = [];
+      if (contactCtx.telegramUrl.trim()) socials.push(`تلگرام: ${contactCtx.telegramUrl.trim()}`);
+      if (contactCtx.rubikaUrl.trim()) socials.push(`روبیکا: ${contactCtx.rubikaUrl.trim()}`);
+      if (contactCtx.instagramUrl.trim()) socials.push(`اینستاگرام: ${contactCtx.instagramUrl.trim()}`);
+      if (contactCtx.whatsappUrl.trim()) socials.push(`واتساپ: ${contactCtx.whatsappUrl.trim()}`);
+      if (socials.length > 0) parts.push(socials.join(' | '));
+    }
+    return { value: parts.join('\n'), isCompleteBlock: true };
+  }
+
+  const fallback = propertyData[fkey] ?? dynamicLookup[fkey];
+  if (fallback === undefined || fallback === null || fallback === '') return { value: '', isCompleteBlock: false };
+  if (typeof fallback === 'boolean') return { value: formatBoolStr(fallback, trueTxt, falseTxt), isCompleteBlock: false };
+  if (Array.isArray(fallback)) {
+    return { value: fallback.map((x) => String(x).trim()).filter(Boolean).join('، '), isCompleteBlock: false };
+  }
+  return { value: String(fallback).trim(), isCompleteBlock: false };
+}
+
+export function renderAdWithTemplate(opts: {
+  template: StoredAdTemplate;
+  propertyData: Record<string, unknown>;
+  contactCtx?: Partial<AdContactContext>;
+  includePrice?: boolean;
+  confidentialValues?: Record<string, unknown> | null;
+}) {
+  const { template, propertyData, includePrice = true, confidentialValues } = opts;
+  const rawCtx = opts.contactCtx || {};
+  const contactCtx: AdContactContext = {
+    brandName: rawCtx.brandName || 'املاک کاشانه',
+    officeAddress: rawCtx.officeAddress || '',
+    mainPhone: rawCtx.mainPhone || '',
+    supportPhone: rawCtx.supportPhone || '',
+    workingHours: rawCtx.workingHours || '',
+    telegramUrl: rawCtx.telegramUrl || '',
+    instagramUrl: rawCtx.instagramUrl || '',
+    rubikaUrl: rawCtx.rubikaUrl || '',
+    whatsappUrl: rawCtx.whatsappUrl || '',
+    publicSiteUrl: rawCtx.publicSiteUrl || '',
+  };
+  const pricing = (
+    propertyData.pricing && typeof propertyData.pricing === 'object' ? propertyData.pricing : {}
+  ) as Record<string, unknown>;
+  const dynamicLookup = buildDynamicLookup(propertyData);
+  const dealMode = inferDealMode(propertyData, pricing);
+
+  const lines: string[] = [];
+  const usedFields: string[] = [];
+  const skippedFields: string[] = [];
+
+  if (template.headerText.trim()) {
+    lines.push(template.headerText.trim());
+  }
+
+  for (const field of template.fieldsConfig) {
+    if (!field.enabled) {
+      skippedFields.push(field.fieldKey);
+      continue;
+    }
+    if (field.dealScope === 'sale_only' && dealMode !== 'sale') {
+      skippedFields.push(field.fieldKey);
+      continue;
+    }
+    if (field.dealScope === 'rent_only' && dealMode !== 'rent') {
+      skippedFields.push(field.fieldKey);
+      continue;
+    }
+    if (field.dealScope === 'mortgage_only' && dealMode !== 'mortgage') {
+      skippedFields.push(field.fieldKey);
+      continue;
+    }
+
+    const { value, isCompleteBlock } = resolveFieldValue({
+      field,
+      propertyData,
+      pricing,
+      dynamicLookup,
+      contactCtx,
+      template,
+      includePrice,
+      dealMode,
+    });
+    if (!value) {
+      skippedFields.push(field.fieldKey);
+      continue;
+    }
+
+    let line = '';
+    if (isCompleteBlock) {
+      line = value;
+      if (field.prefixText) line = `${field.prefixText} ${line}`;
+      if (field.suffixText) line = `${line} ${field.suffixText}`;
+    } else {
+      let bodyPart = field.suffixText ? `${value} ${field.suffixText}`.trim() : value;
+      if (field.prefixText) bodyPart = `${field.prefixText} ${bodyPart}`.trim();
+      line = field.showLabel && field.label ? `${field.label}: ${bodyPart}` : bodyPart;
+    }
+    lines.push(line);
+    usedFields.push(field.fieldKey);
+  }
+
+  if (template.footerText.trim()) {
+    lines.push(template.footerText.trim());
+  }
+
+  const renderedText = lines.filter((l) => l.trim().length > 0).join('\n').trim();
+  assertNoConfidentialLeak(renderedText, confidentialValues);
+  return {
+    renderedText,
+    templateId: template.id,
+    templateKey: template.key,
+    templateName: template.name,
+    dealMode,
+    usedFields,
+    skippedFields,
+  };
+}
+
+export function extractContactContextFromStore(
+  store: {
+    siteSettings?: Record<string, unknown>;
+    aboutContact?: Record<string, unknown>;
+  },
+  publicSiteUrl = '',
+): AdContactContext {
+  const s = (store.siteSettings ?? {}) as Record<string, unknown>;
+  const ac = (store.aboutContact ?? {}) as Record<string, unknown>;
+  const siteUrl = (publicSiteUrl || String(s.site_url ?? s.public_site_url ?? '')).trim().replace(/\/+$/, '');
+  return {
+    brandName: String(s.brand_name ?? ac.brand_name ?? 'املاک کاشانه').trim(),
+    officeAddress: String(s.office_address ?? ac.office_address ?? 'تبریز، ولیعصر').trim(),
+    mainPhone: String(s.main_phone ?? ac.main_phone ?? '04133300000').trim(),
+    supportPhone: String(s.support_phone ?? ac.support_phone ?? '').trim(),
+    workingHours: String(s.working_hours ?? ac.working_hours ?? '').trim(),
+    telegramUrl: String(s.telegram_url ?? ac.telegram_url ?? '').trim(),
+    instagramUrl: String(s.instagram_url ?? ac.instagram_url ?? '').trim(),
+    rubikaUrl: String(s.rubika_url ?? ac.rubika_url ?? '').trim(),
+    whatsappUrl: String(s.whatsapp_url ?? ac.whatsapp_url ?? '').trim(),
+    publicSiteUrl: siteUrl,
+  };
+}

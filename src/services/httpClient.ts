@@ -38,6 +38,24 @@ export function getStoredAccessToken(): string | null {
   }
 }
 
+export function getOrCreateGuestViewerId(): string {
+  const storageKey = 'kashaneh_guest_viewer_v1';
+  try {
+    const existing = localStorage.getItem(storageKey);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `gst${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(storageKey, generated);
+    return generated;
+  } catch {
+    return 'guest_session_fallback';
+  }
+}
+
 export async function drfFetch<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -54,6 +72,8 @@ export async function drfFetch<T>(
   }
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
+  } else if (!token && !headers.has('X-Kashaneh-Viewer-Id')) {
+    headers.set('X-Kashaneh-Viewer-Id', getOrCreateGuestViewerId());
   }
 
   const controller = new AbortController();
@@ -135,6 +155,8 @@ export async function sameOriginFetch<T>(
   }
   if (scopeUser && !headers.has('X-Kashaneh-User')) {
     headers.set('X-Kashaneh-User', scopeUser);
+  } else if (!token && !headers.has('X-Kashaneh-Viewer-Id')) {
+    headers.set('X-Kashaneh-Viewer-Id', getOrCreateGuestViewerId());
   }
 
   const controller = new AbortController();

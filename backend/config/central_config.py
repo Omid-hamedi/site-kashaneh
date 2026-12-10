@@ -77,6 +77,16 @@ class ChatbotDefaultsConfig:
 
 
 @dataclass(frozen=True)
+class TelegramProxyDefaultsConfig:
+    enabled: bool
+    proxy_url: str
+    auto_failover: bool
+    fallback_to_direct: bool
+    timeout_seconds: int
+    allow_localhost: bool
+
+
+@dataclass(frozen=True)
 class CentralBackendConfig:
     env: str
     debug: bool
@@ -114,6 +124,7 @@ class CentralBackendConfig:
     commission: CommissionDefaults
     android_app: AndroidAppConfig
     chatbot: ChatbotDefaultsConfig
+    telegram_proxy: TelegramProxyDefaultsConfig
 
     def to_masked_admin_dict(self) -> dict[str, object]:
         """Return central settings safe for Admin panel inspection with secrets masked."""
@@ -124,6 +135,7 @@ class CentralBackendConfig:
         data["telegram"]["token_or_secret"] = mask_secret(self.telegram.token_or_secret)
         data["rubika"]["token_or_secret"] = mask_secret(self.rubika.token_or_secret)
         data["chatbot"]["api_key"] = mask_secret(self.chatbot.api_key)
+        data["telegram_proxy"]["proxy_url"] = mask_secret(self.telegram_proxy.proxy_url)
         return data
 
     def validate_production_secrets(self) -> list[str]:
@@ -236,5 +248,13 @@ def load_central_config() -> CentralBackendConfig:
             api_key=env_str("AI_CHATBOT_API_KEY", "") or env_str("GEMINI_API_KEY", ""),
             model_name=env_str("AI_CHATBOT_MODEL", "gemini-3.5-flash-lite"),
             timeout_seconds=min(60, max(5, env_int("AI_CHATBOT_TIMEOUT_SECONDS", 20))),
+        ),
+        telegram_proxy=TelegramProxyDefaultsConfig(
+            enabled=env_bool("TELEGRAM_PROXY_ENABLED", False),
+            proxy_url=env_str("TELEGRAM_PROXY_URL", ""),
+            auto_failover=env_bool("TELEGRAM_PROXY_AUTO_FAILOVER", True),
+            fallback_to_direct=env_bool("TELEGRAM_PROXY_FALLBACK_DIRECT", False),
+            timeout_seconds=min(60, max(3, env_int("TELEGRAM_PROXY_TIMEOUT_SECONDS", 12))),
+            allow_localhost=env_bool("TELEGRAM_PROXY_ALLOW_LOCALHOST", False),
         ),
     )

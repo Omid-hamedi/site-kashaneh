@@ -5,10 +5,13 @@ import {
   Bell,
   Bot,
   Building2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  EyeOff,
   FileText,
+  Globe,
   Hash,
   Home,
   Inbox,
@@ -16,18 +19,22 @@ import {
   Lock,
   LogOut,
   MapPin,
+  Megaphone,
   Menu,
   Moon,
   Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Sun,
   Users,
   X,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { AnnouncementHost } from '../ui/AnnouncementRenderer';
 import { useAuth } from '../../contexts/AuthContext';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateTimeFa, roleLabel } from '../../lib/formatters';
@@ -44,28 +51,41 @@ interface AdminNavItem {
   icon: React.ComponentType<{ className?: string }>;
   end: boolean;
   permission: RoutePermissionRequirement;
+  sectionKey?: string;
 }
 
 const ADMIN_NAV: AdminNavItem[] = [
-  { to: '/admin/dashboard', label: 'داشبورد', icon: LayoutDashboard, end: true, permission: 'overview' },
-  { to: '/admin/properties', label: 'مدیریت املاک و فایل ها', icon: Building2, end: false, permission: 'properties' },
-  { to: '/admin/saved-locations', label: 'مکان های ذخیره شده', icon: MapPin, end: true, permission: 'saved_locations' },
-  { to: '/admin/private-information', label: 'اطلاعات محرمانه', icon: Lock, end: true, permission: 'confidential' },
-  { to: '/admin/categories', label: 'انواع ملک و کدگذاری', icon: Hash, end: true, permission: 'coding' },
-  { to: '/admin/reports', label: 'آمار و گزارش ها', icon: BarChart3, end: true, permission: 'reports' },
-  { to: '/admin/homepage', label: 'مدیریت صفحه اصلی', icon: Home, end: true, permission: 'content' },
+  { to: '/admin/dashboard', label: 'داشبورد', icon: LayoutDashboard, end: true, permission: 'overview', sectionKey: 'admin_overview' },
+  { to: '/admin/properties', label: 'مدیریت املاک و فایل ها', icon: Building2, end: false, permission: 'properties', sectionKey: 'admin_properties' },
+  { to: '/admin/saved-locations', label: 'مکان های ذخیره شده', icon: MapPin, end: true, permission: 'saved_locations', sectionKey: 'admin_saved_locations' },
+  { to: '/admin/private-information', label: 'اطلاعات محرمانه', icon: Lock, end: true, permission: 'confidential', sectionKey: 'admin_confidential' },
+  { to: '/admin/categories', label: 'انواع ملک و کدگذاری', icon: Hash, end: true, permission: 'coding', sectionKey: 'admin_coding' },
+  { to: '/admin/reports', label: 'آمار و گزارش ها', icon: BarChart3, end: true, permission: 'reports', sectionKey: 'admin_reports' },
+  { to: '/admin/homepage', label: 'مدیریت صفحه اصلی', icon: Home, end: true, permission: 'content', sectionKey: 'admin_homepage' },
   {
     to: '/admin/about-contact-settings',
     label: 'تنظیمات درباره ما و تماس با ما',
     icon: FileText,
     end: true,
     permission: 'content',
+    sectionKey: 'admin_about_contact',
   },
-  { to: '/admin/integrations', label: 'ارتباطات، شبکه ها و ربات ها', icon: Send, end: false, permission: 'bots' },
-  { to: '/admin/chatbot', label: 'تنظیمات چت بات', icon: Bot, end: true, permission: 'chatbot' },
-  { to: '/admin/customer-requests', label: 'ثبت درخواست مشتری', icon: Inbox, end: false, permission: 'requests' },
-  { to: '/admin/user-logins', label: 'ورود کاربران', icon: Users, end: true, permission: 'user_logins' },
-  { to: '/admin/settings', label: 'تنظیمات عمومی سامانه', icon: Settings, end: true, permission: 'settings' },
+  { to: '/admin/messages', label: 'مدیریت پیام ها', icon: Megaphone, end: true, permission: 'messages', sectionKey: 'admin_messages' },
+  { to: '/admin/visibility', label: 'پنهان کردن', icon: EyeOff, end: true, permission: 'visibility', sectionKey: 'admin_visibility' },
+  { to: '/admin/ads', label: 'آگهی ها و قالب های انتشار', icon: Sparkles, end: false, permission: 'ad_templates', sectionKey: 'admin_ads' },
+  { to: '/admin/integrations', label: 'ارتباطات، شبکه ها و ربات ها', icon: Send, end: false, permission: 'bots', sectionKey: 'admin_integrations' },
+  {
+    to: '/admin/external-connections',
+    label: 'مدیریت ارتباطات خارجی',
+    icon: Globe,
+    end: false,
+    permission: 'bots',
+    sectionKey: 'admin_external_connections',
+  },
+  { to: '/admin/chatbot', label: 'تنظیمات چت بات', icon: Bot, end: true, permission: 'chatbot', sectionKey: 'admin_chatbot' },
+  { to: '/admin/customer-requests', label: 'ثبت درخواست مشتری', icon: Inbox, end: false, permission: 'requests', sectionKey: 'admin_requests' },
+  { to: '/admin/user-logins', label: 'ورود کاربران', icon: Users, end: true, permission: 'user_logins', sectionKey: 'admin_user_logins' },
+  { to: '/admin/settings', label: 'تنظیمات عمومی سامانه', icon: Settings, end: true, permission: 'settings', sectionKey: 'admin_settings' },
   { to: '/admin/users', label: 'حساب ها و امنیت مدیران', icon: ShieldCheck, end: false, permission: 'primary_only' },
 ];
 
@@ -95,6 +115,11 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
     return ['coding'];
   }
   if (pathname.startsWith('/admin/reports')) return ['reports'];
+  if (pathname.startsWith('/admin/messages')) return ['messages'];
+  if (pathname.startsWith('/admin/visibility')) return ['visibility'];
+  if (pathname.startsWith('/admin/ads') || pathname.startsWith('/admin/ad-templates')) {
+    return ['ad_templates'];
+  }
   if (
     pathname.startsWith('/admin/homepage') ||
     pathname.startsWith('/admin/about-contact-settings') ||
@@ -103,6 +128,12 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
     return ['content'];
   }
   if (pathname.startsWith('/admin/media')) return ['content', 'properties'];
+  if (
+    pathname.startsWith('/admin/external-connections') ||
+    pathname.startsWith('/admin/telegram-proxies')
+  ) {
+    return ['bots', 'settings'];
+  }
   if (
     pathname.startsWith('/admin/integrations') ||
     pathname.startsWith('/admin/communications') ||
@@ -145,10 +176,12 @@ export function AdminLayout({
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
   const { brandName, brandLogoUrl } = useSiteBrand();
+  const { isVisibleCurrentViewport } = useSiteExperience();
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [recentLogs, setRecentLogs] = useState<SystemLog[]>([]);
 
@@ -166,9 +199,33 @@ export function AdminLayout({
     }
   }, [location.pathname, verifyAdminSession, canViewLogs]);
 
-  const visibleNavItems = useMemo(
+  const permittedNavItems = useMemo(
     () => ADMIN_NAV.filter((item) => hasPermission(item.permission)),
     [hasPermission]
+  );
+
+  const visibleNavItems = useMemo(
+    () =>
+      permittedNavItems.filter(
+        (item) =>
+          !item.sectionKey ||
+          item.sectionKey === 'admin_visibility' ||
+          isVisibleCurrentViewport(item.sectionKey)
+      ),
+    [permittedNavItems, isVisibleCurrentViewport]
+  );
+
+  const primaryAdminHiddenNavItems = useMemo(
+    () =>
+      isPrimaryAdmin
+        ? permittedNavItems.filter(
+            (item) =>
+              item.sectionKey &&
+              item.sectionKey !== 'admin_visibility' &&
+              !isVisibleCurrentViewport(item.sectionKey)
+          )
+        : [],
+    [isPrimaryAdmin, permittedNavItems, isVisibleCurrentViewport]
   );
 
   const visibleSupplementalLinks = useMemo(
@@ -314,6 +371,53 @@ export function AdminLayout({
             )
           )}
         </nav>
+
+        {!isDesktopCollapsed && primaryAdminHiddenNavItems.length > 0 && (
+          <div className="mx-3 mt-1 rounded-xl border border-white/10 bg-white/5 text-xs">
+            <button
+              type="button"
+              onClick={() => setHiddenDrawerOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between px-3 py-2 text-slate-300 hover:text-white"
+            >
+              <span className="flex items-center gap-1.5 font-semibold text-amber-200">
+                <EyeOff className="h-3.5 w-3.5" />
+                <span>بخش های پنهان شده ({primaryAdminHiddenNavItems.length})</span>
+              </span>
+              <ChevronDown
+                className={cn(
+                  'h-3.5 w-3.5 transition-transform',
+                  hiddenDrawerOpen && 'rotate-180'
+                )}
+              />
+            </button>
+            {hiddenDrawerOpen && (
+              <div className="space-y-1 border-t border-white/10 p-2">
+                {primaryAdminHiddenNavItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      onClick={() => setSidebarOpen(false)}
+                      className={({ isActive }) =>
+                        cn(
+                          'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition',
+                          isActive
+                            ? 'bg-[#C59B27] font-bold text-[#060F1D]'
+                            : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        )
+                      }
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {!isDesktopCollapsed && visibleSupplementalLinks.length > 0 && (
           <div className="mx-3 mt-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300">
@@ -485,7 +589,11 @@ export function AdminLayout({
           </div>
         </header>
 
+        <AnnouncementHost pageKey="admin_all" slot="top_bar" />
+
         <main className="flex-1 p-4 sm:p-6 lg:p-8">
+          <AnnouncementHost pageKey="admin_all" slot="inline" containerClassName="mb-5" />
+          <AnnouncementHost pageKey="admin_all" slot="modal" />
           {hasCurrentRouteAccess ? (
             children
           ) : (

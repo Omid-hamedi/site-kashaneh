@@ -60,6 +60,8 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
       USE_X_ACCEL_REDIRECT: "true"
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     depends_on:
       db:
         condition: service_healthy
@@ -96,6 +98,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: celery -A config worker -l info --concurrency=2
     depends_on:
       db:
@@ -130,6 +134,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     depends_on:
       db:
@@ -156,6 +162,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: python manage.py run_telegram_bot
     depends_on:
       db:

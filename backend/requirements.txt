@@ -17,6 +17,7 @@ python-dotenv>=1.0,<2.0
 gunicorn>=23.0,<24.0
 pyTelegramBotAPI>=4.25,<5.0
 requests>=2.32,<3.0
+PySocks>=1.7.1,<2.0
 rubiko==2.0.2
 pytest>=8.3,<9.0
 pytest-django>=4.9,<5.0

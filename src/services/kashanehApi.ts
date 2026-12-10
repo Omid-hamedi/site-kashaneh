@@ -37,6 +37,14 @@ import { dateToJalali, formatJalaliMonthYear, parseAnyDate } from '../lib/jalali
 import type {
   AboutContactConfig,
   AboutServiceCard,
+  AdTemplate,
+  AdTemplateAuditLogItem,
+  AdTemplateDealScope,
+  AdTemplateDealType,
+  AdTemplateFieldCatalogItem,
+  AdTemplateFieldConfig,
+  AdTemplatePreviewResult,
+  AdTemplateWritePayload,
   AdminOverviewStats,
   AdminPermissionKey,
   AdminSecuritySession,
@@ -44,9 +52,20 @@ import type {
   AndroidAppDownloadStats,
   AndroidAppTrackAction,
   AndroidAppUpdatePayload,
+  AnnouncementAudience,
+  AnnouncementBehaviorMode,
+  AnnouncementCatalog,
+  AnnouncementDisplayMode,
+  AnnouncementMessage,
+  AnnouncementPublishStatus,
+  AnnouncementType,
+  AnnouncementAppearanceTheme,
+  AnnouncementWritePayload,
   AuthSession,
   BotConnectionCheckResult,
+  BotPreviewResult,
   CategoryInfo,
+  ChatbotAdDraft,
   ChatbotAdminSettings,
   ChatbotAdminUpdatePayload,
   ChatbotConnectionStatus,
@@ -63,9 +82,13 @@ import type {
   CustomerAdRequest,
   CustomerRequestStatus,
   DealType,
+  ExternalConnectionEvent,
+  ExternalConnectionsOverview,
+  ExternalServiceProfile,
   HomepageConfig,
   LocationItem,
   MediaAsset,
+  MtprotoSupportInfo,
   NeshanReverseResult,
   NeshanSearchResult,
   PaginatedResponse,
@@ -77,6 +100,7 @@ import type {
   PropertyPrefix,
   PropertyStatus,
   PropertyTypePrefixConfig,
+  ProxyProtocolCapability,
   PublicationHistoryItem,
   PublishJobStatus,
   SavedLocationItem,
@@ -84,6 +108,15 @@ import type {
   SiteSettings,
   SocialChannelConfig,
   SystemLog,
+  TelegramProxyConfig,
+  TelegramProxyEndpoint,
+  TelegramProxyProbeResult,
+  TelegramProxyProtocol,
+  TelegramProxyWritePayload,
+  UiVisibilityCategory,
+  UiVisibilityCategoryOption,
+  UiVisibilityRule,
+  UiVisibilityUpdateItem,
   UserAccount,
   UserLoginEvent,
   UserLoginEventSummary,
@@ -317,6 +350,125 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
     updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
   };
 }
+
+function normalizeAdTemplateField(raw: Record<string, unknown>, idx: number): AdTemplateFieldConfig {
+  return {
+    id: String(raw.id ?? `fld_${idx}`),
+    fieldKey: String(raw.field_key ?? raw.fieldKey ?? ''),
+    label: String(raw.label ?? ''),
+    enabled: Boolean(raw.enabled ?? true),
+    showLabel: raw.show_label !== undefined ? Boolean(raw.show_label) : Boolean(raw.showLabel ?? true),
+    prefixText: String(raw.prefix_text ?? raw.prefixText ?? ''),
+    suffixText: String(raw.suffix_text ?? raw.suffixText ?? ''),
+    staticValue: String(raw.static_value ?? raw.staticValue ?? ''),
+    dealScope: String(raw.deal_scope ?? raw.dealScope ?? 'all') as AdTemplateDealScope,
+    booleanTrueText: String(raw.boolean_true_text ?? raw.booleanTrueText ?? 'دارد'),
+    booleanFalseText: String(raw.boolean_false_text ?? raw.booleanFalseText ?? 'ندارد'),
+    sourceType: String(raw.source_type ?? raw.sourceType ?? 'auto'),
+  };
+}
+
+function normalizeAdTemplate(raw: Record<string, unknown>): AdTemplate {
+  const rawFields = Array.isArray(raw.fields_config ?? raw.fieldsConfig)
+    ? ((raw.fields_config ?? raw.fieldsConfig) as Array<Record<string, unknown>>)
+    : [];
+  return {
+    id: String(raw.id ?? ''),
+    key: String(raw.key ?? ''),
+    name: String(raw.name ?? ''),
+    description: String(raw.description ?? ''),
+    categorySlug: String(raw.category_slug ?? raw.categorySlug ?? ''),
+    dealType: String(raw.deal_type ?? raw.dealType ?? 'sale_presale') as AdTemplateDealType,
+    isActive: Boolean(raw.is_active ?? raw.isActive ?? true),
+    isDefault: Boolean(raw.is_default ?? raw.isDefault),
+    isSystemCore: Boolean(raw.is_system_core ?? raw.isSystemCore),
+    headerText: String(raw.header_text ?? raw.headerText ?? ''),
+    footerText: String(raw.footer_text ?? raw.footerText ?? ''),
+    dividerText: String(raw.divider_text ?? raw.dividerText ?? '------------------------'),
+    includeContactInfo: Boolean(raw.include_contact_info ?? raw.includeContactInfo ?? true),
+    includeSocialLinks: Boolean(raw.include_social_links ?? raw.includeSocialLinks ?? true),
+    includeSiteUrl: Boolean(raw.include_site_url ?? raw.includeSiteUrl ?? true),
+    fieldsConfig: rawFields.map(normalizeAdTemplateField),
+    sortOrder: Number(raw.sort_order ?? raw.sortOrder ?? 100) || 100,
+    createdByLabel: String(raw.created_by_label ?? raw.createdByLabel ?? 'system'),
+    updatedByLabel: String(raw.updated_by_label ?? raw.updatedByLabel ?? 'system'),
+    createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
+    updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
+  };
+}
+
+function toAdTemplateSnakePayload(payload: Partial<AdTemplateWritePayload>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (payload.key !== undefined) out.key = payload.key;
+  if (payload.name !== undefined) out.name = payload.name;
+  if (payload.description !== undefined) out.description = payload.description;
+  if (payload.categorySlug !== undefined) out.category_slug = payload.categorySlug;
+  if (payload.dealType !== undefined) out.deal_type = payload.dealType;
+  if (payload.isActive !== undefined) out.is_active = payload.isActive;
+  if (payload.isDefault !== undefined) out.is_default = payload.isDefault;
+  if (payload.headerText !== undefined) out.header_text = payload.headerText;
+  if (payload.footerText !== undefined) out.footer_text = payload.footerText;
+  if (payload.dividerText !== undefined) out.divider_text = payload.dividerText;
+  if (payload.includeContactInfo !== undefined) out.include_contact_info = payload.includeContactInfo;
+  if (payload.includeSocialLinks !== undefined) out.include_social_links = payload.includeSocialLinks;
+  if (payload.includeSiteUrl !== undefined) out.include_site_url = payload.includeSiteUrl;
+  if (payload.sortOrder !== undefined) out.sort_order = payload.sortOrder;
+  if (payload.fieldsConfig !== undefined) {
+    out.fields_config = payload.fieldsConfig.map((f) => ({
+      id: f.id,
+      field_key: f.fieldKey,
+      label: f.label,
+      enabled: f.enabled,
+      show_label: f.showLabel,
+      prefix_text: f.prefixText,
+      suffix_text: f.suffixText,
+      static_value: f.staticValue,
+      deal_scope: f.dealScope,
+      boolean_true_text: f.booleanTrueText,
+      boolean_false_text: f.booleanFalseText,
+      source_type: f.sourceType,
+    }));
+  }
+  return out;
+}
+
+function normalizeChatbotAdDraft(raw: Record<string, unknown>): ChatbotAdDraft {
+  const rendered = String(raw.rendered_text ?? raw.renderedText ?? '');
+  const edited = String(raw.edited_text ?? raw.editedText ?? '');
+  return {
+    id: String(raw.id ?? ''),
+    conversationId: raw.conversation_id
+      ? String(raw.conversation_id)
+      : raw.conversationId
+      ? String(raw.conversationId)
+      : null,
+    templateId: raw.template_id
+      ? String(raw.template_id)
+      : raw.templateId
+      ? String(raw.templateId)
+      : null,
+    templateKey: String(raw.template_key ?? raw.templateKey ?? ''),
+    templateName: String(raw.template_name ?? raw.templateName ?? ''),
+    propertyId: raw.property_id
+      ? String(raw.property_id)
+      : raw.propertyId
+      ? String(raw.propertyId)
+      : null,
+    propertyCode: String(raw.property_code ?? raw.propertyCode ?? ''),
+    categorySlug: String(raw.category_slug ?? raw.categorySlug ?? ''),
+    dealType: String(raw.deal_type ?? raw.dealType ?? ''),
+    renderedText: rendered,
+    editedText: edited,
+    effectiveText: String(raw.effective_text ?? raw.effectiveText ?? (edited || rendered)),
+    status: String(raw.status ?? 'draft'),
+    publishedPlatforms: Array.isArray(raw.published_platforms ?? raw.publishedPlatforms)
+      ? ((raw.published_platforms ?? raw.publishedPlatforms) as unknown[]).map((x) => String(x))
+      : [],
+    createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
+    updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
+  };
+}
+
 
 function normalizeRemotePaginatedProperties(
   raw: Record<string, unknown>
@@ -2670,6 +2822,224 @@ export const kashanehApi = {
     };
   },
 
+  // ---------------- EXTERNAL CONNECTIONS & TELEGRAM PROXY MANAGER ----------------
+  async getExternalConnections(): Promise<ExternalConnectionsOverview> {
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      '/api/v1/admin/external-connections/'
+    );
+    return normalizeExternalConnectionsOverview(raw);
+  },
+
+  async updateTelegramProxyConfig(patch: {
+    proxyEnabled?: boolean;
+    autoFailoverEnabled?: boolean;
+    fallbackToDirect?: boolean;
+    maxFailoverAttempts?: number;
+    cooldownSeconds?: number;
+    activeProxyId?: string | null;
+  }): Promise<ExternalConnectionsOverview> {
+    const body: Record<string, unknown> = {};
+    if (patch.proxyEnabled !== undefined) body.proxy_enabled = patch.proxyEnabled;
+    if (patch.autoFailoverEnabled !== undefined) {
+      body.auto_failover_enabled = patch.autoFailoverEnabled;
+    }
+    if (patch.fallbackToDirect !== undefined) {
+      body.fallback_to_direct = patch.fallbackToDirect;
+    }
+    if (patch.maxFailoverAttempts !== undefined) {
+      body.max_failover_attempts = patch.maxFailoverAttempts;
+    }
+    if (patch.cooldownSeconds !== undefined) {
+      body.cooldown_seconds = patch.cooldownSeconds;
+    }
+    if (patch.activeProxyId !== undefined) {
+      body.active_proxy_id = patch.activeProxyId;
+    }
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      '/api/v1/admin/external-connections/telegram/config/',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    );
+    return normalizeExternalConnectionsOverview(raw);
+  },
+
+  async createTelegramProxy(payload: TelegramProxyWritePayload): Promise<{
+    proxy: TelegramProxyEndpoint;
+    testResult: TelegramProxyProbeResult | null;
+    overview: ExternalConnectionsOverview;
+  }> {
+    const isMtproto = payload.protocol === 'mtproto';
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      '/api/v1/admin/external-connections/telegram/proxies/',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: payload.name,
+          protocol: payload.protocol,
+          host: payload.host,
+          port: payload.port,
+          username: isMtproto ? '' : payload.username ?? '',
+          password: isMtproto ? '' : payload.password ?? '',
+          secret: isMtproto ? payload.secret ?? '' : '',
+          priority: payload.priority ?? 10,
+          is_enabled: isMtproto ? false : payload.isEnabled ?? true,
+          is_default: isMtproto ? false : payload.isDefault ?? false,
+          activate_after_test: isMtproto ? false : payload.activateAfterTest ?? false,
+        }),
+      }
+    );
+    return {
+      proxy: normalizeTelegramProxyEndpoint((raw.proxy as Record<string, unknown>) ?? {}),
+      testResult:
+        raw.test_result && typeof raw.test_result === 'object'
+          ? normalizeTelegramProxyProbe(raw.test_result as Record<string, unknown>)
+          : null,
+      overview: normalizeExternalConnectionsOverview(
+        (raw.overview as Record<string, unknown>) ?? {}
+      ),
+    };
+  },
+
+  async updateTelegramProxy(
+    proxyId: string,
+    payload: Partial<TelegramProxyWritePayload>
+  ): Promise<{
+    proxy: TelegramProxyEndpoint;
+    overview: ExternalConnectionsOverview;
+  }> {
+    const body: Record<string, unknown> = {};
+    if (payload.name !== undefined) body.name = payload.name;
+    if (payload.protocol !== undefined) body.protocol = payload.protocol;
+    if (payload.host !== undefined) body.host = payload.host;
+    if (payload.port !== undefined) body.port = payload.port;
+    if (payload.username !== undefined) body.username = payload.username;
+    if (payload.password !== undefined) body.password = payload.password;
+    if (payload.secret !== undefined) body.secret = payload.secret;
+    if (payload.clearCredentials !== undefined) body.clear_credentials = payload.clearCredentials;
+    if (payload.priority !== undefined) body.priority = payload.priority;
+    if (payload.isEnabled !== undefined) body.is_enabled = payload.isEnabled;
+    if (payload.isDefault !== undefined) body.is_default = payload.isDefault;
+
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      `/api/v1/admin/external-connections/telegram/proxies/${encodeURIComponent(proxyId)}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    );
+    return {
+      proxy: normalizeTelegramProxyEndpoint((raw.proxy as Record<string, unknown>) ?? {}),
+      overview: normalizeExternalConnectionsOverview(
+        (raw.overview as Record<string, unknown>) ?? {}
+      ),
+    };
+  },
+
+  async deleteTelegramProxy(proxyId: string): Promise<ExternalConnectionsOverview> {
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      `/api/v1/admin/external-connections/telegram/proxies/${encodeURIComponent(proxyId)}/`,
+      {
+        method: 'DELETE',
+      }
+    );
+    return normalizeExternalConnectionsOverview(raw);
+  },
+
+  async testDraftTelegramProxy(payload: {
+    proxyId?: string;
+    protocol: TelegramProxyProtocol;
+    host: string;
+    port: number;
+    username?: string;
+    password?: string;
+  }): Promise<TelegramProxyProbeResult> {
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      '/api/v1/admin/external-connections/telegram/proxies/test-draft/',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          proxy_id: payload.proxyId ?? undefined,
+          protocol: payload.protocol,
+          host: payload.host,
+          port: payload.port,
+          username: payload.username ?? '',
+          password: payload.password ?? '',
+        }),
+      }
+    );
+    return normalizeTelegramProxyProbe(raw);
+  },
+
+  async testSavedTelegramProxy(proxyId: string): Promise<{
+    testResult: TelegramProxyProbeResult;
+    proxy: TelegramProxyEndpoint;
+    overview: ExternalConnectionsOverview;
+  }> {
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      `/api/v1/admin/external-connections/telegram/proxies/${encodeURIComponent(proxyId)}/test/`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }
+    );
+    return {
+      testResult: normalizeTelegramProxyProbe(
+        (raw.test_result as Record<string, unknown>) ?? {}
+      ),
+      proxy: normalizeTelegramProxyEndpoint((raw.proxy as Record<string, unknown>) ?? {}),
+      overview: normalizeExternalConnectionsOverview(
+        (raw.overview as Record<string, unknown>) ?? {}
+      ),
+    };
+  },
+
+  async activateTelegramProxy(
+    proxyId: string,
+    enableProxyMode = true
+  ): Promise<{
+    testResult: TelegramProxyProbeResult;
+    proxy: TelegramProxyEndpoint;
+    overview: ExternalConnectionsOverview;
+  }> {
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      `/api/v1/admin/external-connections/telegram/proxies/${encodeURIComponent(proxyId)}/activate/`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ enable_proxy_mode: enableProxyMode }),
+      }
+    );
+    return {
+      testResult: normalizeTelegramProxyProbe(
+        (raw.test_result as Record<string, unknown>) ?? {}
+      ),
+      proxy: normalizeTelegramProxyEndpoint((raw.proxy as Record<string, unknown>) ?? {}),
+      overview: normalizeExternalConnectionsOverview(
+        (raw.overview as Record<string, unknown>) ?? {}
+      ),
+    };
+  },
+
+  async runTelegramProxiesHealthCheck(): Promise<{
+    summary: Record<string, unknown>;
+    overview: ExternalConnectionsOverview;
+  }> {
+    const raw = await sameOriginFetch<Record<string, unknown>>(
+      '/api/v1/admin/external-connections/telegram/health-check/',
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }
+    );
+    return {
+      summary: (raw.summary as Record<string, unknown>) ?? {},
+      overview: normalizeExternalConnectionsOverview(
+        (raw.overview as Record<string, unknown>) ?? {}
+      ),
+    };
+  },
+
   async listPublicationHistory(): Promise<PublicationHistoryItem[]> {
     if (isRemoteBackendConfigured()) {
       const rawList = await drfFetch<Array<Record<string, unknown>>>('/api/v1/admin/bots/jobs/');
@@ -3233,16 +3603,23 @@ export const kashanehApi = {
       userMessage?: Record<string, unknown>;
       assistant_message?: Record<string, unknown>;
       assistantMessage?: Record<string, unknown>;
+      ad_draft?: Record<string, unknown> | null;
+      adDraft?: Record<string, unknown> | null;
     }>('/api/v1/chatbot/messages/', {
       method: 'POST',
       body: JSON.stringify(body),
     });
+    const assistantMsg = normalizeRemoteChatbotMessage(
+      raw.assistant_message ?? raw.assistantMessage ?? {}
+    );
+    const rootDraftRaw = raw.ad_draft ?? raw.adDraft;
+    if (rootDraftRaw && !assistantMsg.adDraft) {
+      assistantMsg.adDraft = normalizeChatbotAdDraft(rootDraftRaw);
+    }
     return {
       conversation: normalizeRemoteChatbotConversation(raw.conversation),
       userMessage: normalizeRemoteChatbotMessage(raw.user_message ?? raw.userMessage ?? {}),
-      assistantMessage: normalizeRemoteChatbotMessage(
-        raw.assistant_message ?? raw.assistantMessage ?? {}
-      ),
+      assistantMessage: assistantMsg,
     };
   },
 
@@ -3479,6 +3856,456 @@ export const kashanehApi = {
     }
     appendLocalLog('info', 'homepage', actor, 'بروزرسانی محتوای درباره ما و تماس با ما', 'تغییرات در سرور ذخیره شد.');
     return saved;
+  },
+
+  // ---------------- ANNOUNCEMENT MESSAGES & TUTORIALS ----------------
+  async getActiveMessages(pageKey: string): Promise<{ results: AnnouncementMessage[]; page: string }> {
+    const endpoint = `/api/v1/messages/active/?page=${encodeURIComponent(pageKey)}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const list = Array.isArray(raw.results)
+      ? (raw.results as Array<Record<string, unknown>>).map(normalizeAnnouncementMessage)
+      : [];
+    return {
+      results: list,
+      page: String(raw.page ?? pageKey),
+    };
+  },
+
+  async trackMessageView(messageId: string): Promise<{ ok: boolean; viewCount: number }> {
+    const endpoint = `/api/v1/messages/${encodeURIComponent(messageId)}/view/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: '{}' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: '{}' });
+    return {
+      ok: Boolean(raw.ok),
+      viewCount: Number(raw.view_count ?? 0) || 0,
+    };
+  },
+
+  async dismissMessage(messageId: string): Promise<{ ok: boolean; dismissCount: number }> {
+    const endpoint = `/api/v1/messages/${encodeURIComponent(messageId)}/dismiss/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: '{}' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: '{}' });
+    return {
+      ok: Boolean(raw.ok),
+      dismissCount: Number(raw.dismiss_count ?? 0) || 0,
+    };
+  },
+
+  async listAdminMessages(filters?: {
+    search?: string;
+    messageType?: string;
+    displayMode?: string;
+    publishStatus?: string;
+  }): Promise<{ results: AnnouncementMessage[]; catalog: AnnouncementCatalog }> {
+    const params = new URLSearchParams();
+    if (filters?.search?.trim()) params.set('search', filters.search.trim());
+    if (filters?.messageType?.trim()) params.set('message_type', filters.messageType.trim());
+    if (filters?.displayMode?.trim()) params.set('display_mode', filters.displayMode.trim());
+    if (filters?.publishStatus?.trim()) params.set('publish_status', filters.publishStatus.trim());
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/messages/${qs ? `?${qs}` : ''}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return {
+      results: Array.isArray(raw.results)
+        ? (raw.results as Array<Record<string, unknown>>).map(normalizeAnnouncementMessage)
+        : [],
+      catalog: normalizeAnnouncementCatalog((raw.catalog as Record<string, unknown>) || {}),
+    };
+  },
+
+  async createAdminMessage(payload: AnnouncementWritePayload): Promise<AnnouncementMessage> {
+    const body = toAnnouncementSnakePayload(payload);
+    const endpoint = '/api/v1/admin/messages/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:messages-updated'));
+    }
+    return normalizeAnnouncementMessage(raw);
+  },
+
+  async updateAdminMessage(
+    messageId: string,
+    payload: Partial<AnnouncementWritePayload>
+  ): Promise<AnnouncementMessage> {
+    const body = toAnnouncementSnakePayload(payload);
+    const endpoint = `/api/v1/admin/messages/${encodeURIComponent(messageId)}/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:messages-updated'));
+    }
+    return normalizeAnnouncementMessage(raw);
+  },
+
+  async deleteAdminMessage(messageId: string): Promise<void> {
+    const endpoint = `/api/v1/admin/messages/${encodeURIComponent(messageId)}/`;
+    if (isRemoteBackendConfigured()) {
+      await drfFetch(endpoint, { method: 'DELETE' });
+    } else {
+      await sameOriginFetch(endpoint, { method: 'DELETE' });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:messages-updated'));
+    }
+  },
+
+  async republishAdminMessage(messageId: string): Promise<AnnouncementMessage> {
+    const endpoint = `/api/v1/admin/messages/${encodeURIComponent(messageId)}/republish/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: '{}' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: '{}' });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:messages-updated'));
+    }
+    return normalizeAnnouncementMessage(raw);
+  },
+
+  // ---------------- UI SECTION VISIBILITY ----------------
+  async getPublicVisibilityRules(): Promise<{
+    rules: UiVisibilityRule[];
+    byKey: Record<string, UiVisibilityRule>;
+  }> {
+    const endpoint = '/api/v1/visibility/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const rules = Array.isArray(raw.rules)
+      ? (raw.rules as Array<Record<string, unknown>>).map(normalizeUiVisibilityRule)
+      : [];
+    const byKey: Record<string, UiVisibilityRule> = {};
+    for (const r of rules) {
+      byKey[r.sectionKey] = r;
+    }
+    return { rules, byKey };
+  },
+
+  async listAdminVisibilityRules(filters?: {
+    search?: string;
+    category?: string;
+    status?: string;
+  }): Promise<{ results: UiVisibilityRule[]; categories: UiVisibilityCategoryOption[] }> {
+    const params = new URLSearchParams();
+    if (filters?.search?.trim()) params.set('search', filters.search.trim());
+    if (filters?.category?.trim()) params.set('category', filters.category.trim());
+    if (filters?.status?.trim()) params.set('status', filters.status.trim());
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/visibility/${qs ? `?${qs}` : ''}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const results = Array.isArray(raw.results)
+      ? (raw.results as Array<Record<string, unknown>>).map(normalizeUiVisibilityRule)
+      : [];
+    const categories = Array.isArray(raw.categories)
+      ? (raw.categories as Array<Record<string, unknown>>).map((c) => ({
+          key: String(c.key ?? '') as UiVisibilityCategory,
+          label: String(c.label ?? ''),
+        }))
+      : [];
+    return { results, categories };
+  },
+
+  async updateAdminVisibilityBatch(updates: UiVisibilityUpdateItem[]): Promise<UiVisibilityRule[]> {
+    const body = {
+      updates: updates.map((u) => ({
+        section_key: u.sectionKey,
+        ...(u.desktopVisible !== undefined ? { desktop_visible: u.desktopVisible } : {}),
+        ...(u.mobileVisible !== undefined ? { mobile_visible: u.mobileVisible } : {}),
+      })),
+    };
+    const endpoint = '/api/v1/admin/visibility/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:visibility-updated'));
+    }
+    return Array.isArray(raw.results)
+      ? (raw.results as Array<Record<string, unknown>>).map(normalizeUiVisibilityRule)
+      : [];
+  },
+
+  async updateAdminVisibilityRule(
+    sectionKey: string,
+    patch: { desktopVisible?: boolean; mobileVisible?: boolean }
+  ): Promise<UiVisibilityRule> {
+    const body: Record<string, unknown> = {};
+    if (patch.desktopVisible !== undefined) body.desktop_visible = patch.desktopVisible;
+    if (patch.mobileVisible !== undefined) body.mobile_visible = patch.mobileVisible;
+    const endpoint = `/api/v1/admin/visibility/${encodeURIComponent(sectionKey)}/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:visibility-updated'));
+    }
+    return normalizeUiVisibilityRule(raw);
+  },
+
+  async resetAdminVisibility(sectionKey?: string): Promise<UiVisibilityRule[]> {
+    const body = sectionKey ? { section_key: sectionKey } : {};
+    const endpoint = '/api/v1/admin/visibility/reset/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:visibility-updated'));
+    }
+    return Array.isArray(raw.results)
+      ? (raw.results as Array<Record<string, unknown>>).map(normalizeUiVisibilityRule)
+      : [];
+  },
+
+  async previewBotProperty(
+    platform: 'telegram' | 'rubika',
+    payload: { propertyId: string; templateId?: string; templateKey?: string }
+  ): Promise<BotPreviewResult> {
+    const endpoint = `/api/v1/admin/bots/${platform}/preview/`;
+    const body = {
+      property_id: payload.propertyId,
+      ...(payload.templateId ? { template_id: payload.templateId } : {}),
+      ...(payload.templateKey ? { template_key: payload.templateKey } : {}),
+    };
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    return {
+      platform: raw.platform === 'rubika' ? 'rubika' : 'telegram',
+      destination: String(raw.destination ?? ''),
+      caption: String(raw.caption ?? ''),
+      templateId: String(raw.template_id ?? raw.templateId ?? ''),
+      templateKey: String(raw.template_key ?? raw.templateKey ?? ''),
+      templateName: String(raw.template_name ?? raw.templateName ?? ''),
+      usedFields: Array.isArray(raw.used_fields ?? raw.usedFields)
+        ? ((raw.used_fields ?? raw.usedFields) as unknown[]).map((x) => String(x))
+        : [],
+      skippedFields: Array.isArray(raw.skipped_fields ?? raw.skippedFields)
+        ? ((raw.skipped_fields ?? raw.skippedFields) as unknown[]).map((x) => String(x))
+        : [],
+    };
+  },
+
+  async publishBotProperty(
+    platform: 'telegram' | 'rubika',
+    payload: {
+      propertyId: string;
+      templateId?: string;
+      templateKey?: string;
+      captionOverride?: string;
+      destination?: string;
+    }
+  ): Promise<PublicationHistoryItem> {
+    const endpoint = `/api/v1/admin/bots/${platform}/publish/`;
+    const body = JSON.stringify({
+      property_id: payload.propertyId,
+      ...(payload.templateId ? { template_id: payload.templateId } : {}),
+      ...(payload.templateKey ? { template_key: payload.templateKey } : {}),
+      ...(payload.captionOverride ? { caption_override: payload.captionOverride } : {}),
+      ...(payload.destination ? { destination: payload.destination } : {}),
+    });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return normalizeRemotePublicationJob(raw);
+  },
+
+  async listAdTemplates(filters?: {
+    category?: string;
+    dealType?: string;
+    activeOnly?: boolean;
+  }): Promise<{
+    results: AdTemplate[];
+    fieldCatalog: AdTemplateFieldCatalogItem[];
+  }> {
+    const params = new URLSearchParams();
+    if (filters?.category) params.set('category', filters.category);
+    if (filters?.dealType) params.set('deal_type', filters.dealType);
+    if (filters?.activeOnly) params.set('active', 'true');
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/ad-templates/${qs ? `?${qs}` : ''}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const rawResultsSource = raw.results ?? raw.templates;
+    const rawResults = Array.isArray(rawResultsSource) ? (rawResultsSource as Array<Record<string, unknown>>) : [];
+    const rawCatalog = Array.isArray(raw.field_catalog ?? raw.fieldCatalog)
+      ? ((raw.field_catalog ?? raw.fieldCatalog) as Array<Record<string, unknown>>)
+      : [];
+    return {
+      results: rawResults.map(normalizeAdTemplate),
+      fieldCatalog: rawCatalog.map((item) => ({
+        fieldKey: String(item.field_key ?? item.fieldKey ?? ''),
+        defaultLabel: String(item.default_label ?? item.defaultLabel ?? ''),
+        kind: String(item.kind ?? 'core'),
+        dealScope: item.deal_scope
+          ? (String(item.deal_scope) as AdTemplateDealScope)
+          : item.dealScope
+          ? (String(item.dealScope) as AdTemplateDealScope)
+          : undefined,
+        defaultSuffix:
+          item.default_suffix !== undefined
+            ? String(item.default_suffix)
+            : item.defaultSuffix !== undefined
+            ? String(item.defaultSuffix)
+            : undefined,
+      })),
+    };
+  },
+
+  async createAdTemplate(payload: AdTemplateWritePayload): Promise<AdTemplate> {
+    const endpoint = '/api/v1/admin/ad-templates/';
+    const body = toAdTemplateSnakePayload(payload);
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    return normalizeAdTemplate(raw);
+  },
+
+  async updateAdTemplate(
+    idOrKey: string,
+    payload: Partial<AdTemplateWritePayload>
+  ): Promise<AdTemplate> {
+    const endpoint = `/api/v1/admin/ad-templates/${encodeURIComponent(idOrKey)}/`;
+    const body = toAdTemplateSnakePayload(payload);
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) });
+    return normalizeAdTemplate(raw);
+  },
+
+  async deleteAdTemplate(idOrKey: string): Promise<void> {
+    const endpoint = `/api/v1/admin/ad-templates/${encodeURIComponent(idOrKey)}/`;
+    if (isRemoteBackendConfigured()) {
+      await drfFetch(endpoint, { method: 'DELETE' });
+    } else {
+      await sameOriginFetch(endpoint, { method: 'DELETE' });
+    }
+  },
+
+  async setDefaultAdTemplate(idOrKey: string): Promise<AdTemplate> {
+    const endpoint = `/api/v1/admin/ad-templates/${encodeURIComponent(idOrKey)}/set-default/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    return normalizeAdTemplate(raw);
+  },
+
+  async previewAdTemplate(payload: {
+    propertyId?: string;
+    templateId?: string;
+    templateKey?: string;
+    includePrice?: boolean;
+    sampleDealType?: string;
+    templateOverride?: Partial<AdTemplateWritePayload>;
+    propertyData?: Record<string, unknown>;
+  }): Promise<AdTemplatePreviewResult> {
+    if (!isRemoteBackendConfigured()) {
+      await syncCatalogSnapshot();
+    }
+    const endpoint = '/api/v1/admin/ad-templates/preview/';
+    const body: Record<string, unknown> = {
+      ...(payload.propertyId ? { property_id: payload.propertyId } : {}),
+      ...(payload.templateId ? { template_id: payload.templateId } : {}),
+      ...(payload.templateKey ? { template_key: payload.templateKey } : {}),
+      ...(payload.includePrice !== undefined ? { include_price: payload.includePrice } : {}),
+      ...(payload.sampleDealType ? { sample_deal_type: payload.sampleDealType } : {}),
+      ...(payload.propertyData ? { property_data: payload.propertyData } : {}),
+      ...(payload.templateOverride
+        ? { template_override: toAdTemplateSnakePayload(payload.templateOverride) }
+        : {}),
+    };
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    return {
+      renderedText: String(raw.rendered_text ?? raw.renderedText ?? ''),
+      templateId: String(raw.template_id ?? raw.templateId ?? ''),
+      templateKey: String(raw.template_key ?? raw.templateKey ?? ''),
+      templateName: String(raw.template_name ?? raw.templateName ?? ''),
+      dealMode: String(raw.deal_mode ?? raw.dealMode ?? 'sale'),
+      usedFields: Array.isArray(raw.used_fields ?? raw.usedFields)
+        ? ((raw.used_fields ?? raw.usedFields) as unknown[]).map((x) => String(x))
+        : [],
+      skippedFields: Array.isArray(raw.skipped_fields ?? raw.skippedFields)
+        ? ((raw.skipped_fields ?? raw.skippedFields) as unknown[]).map((x) => String(x))
+        : [],
+      propertyCode: String(raw.property_code ?? raw.propertyCode ?? ''),
+      propertyTitle: String(raw.property_title ?? raw.propertyTitle ?? ''),
+    };
+  },
+
+  async listAdTemplateHistory(filters?: {
+    templateId?: string;
+    templateKey?: string;
+  }): Promise<AdTemplateAuditLogItem[]> {
+    const params = new URLSearchParams();
+    if (filters?.templateId) params.set('template_id', filters.templateId);
+    if (filters?.templateKey) params.set('template_key', filters.templateKey);
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/ad-templates/history/${qs ? `?${qs}` : ''}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const rows = Array.isArray(raw.results) ? (raw.results as Array<Record<string, unknown>>) : [];
+    return rows.map((row) => ({
+      id: String(row.id ?? ''),
+      templateId: row.template_id ? String(row.template_id) : row.templateId ? String(row.templateId) : null,
+      templateKey: String(row.template_key ?? row.templateKey ?? ''),
+      templateName: String(row.template_name ?? row.templateName ?? ''),
+      action: String(row.action ?? ''),
+      source: String(row.source ?? ''),
+      actorType: String(row.actor_type ?? row.actorType ?? ''),
+      actorLabel: String(row.actor_label ?? row.actorLabel ?? ''),
+      details: String(row.details ?? ''),
+      createdAt: String(row.created_at ?? row.createdAt ?? new Date().toISOString()),
+    }));
+  },
+
+  async updateChatbotAdDraft(draftId: string, editedText: string): Promise<ChatbotAdDraft> {
+    const endpoint = `/api/v1/chatbot/ad-drafts/${encodeURIComponent(draftId)}/`;
+    const body = JSON.stringify({ edited_text: editedText });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body });
+    return normalizeChatbotAdDraft(raw);
+  },
+
+  async publishChatbotAdDraft(
+    draftId: string,
+    payload: { platform: 'telegram' | 'rubika'; confirm: boolean; editedText?: string; destination?: string }
+  ): Promise<{
+    ok: boolean;
+    platform: string;
+    destination: string;
+    externalMessageId: string;
+    draft: ChatbotAdDraft;
+  }> {
+    const endpoint = `/api/v1/chatbot/ad-drafts/${encodeURIComponent(draftId)}/publish/`;
+    const body = JSON.stringify({
+      platform: payload.platform,
+      confirm: payload.confirm,
+      ...(payload.editedText ? { edited_text: payload.editedText } : {}),
+      ...(payload.destination ? { destination: payload.destination } : {}),
+    });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return {
+      ok: Boolean(raw.ok ?? true),
+      platform: String(raw.platform ?? payload.platform),
+      destination: String(raw.destination ?? ''),
+      externalMessageId: String(raw.external_message_id ?? raw.externalMessageId ?? ''),
+      draft: normalizeChatbotAdDraft((raw.draft as Record<string, unknown>) ?? {}),
+    };
   },
 };
 
@@ -4019,6 +4846,7 @@ const DEFAULT_CHATBOT_ADMIN_SETTINGS: ChatbotAdminSettings = {
 };
 
 function normalizeRemoteChatbotMessage(raw: Record<string, unknown>): ChatbotMessageItem {
+  const rawDraft = raw.ad_draft ?? raw.adDraft;
   return {
     id: String(raw.id ?? ''),
     role: raw.role === 'user' ? 'user' : 'assistant',
@@ -4035,6 +4863,7 @@ function normalizeRemoteChatbotMessage(raw: Record<string, unknown>): ChatbotMes
         : raw.tokensUsed !== undefined
         ? Number(raw.tokensUsed)
         : undefined,
+    adDraft: rawDraft && typeof rawDraft === 'object' ? normalizeChatbotAdDraft(rawDraft as Record<string, unknown>) : null,
     createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
   };
 }
@@ -4342,40 +5171,347 @@ async function syncCatalogSnapshot(overrideProps?: Property[]): Promise<void> {
     await sameOriginFetch('/api/v1/sync/catalog/', {
       method: 'POST',
       body: JSON.stringify({
-        properties: props.map((p) => ({
-          id: p.id,
-          code: p.code,
-          title: p.title,
-          dealType: p.dealType,
-          category: p.category,
-          city: p.city,
-          district: p.district,
-          price: p.price,
-          pricePerMeter: p.pricePerMeter,
-          deposit: p.deposit,
-          monthlyRent: p.monthlyRent,
-          area: p.area ?? p.landArea,
-          bedrooms: p.bedrooms,
-          status: p.status,
-          isFeatured: p.isFeatured,
-          locationSelected: p.locationSelected !== false && Boolean(p.publicLatitude ?? p.coordinates),
-          publicLatitude:
-            typeof p.publicLatitude === 'number'
-              ? coarsenPublicCoord(p.publicLatitude)
-              : p.coordinates
-              ? coarsenPublicCoord(p.coordinates.lat)
-              : null,
-          publicLongitude:
-            typeof p.publicLongitude === 'number'
-              ? coarsenPublicCoord(p.publicLongitude)
-              : p.coordinates
-              ? coarsenPublicCoord(p.coordinates.lng)
-              : null,
-        })),
+        properties: props.map((p) => {
+          const joinedFeatures = [...(p.features ?? []), ...(p.equipment ?? [])].join(' ');
+          return {
+            id: p.id,
+            code: p.code,
+            slug: p.slug || p.code,
+            title: p.title,
+            dealType: p.dealType,
+            category: p.category,
+            city: p.city,
+            district: p.district,
+            publicLocationLabel: p.publicLocationLabel,
+            price: p.price,
+            pricePerMeter: p.pricePerMeter,
+            deposit: p.deposit,
+            monthlyRent: p.monthlyRent,
+            area: p.area ?? p.landArea,
+            landArea: p.landArea,
+            bedrooms: p.bedrooms,
+            bathrooms: p.bathrooms,
+            floor: p.floor,
+            totalFloors: p.totalFloors,
+            yearBuilt: p.yearBuilt,
+            documentType: p.documentType,
+            habitable: p.habitable,
+            carAccessibleAlley: p.carAccessibleAlley,
+            utilities: p.utilities,
+            equipment: p.equipment,
+            features: p.features,
+            description: p.description,
+            hasElevator: joinedFeatures.includes('آسانسور'),
+            hasParking: joinedFeatures.includes('پارکینگ'),
+            status: p.status,
+            isFeatured: p.isFeatured,
+            locationSelected: p.locationSelected !== false && Boolean(p.publicLatitude ?? p.coordinates),
+            publicLatitude:
+              typeof p.publicLatitude === 'number'
+                ? coarsenPublicCoord(p.publicLatitude)
+                : p.coordinates
+                ? coarsenPublicCoord(p.coordinates.lat)
+                : null,
+            publicLongitude:
+              typeof p.publicLongitude === 'number'
+                ? coarsenPublicCoord(p.publicLongitude)
+                : p.coordinates
+                ? coarsenPublicCoord(p.coordinates.lng)
+                : null,
+          };
+        }),
       }),
     });
   } catch {
     // Non-blocking sync
   }
 }
+
+function normalizeExternalServiceProfile(raw: Record<string, unknown>): ExternalServiceProfile {
+  return {
+    id: String(raw.id ?? ''),
+    serviceKey: String(raw.service_key ?? raw.serviceKey ?? ''),
+    displayName: String(raw.display_name ?? raw.displayName ?? ''),
+    category: String(raw.category ?? 'external_apis'),
+    isManaged: Boolean(raw.is_managed ?? raw.isManaged),
+    proxyEnabled: Boolean(raw.proxy_enabled ?? raw.proxyEnabled),
+    autoFailoverEnabled: Boolean(raw.auto_failover_enabled ?? raw.autoFailoverEnabled ?? true),
+    fallbackToDirect: Boolean(raw.fallback_to_direct ?? raw.fallbackToDirect),
+    maxFailoverAttempts: Number(raw.max_failover_attempts ?? raw.maxFailoverAttempts ?? 2) || 2,
+    cooldownSeconds: Number(raw.cooldown_seconds ?? raw.cooldownSeconds ?? 90) || 90,
+    activeProxyId: raw.active_proxy_id
+      ? String(raw.active_proxy_id)
+      : raw.activeProxyId
+      ? String(raw.activeProxyId)
+      : null,
+    activeProxyName: raw.active_proxy_name
+      ? String(raw.active_proxy_name)
+      : raw.activeProxyName
+      ? String(raw.activeProxyName)
+      : null,
+    lastFailoverAt: raw.last_failover_at ? String(raw.last_failover_at) : null,
+    lastHealthCheckAt: raw.last_health_check_at ? String(raw.last_health_check_at) : null,
+    lastErrorMessage: String(raw.last_error_message ?? raw.lastErrorMessage ?? ''),
+    extraConfig:
+      raw.extra_config && typeof raw.extra_config === 'object'
+        ? (raw.extra_config as Record<string, unknown>)
+        : undefined,
+    updatedAt: raw.updated_at ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeTelegramProxyEndpoint(raw: Record<string, unknown>): TelegramProxyEndpoint {
+  return {
+    id: String(raw.id ?? ''),
+    name: String(raw.name ?? ''),
+    protocol: String(raw.protocol ?? 'socks5h'),
+    host: String(raw.host ?? ''),
+    port: Number(raw.port ?? 1080) || 1080,
+    usernameMasked: String(raw.username_masked ?? raw.usernameMasked ?? ''),
+    hasCredentials: Boolean(raw.has_credentials ?? raw.hasCredentials),
+    hasSecret: Boolean(raw.has_secret ?? raw.hasSecret),
+    secretMasked: String(raw.secret_masked ?? raw.secretMasked ?? ''),
+    botApiSupported:
+      raw.bot_api_supported !== undefined
+        ? Boolean(raw.bot_api_supported)
+        : raw.botApiSupported !== undefined
+        ? Boolean(raw.botApiSupported)
+        : String(raw.protocol ?? 'socks5h') !== 'mtproto',
+    priority: Number(raw.priority ?? 10) || 10,
+    isEnabled: raw.is_enabled !== undefined ? Boolean(raw.is_enabled) : Boolean(raw.isEnabled ?? true),
+    isDefault: Boolean(raw.is_default ?? raw.isDefault),
+    isActive: Boolean(raw.is_active ?? raw.isActive),
+    healthStatus: String(raw.health_status ?? raw.healthStatus ?? 'unknown'),
+    lastLatencyMs:
+      raw.last_latency_ms !== null && raw.last_latency_ms !== undefined
+        ? Number(raw.last_latency_ms)
+        : raw.lastLatencyMs !== null && raw.lastLatencyMs !== undefined
+        ? Number(raw.lastLatencyMs)
+        : null,
+    lastCheckedAt: raw.last_checked_at
+      ? String(raw.last_checked_at)
+      : raw.lastCheckedAt
+      ? String(raw.lastCheckedAt)
+      : null,
+    lastErrorMessage: String(raw.last_error_message ?? raw.lastErrorMessage ?? ''),
+    consecutiveFailures: Number(raw.consecutive_failures ?? raw.consecutiveFailures ?? 0) || 0,
+    cooldownUntil: raw.cooldown_until
+      ? String(raw.cooldown_until)
+      : raw.cooldownUntil
+      ? String(raw.cooldownUntil)
+      : null,
+    inCooldown: Boolean(raw.in_cooldown ?? raw.inCooldown),
+    createdAt: raw.created_at ? String(raw.created_at) : undefined,
+    updatedAt: raw.updated_at ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeTelegramProxyProbe(raw: Record<string, unknown>): TelegramProxyProbeResult {
+  return {
+    ok: Boolean(raw.ok),
+    latencyMs:
+      raw.latency_ms !== null && raw.latency_ms !== undefined
+        ? Number(raw.latency_ms)
+        : raw.latencyMs !== null && raw.latencyMs !== undefined
+        ? Number(raw.latencyMs)
+        : null,
+    checkedAt: String(raw.checked_at ?? raw.checkedAt ?? new Date().toISOString()),
+    error: String(raw.error ?? ''),
+    botUsername: raw.bot_username
+      ? String(raw.bot_username)
+      : raw.botUsername
+      ? String(raw.botUsername)
+      : undefined,
+    transportMode: raw.transport_mode
+      ? String(raw.transport_mode)
+      : raw.transportMode
+      ? String(raw.transportMode)
+      : undefined,
+  };
+}
+
+function normalizeExternalConnectionsOverview(
+  raw: Record<string, unknown>
+): ExternalConnectionsOverview {
+  const tgRaw = (raw.telegram_config as Record<string, unknown> | undefined) ?? {};
+  const mtRaw = (raw.mtproto_support as Record<string, unknown> | undefined) ?? {};
+  const telegramConfig: TelegramProxyConfig = {
+    serviceKey: String(tgRaw.service_key ?? 'telegram'),
+    proxyEnabled: Boolean(tgRaw.proxy_enabled),
+    autoFailoverEnabled: Boolean(tgRaw.auto_failover_enabled ?? true),
+    fallbackToDirect: Boolean(tgRaw.fallback_to_direct),
+    maxFailoverAttempts: Number(tgRaw.max_failover_attempts ?? 2) || 2,
+    cooldownSeconds: Number(tgRaw.cooldown_seconds ?? 90) || 90,
+    activeProxyId: tgRaw.active_proxy_id ? String(tgRaw.active_proxy_id) : null,
+    activeProxyName: tgRaw.active_proxy_name ? String(tgRaw.active_proxy_name) : null,
+    lastFailoverAt: tgRaw.last_failover_at ? String(tgRaw.last_failover_at) : null,
+    lastHealthCheckAt: tgRaw.last_health_check_at ? String(tgRaw.last_health_check_at) : null,
+    lastErrorMessage: String(tgRaw.last_error_message ?? ''),
+    effectiveMode: String(tgRaw.effective_mode ?? 'direct'),
+    allowLocalhostEnv: Boolean(tgRaw.allow_localhost_env),
+    envProxyConfigured: Boolean(tgRaw.env_proxy_configured),
+    standbyEligibleCount: Number(tgRaw.standby_eligible_count ?? 0) || 0,
+  };
+
+  const protocols: ProxyProtocolCapability[] = Array.isArray(raw.protocols)
+    ? (raw.protocols as Array<Record<string, unknown>>).map((p) => ({
+        id: String(p.id ?? ''),
+        label: String(p.label ?? ''),
+        supported: Boolean(p.supported),
+        defaultPort: Number(p.default_port ?? p.defaultPort ?? 1080) || 1080,
+        notes: String(p.notes ?? ''),
+      }))
+    : [];
+
+  const mtprotoSupport: MtprotoSupportInfo = {
+    supported: Boolean(mtRaw.supported),
+    title: String(mtRaw.title ?? 'وضعیت پشتیبانی MTProto Proxy در Telegram Bot API'),
+    explanation: String(
+      mtRaw.explanation ??
+        'ربات تلگرام از طریق Telegram Bot API روی HTTPS کار می کند و برای آن باید از SOCKS5h/SOCKS5 یا HTTP/HTTPS Proxy استفاده شود.'
+    ),
+    recommendedProtocols: Array.isArray(mtRaw.recommended_protocols)
+      ? mtRaw.recommended_protocols.map((x) => String(x))
+      : ['socks5h', 'socks5', 'https', 'http'],
+  };
+
+  const recentEvents: ExternalConnectionEvent[] = Array.isArray(raw.recent_events)
+    ? (raw.recent_events as Array<Record<string, unknown>>).map((ev, idx) => ({
+        id: String(ev.id ?? `ev-${idx}`),
+        level: String(ev.level ?? 'info'),
+        actorLabel: String(ev.actor_label ?? ev.actorLabel ?? 'system'),
+        action: String(ev.action ?? ''),
+        details: String(ev.details ?? ''),
+        createdAt: String(ev.created_at ?? ev.createdAt ?? new Date().toISOString()),
+      }))
+    : [];
+
+  return {
+    services: Array.isArray(raw.services)
+      ? (raw.services as Array<Record<string, unknown>>).map(normalizeExternalServiceProfile)
+      : [],
+    telegramConfig,
+    telegramProxies: Array.isArray(raw.telegram_proxies)
+      ? (raw.telegram_proxies as Array<Record<string, unknown>>).map(normalizeTelegramProxyEndpoint)
+      : [],
+    protocols,
+    mtprotoSupport,
+    recentEvents,
+  };
+}
+
+function normalizeAnnouncementMessage(raw: Record<string, unknown>): AnnouncementMessage {
+  return {
+    id: String(raw.id ?? ''),
+    title: String(raw.title ?? ''),
+    body: String(raw.body ?? ''),
+    messageType: String(raw.message_type ?? raw.messageType ?? 'announcement') as AnnouncementType,
+    displayMode: String(raw.display_mode ?? raw.displayMode ?? 'inline_card') as AnnouncementDisplayMode,
+    appearanceTheme: String(
+      raw.appearance_theme ?? raw.appearanceTheme ?? 'auto'
+    ) as AnnouncementAppearanceTheme,
+    ctaLabel: String(raw.cta_label ?? raw.ctaLabel ?? ''),
+    ctaUrl: String(raw.cta_url ?? raw.ctaUrl ?? ''),
+    isActive: Boolean(raw.is_active ?? raw.isActive ?? true),
+    startsAt: raw.starts_at ? String(raw.starts_at) : raw.startsAt ? String(raw.startsAt) : null,
+    endsAt: raw.ends_at ? String(raw.ends_at) : raw.endsAt ? String(raw.endsAt) : null,
+    priority: Number(raw.priority ?? 10) || 10,
+    targetPages: Array.isArray(raw.target_pages ?? raw.targetPages)
+      ? ((raw.target_pages ?? raw.targetPages) as unknown[]).map((p) => String(p))
+      : ['all_public'],
+    audience: String(raw.audience ?? 'all') as AnnouncementAudience,
+    behaviorMode: String(
+      raw.behavior_mode ?? raw.behaviorMode ?? 'dismiss_forever'
+    ) as AnnouncementBehaviorMode,
+    dismissible: Boolean(raw.dismissible ?? true),
+    version: Number(raw.version ?? 1) || 1,
+    viewCount: Number(raw.view_count ?? raw.viewCount ?? 0) || 0,
+    dismissCount: Number(raw.dismiss_count ?? raw.dismissCount ?? 0) || 0,
+    publishStatus: String(
+      raw.publish_status ?? raw.publishStatus ?? 'active'
+    ) as AnnouncementPublishStatus,
+    createdByLabel: String(raw.created_by_label ?? raw.createdByLabel ?? 'system'),
+    createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
+    updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
+  };
+}
+
+function normalizeAnnouncementCatalog(raw: Record<string, unknown>): AnnouncementCatalog {
+  const mapList = (v: unknown) =>
+    Array.isArray(v)
+      ? (v as Array<Record<string, unknown>>).map((i) => ({
+          key: String(i.key ?? ''),
+          label: String(i.label ?? ''),
+        }))
+      : [];
+  const rawPages = raw.target_pages ?? raw.targetPages;
+  const targetPages = Array.isArray(rawPages)
+    ? (rawPages as Array<Record<string, unknown>>).map((p) => ({
+        key: String(p.key ?? ''),
+        label: String(p.label ?? ''),
+        scope: (p.scope === 'admin' ? 'admin' : 'public') as 'public' | 'admin',
+      }))
+    : [];
+  return {
+    messageTypes: mapList(raw.message_types ?? raw.messageTypes),
+    displayModes: mapList(raw.display_modes ?? raw.displayModes),
+    appearanceThemes: mapList(raw.appearance_themes ?? raw.appearanceThemes),
+    audiences: mapList(raw.audiences),
+    behaviors: mapList(raw.behaviors),
+    targetPages,
+  };
+}
+
+function toAnnouncementSnakePayload(payload: Partial<AnnouncementWritePayload>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (payload.title !== undefined) out.title = payload.title;
+  if (payload.body !== undefined) out.body = payload.body;
+  if (payload.messageType !== undefined) out.message_type = payload.messageType;
+  if (payload.displayMode !== undefined) out.display_mode = payload.displayMode;
+  if (payload.appearanceTheme !== undefined) out.appearance_theme = payload.appearanceTheme;
+  if (payload.ctaLabel !== undefined) out.cta_label = payload.ctaLabel;
+  if (payload.ctaUrl !== undefined) out.cta_url = payload.ctaUrl;
+  if (payload.isActive !== undefined) out.is_active = payload.isActive;
+  if (payload.startsAt !== undefined) out.starts_at = payload.startsAt;
+  if (payload.endsAt !== undefined) out.ends_at = payload.endsAt;
+  if (payload.priority !== undefined) out.priority = payload.priority;
+  if (payload.targetPages !== undefined) out.target_pages = payload.targetPages;
+  if (payload.audience !== undefined) out.audience = payload.audience;
+  if (payload.behaviorMode !== undefined) out.behavior_mode = payload.behaviorMode;
+  if (payload.dismissible !== undefined) out.dismissible = payload.dismissible;
+  return out;
+}
+
+function normalizeUiVisibilityRule(raw: Record<string, unknown>): UiVisibilityRule {
+  const desktopVisible = Boolean(raw.desktop_visible ?? raw.desktopVisible ?? true);
+  const mobileVisible = Boolean(raw.mobile_visible ?? raw.mobileVisible ?? true);
+  return {
+    id: String(raw.id ?? ''),
+    sectionKey: String(raw.section_key ?? raw.sectionKey ?? ''),
+    title: String(raw.title ?? ''),
+    category: String(raw.category ?? 'nav_menu') as UiVisibilityCategory,
+    locationLabel: String(raw.location_label ?? raw.locationLabel ?? ''),
+    parentKey: String(raw.parent_key ?? raw.parentKey ?? ''),
+    routePath: String(raw.route_path ?? raw.routePath ?? ''),
+    description: String(raw.description ?? ''),
+    desktopVisible,
+    mobileVisible,
+    defaultDesktopVisible: Boolean(raw.default_desktop_visible ?? raw.defaultDesktopVisible ?? true),
+    defaultMobileVisible: Boolean(raw.default_mobile_visible ?? raw.defaultMobileVisible ?? true),
+    effectiveDesktopVisible: Boolean(
+      raw.effective_desktop_visible ?? raw.effectiveDesktopVisible ?? desktopVisible
+    ),
+    effectiveMobileVisible: Boolean(
+      raw.effective_mobile_visible ?? raw.effectiveMobileVisible ?? mobileVisible
+    ),
+    isProtectedForPrimaryAdmin: Boolean(
+      raw.is_protected_for_primary_admin ?? raw.isProtectedForPrimaryAdmin
+    ),
+    sortOrder: Number(raw.sort_order ?? raw.sortOrder ?? 100) || 100,
+    updatedByLabel: String(raw.updated_by_label ?? raw.updatedByLabel ?? 'system'),
+    updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
+  };
+}
+
+
 

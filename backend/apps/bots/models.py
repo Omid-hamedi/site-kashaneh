@@ -88,3 +88,90 @@ class PublicationJob(UUIDTimeStampedModel):
                 name="uniq_active_bot_post_per_dest",
             ),
         ]
+
+
+class ExternalServiceProfile(UUIDTimeStampedModel):
+    """Extensible registry and routing profile for outbound external service connections."""
+
+    class ServiceKey(models.TextChoices):
+        TELEGRAM = "telegram", "تلگرام (Bot API)"
+        AI_PROVIDERS = "ai_providers", "ارائه دهندگان هوش مصنوعی"
+        NESHAN = "neshan", "سرویس نقشه نشان"
+        OTHER_MESSENGERS = "other_messengers", "سایر پیام رسان ها"
+        EXTERNAL_APIS = "external_apis", "سایر APIهای خارجی"
+
+    service_key = models.CharField(max_length=32, unique=True, db_index=True)
+    display_name = models.CharField(max_length=120)
+    category = models.CharField(max_length=32, default="messenger")
+    is_managed = models.BooleanField(default=False)
+    proxy_enabled = models.BooleanField(default=False)
+    auto_failover_enabled = models.BooleanField(default=True)
+    fallback_to_direct = models.BooleanField(default=False)
+    max_failover_attempts = models.PositiveSmallIntegerField(default=3)
+    cooldown_seconds = models.PositiveSmallIntegerField(default=90)
+    active_proxy = models.ForeignKey(
+        "TelegramProxyEndpoint",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_for_services",
+    )
+    last_failover_at = models.DateTimeField(null=True, blank=True)
+    last_health_check_at = models.DateTimeField(null=True, blank=True)
+    last_error_message = models.TextField(blank=True)
+    extra_config = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_external_service_profiles"
+        ordering = ["service_key"]
+
+
+class TelegramProxyEndpoint(UUIDTimeStampedModel):
+    """Configured proxy endpoint for Telegram Bot API traffic with encrypted credentials and health tracking."""
+
+    class Protocol(models.TextChoices):
+        SOCKS5 = "socks5", "SOCKS5"
+        SOCKS5H = "socks5h", "SOCKS5 (DNS از طریق پروکسی)"
+        HTTP = "http", "HTTP Proxy"
+        HTTPS = "https", "HTTPS Proxy"
+        MTPROTO = "mtproto", "MTProto (کلاینت تلگرام - عدم پشتیبانی Bot API)"
+
+    class HealthStatus(models.TextChoices):
+        UNKNOWN = "unknown", "بررسی نشده"
+        HEALTHY = "healthy", "سالم و متصل"
+        UNHEALTHY = "unhealthy", "ناموفق / قطع"
+        DISABLED = "disabled", "غیرفعال"
+
+    service = models.ForeignKey(
+        ExternalServiceProfile,
+        on_delete=models.CASCADE,
+        related_name="proxies",
+    )
+    name = models.CharField(max_length=120)
+    protocol = models.CharField(
+        max_length=16, choices=Protocol.choices, default=Protocol.SOCKS5
+    )
+    host = models.CharField(max_length=255)
+    port = models.PositiveIntegerField()
+    username = models.CharField(max_length=120, blank=True)
+    password_encrypted = models.TextField(blank=True)
+    priority = models.PositiveSmallIntegerField(default=10)
+    is_enabled = models.BooleanField(default=True)
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=False)
+    health_status = models.CharField(
+        max_length=16, choices=HealthStatus.choices, default=HealthStatus.UNKNOWN
+    )
+    last_latency_ms = models.PositiveIntegerField(null=True, blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    last_error_message = models.TextField(blank=True)
+    consecutive_failures = models.PositiveSmallIntegerField(default=0)
+    cooldown_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_telegram_proxy_endpoints"
+        ordering = ["priority", "created_at"]
+        indexes = [
+            models.Index(fields=("service", "is_enabled", "priority")),
+        ]
+

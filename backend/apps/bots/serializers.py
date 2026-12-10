@@ -150,3 +150,146 @@ class BotInternalCommandSerializer(serializers.Serializer):
     sender_id = serializers.CharField(max_length=120)
     command = serializers.CharField(max_length=64)
     query_text = serializers.CharField(max_length=160, required=False, allow_blank=True, default="")
+
+
+class ExternalServiceProfileSerializer(serializers.ModelSerializer):
+    active_proxy_id = serializers.UUIDField(source="active_proxy.id", read_only=True, allow_null=True)
+    active_proxy_name = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import ExternalServiceProfile
+
+        model = ExternalServiceProfile
+        fields = (
+            "id",
+            "service_key",
+            "display_name",
+            "category",
+            "is_managed",
+            "proxy_enabled",
+            "auto_failover_enabled",
+            "fallback_to_direct",
+            "max_failover_attempts",
+            "cooldown_seconds",
+            "active_proxy_id",
+            "active_proxy_name",
+            "last_failover_at",
+            "last_health_check_at",
+            "last_error_message",
+            "extra_config",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+    def get_active_proxy_name(self, obj) -> str | None:
+        return obj.active_proxy.name if getattr(obj, "active_proxy", None) else None
+
+
+class TelegramProxyEndpointSerializer(serializers.ModelSerializer):
+    username_masked = serializers.SerializerMethodField()
+    has_credentials = serializers.SerializerMethodField()
+    has_secret = serializers.SerializerMethodField()
+    secret_masked = serializers.SerializerMethodField()
+    bot_api_supported = serializers.SerializerMethodField()
+    in_cooldown = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import TelegramProxyEndpoint
+
+        model = TelegramProxyEndpoint
+        fields = (
+            "id",
+            "name",
+            "protocol",
+            "host",
+            "port",
+            "username_masked",
+            "has_credentials",
+            "has_secret",
+            "secret_masked",
+            "bot_api_supported",
+            "priority",
+            "is_enabled",
+            "is_default",
+            "is_active",
+            "health_status",
+            "last_latency_ms",
+            "last_checked_at",
+            "last_error_message",
+            "consecutive_failures",
+            "cooldown_until",
+            "in_cooldown",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+    def get_username_masked(self, obj) -> str:
+        from .proxy_manager import mask_username
+
+        if str(obj.protocol).lower() == "mtproto":
+            return ""
+        return mask_username(obj.username)
+
+    def get_has_credentials(self, obj) -> bool:
+        if str(obj.protocol).lower() == "mtproto":
+            return False
+        return bool(obj.username or obj.password_encrypted)
+
+    def get_has_secret(self, obj) -> bool:
+        return str(obj.protocol).lower() == "mtproto" and bool(obj.password_encrypted)
+
+    def get_secret_masked(self, obj) -> str:
+        from .proxy_manager import decrypt_proxy_password, mask_secret
+
+        if str(obj.protocol).lower() != "mtproto" or not obj.password_encrypted:
+            return ""
+        return mask_secret(decrypt_proxy_password(obj.password_encrypted))
+
+    def get_bot_api_supported(self, obj) -> bool:
+        return str(obj.protocol).lower() != "mtproto"
+
+    def get_in_cooldown(self, obj) -> bool:
+        from django.utils import timezone
+
+        return bool(obj.cooldown_until and obj.cooldown_until > timezone.now())
+
+
+class TelegramProxyWriteSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+    protocol = serializers.CharField(max_length=24)
+    host = serializers.CharField(max_length=255)
+    port = serializers.IntegerField(min_value=1, max_value=65535)
+    username = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    password = serializers.CharField(
+        max_length=256, required=False, allow_blank=True, write_only=True, default=""
+    )
+    secret = serializers.CharField(
+        max_length=256, required=False, allow_blank=True, write_only=True, default=""
+    )
+    clear_credentials = serializers.BooleanField(required=False, default=False)
+    priority = serializers.IntegerField(min_value=1, max_value=999, required=False, default=10)
+    is_enabled = serializers.BooleanField(required=False, default=True)
+    is_default = serializers.BooleanField(required=False, default=False)
+    activate_after_test = serializers.BooleanField(required=False, default=False)
+
+
+class TelegramProxyDraftTestSerializer(serializers.Serializer):
+    protocol = serializers.CharField(max_length=24)
+    host = serializers.CharField(max_length=255)
+    port = serializers.IntegerField(min_value=1, max_value=65535)
+    username = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    password = serializers.CharField(
+        max_length=256, required=False, allow_blank=True, write_only=True, default=""
+    )
+    proxy_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class TelegramProxyConfigUpdateSerializer(serializers.Serializer):
+    proxy_enabled = serializers.BooleanField(required=False)
+    auto_failover_enabled = serializers.BooleanField(required=False)
+    fallback_to_direct = serializers.BooleanField(required=False)
+    max_failover_attempts = serializers.IntegerField(min_value=1, max_value=5, required=False)
+    cooldown_seconds = serializers.IntegerField(min_value=15, max_value=300, required=False)
+    active_proxy_id = serializers.UUIDField(required=False, allow_null=True)
+

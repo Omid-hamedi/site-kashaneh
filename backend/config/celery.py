@@ -21,4 +21,8 @@ app.conf.beat_schedule = {
         "task": "apps.accounts.tasks.cleanup_expired_otp_challenges",
         "schedule": crontab(minute=15),
     },
+    "check-telegram-proxies-health-every-5-min": {
+        "task": "apps.bots.tasks.check_telegram_proxies_health_task",
+        "schedule": crontab(minute="*/5"),
+    },
 }

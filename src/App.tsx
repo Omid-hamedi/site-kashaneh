@@ -7,8 +7,10 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { CompareProvider } from './contexts/CompareContext';
+import { SiteExperienceProvider } from './contexts/SiteExperienceContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { ScrollToTop } from './components/layout/ScrollToTop';
 
 const HomePage = lazy(() =>
   import('./pages/public/HomePage').then((m) => ({ default: m.HomePage }))
@@ -168,6 +170,26 @@ const AdminAboutContactSettingsPage = lazy(() =>
     default: m.AdminAboutContactSettingsPage,
   }))
 );
+const AdminExternalConnectionsPage = lazy(() =>
+  import('./pages/admin/AdminExternalConnectionsPage').then((m) => ({
+    default: m.AdminExternalConnectionsPage,
+  }))
+);
+const AdminMessagesPage = lazy(() =>
+  import('./pages/admin/AdminMessagesPage').then((m) => ({
+    default: m.AdminMessagesPage,
+  }))
+);
+const AdminVisibilityPage = lazy(() =>
+  import('./pages/admin/AdminVisibilityPage').then((m) => ({
+    default: m.AdminVisibilityPage,
+  }))
+);
+const AdminAdTemplatesPage = lazy(() =>
+  import('./pages/admin/AdminAdTemplatesPage').then((m) => ({
+    default: m.AdminAdTemplatesPage,
+  }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -187,9 +209,11 @@ export default function App() {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <CompareProvider>
-            <BrowserRouter>
-              <Suspense fallback={<RouteLoadingFallback />}>
+          <SiteExperienceProvider>
+            <CompareProvider>
+              <BrowserRouter>
+                <ScrollToTop />
+                <Suspense fallback={<RouteLoadingFallback />}>
                 <Routes>
                   {/* Public Core Routes */}
                   <Route path="/" element={<HomePage />} />
@@ -246,6 +270,14 @@ export default function App() {
                   <Route path="/admin/homepage" element={<AdminHomepagePage />} />
                   <Route path="/admin/integrations" element={<AdminCommunicationsPage />} />
                   <Route path="/admin/communications" element={<AdminCommunicationsPage />} />
+                  <Route
+                    path="/admin/external-connections"
+                    element={<AdminExternalConnectionsPage />}
+                  />
+                  <Route
+                    path="/admin/telegram-proxies"
+                    element={<AdminExternalConnectionsPage />}
+                  />
                   <Route path="/admin/bots" element={<AdminBotsPage />} />
                   <Route path="/admin/customer-requests" element={<AdminCustomerRequestsPage />} />
                   <Route
@@ -268,6 +300,10 @@ export default function App() {
                   <Route path="/admin/pricing" element={<AdminPricingPage />} />
                   <Route path="/admin/seo" element={<AdminSeoPage />} />
                   <Route path="/admin/logs" element={<AdminLogsPage />} />
+                  <Route path="/admin/messages" element={<AdminMessagesPage />} />
+                  <Route path="/admin/visibility" element={<AdminVisibilityPage />} />
+                  <Route path="/admin/ads" element={<AdminAdTemplatesPage />} />
+                  <Route path="/admin/ad-templates" element={<AdminAdTemplatesPage />} />
 
                   {/* Fallback */}
                   <Route path="*" element={<NotFoundPage />} />
@@ -275,6 +311,7 @@ export default function App() {
               </Suspense>
             </BrowserRouter>
           </CompareProvider>
+          </SiteExperienceProvider>
         </AuthProvider>
       </ToastProvider>
     </ThemeProvider>

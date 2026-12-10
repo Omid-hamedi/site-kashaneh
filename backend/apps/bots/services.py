@@ -64,15 +64,26 @@ def _collect_public_media_paths(prop: Property) -> list[dict[str, str]]:
 
 
 def preview_property_for_platform(
-    *, prop: Property, platform: str, include_price: bool = True
+    *,
+    prop: Property,
+    platform: str,
+    include_price: bool = True,
+    template_id: str | None = None,
+    template_key: str | None = None,
 ) -> dict[str, Any]:
     if platform not in PLATFORM_CAPABILITIES:
         raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
+    from apps.cms_settings.ad_templates_services import (
+        _property_model_to_ad_dict,
+        render_property_with_central_template,
+    )
+
     cfg = load_central_config()
-    serialized = PropertyPublicSerializer(prop).data
-    caption = format_property_caption(
-        platform=platform,
-        property_data=serialized,
+    ad_payload = _property_model_to_ad_dict(prop)
+    rendered = render_property_with_central_template(
+        property_data_or_model=ad_payload,
+        template_id=template_id,
+        template_key=template_key,
         include_price=include_price,
         public_site_url=cfg.public_site_url,
         confidential_values=_get_confidential_snapshot(prop),
@@ -81,8 +92,11 @@ def preview_property_for_platform(
         "platform": platform,
         "property_code": prop.code,
         "is_publishable": prop.status == Property.Status.ACTIVE,
-        "caption": caption,
-        "media_count": len(serialized.get("media") or []),
+        "caption": rendered["rendered_text"],
+        "template_id": rendered.get("template_id"),
+        "template_key": rendered.get("template_key"),
+        "template_name": rendered.get("template_name"),
+        "media_count": len(ad_payload.get("media") or []),
         "capabilities": PLATFORM_CAPABILITIES[platform].__dict__,
     }
 
@@ -93,6 +107,9 @@ def publish_property_to_platform(
     platform: str,
     actor_label: str,
     destination_override: str | None = None,
+    template_id: str | None = None,
+    template_key: str | None = None,
+    caption_override: str | None = None,
 ) -> PublicationJob:
     """
     Publish an active East Azerbaijan property to a configured bot destination.
@@ -146,14 +163,24 @@ def publish_property_to_platform(
             is_active_post=True,
         )
 
-    serialized = PropertyPublicSerializer(prop).data
-    caption = format_property_caption(
-        platform=platform,
-        property_data=serialized,
-        include_price=bot_cfg.include_price_in_caption,
-        public_site_url=central_cfg.public_site_url,
-        confidential_values=_get_confidential_snapshot(prop),
-    )
+    from apps.cms_settings.ad_templates_services import _property_model_to_ad_dict
+    from .templates import assert_no_confidential_leak
+
+    conf_snapshot = _get_confidential_snapshot(prop)
+    if caption_override and caption_override.strip():
+        caption = caption_override.strip()
+        assert_no_confidential_leak(rendered_text=caption, confidential_values=conf_snapshot)
+    else:
+        ad_payload = _property_model_to_ad_dict(prop)
+        caption = format_property_caption(
+            platform=platform,
+            property_data=ad_payload,
+            include_price=bot_cfg.include_price_in_caption,
+            public_site_url=central_cfg.public_site_url,
+            confidential_values=conf_snapshot,
+            template_id=template_id,
+            template_key=template_key,
+        )
 
     if not bot_cfg.enabled:
         job.status = PublicationJob.Status.FAILED
@@ -294,12 +321,13 @@ def get_allowed_admin_ids_for_platform(platform: str, bot_cfg: BotChannelConfig 
 
 
 def is_command_enabled_for_bot(bot_cfg: BotChannelConfig | None, cmd: str) -> bool:
-    if cmd in {"/start", "/help", "/admin_status", "/admin_pending"}:
+    if cmd in {"/start", "/help", "/menu", "/admin_status", "/admin_pending", "/invalid_callback"}:
         return True
+    effective_cmd = "/sale" if cmd == "/sale_menu" else ("/rent" if cmd == "/rent_menu" else ("/search" if cmd == "/categories" else cmd))
     if not bot_cfg or not isinstance(bot_cfg.commands_config, list):
         return True
     for item in bot_cfg.commands_config:
-        if isinstance(item, dict) and str(item.get("command") or "").strip().lower() == cmd:
+        if isinstance(item, dict) and str(item.get("command") or "").strip().lower() == effective_cmd:
             return bool(item.get("enabled", True))
     return True
 
@@ -309,7 +337,7 @@ def execute_bot_menu_command(
 ) -> dict[str, Any]:
     """
     Read-only bot command handler:
-    - Handles /start, /help, /latest, /sale, /rent, /search, /contact, /about.
+    - Handles /start, /help, /latest, /sale, /sale_menu, /rent, /rent_menu, /categories, /search, /contact, /about.
     - Customer commands strictly read active public listings & public contact info (ZERO lead saving / AI chat).
     - Admin commands allowed ONLY if sender_id is in allowed_admin_ids / TELEGRAM_ADMIN_IDS / RUBIKA_ADMIN_IDS.
     """
@@ -369,10 +397,23 @@ def execute_bot_menu_command(
             ),
         }
 
+    if cmd == "/invalid_callback":
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "is_admin": is_admin,
+            "invalid_callback": True,
+            "message": (
+                "دکمه انتخاب شده نامعتبر یا منقضی شده است.\n"
+                "لطفا یکی از گزینه های منوی اصلی زیر را انتخاب کنید."
+            ),
+        }
+
     if not is_command_enabled_for_bot(bot_cfg, cmd):
         return {
             "command": cmd,
             "menu": CUSTOMER_BOT_MENU,
+            "is_admin": is_admin,
             "disabled": True,
             "message": "این دستور در تنظیمات پنل مدیریت ربات به صورت موقت غیرفعال شده است.",
         }
@@ -392,6 +433,33 @@ def execute_bot_menu_command(
             ),
         }
 
+    if cmd == "/sale_menu":
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "submenu": "sale_menu",
+            "is_admin": is_admin,
+            "message": "بخش فایل های فروش و خرید:\nلطفا نوع ملک یا فیلتر مورد نظر خود را از دکمه های زیر انتخاب کنید:",
+        }
+
+    if cmd == "/rent_menu":
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "submenu": "rent_menu",
+            "is_admin": is_admin,
+            "message": "بخش فایل های رهن و اجاره:\nلطفا گزینه مورد نظر خود را از دکمه های زیر انتخاب کنید:",
+        }
+
+    if cmd == "/categories":
+        return {
+            "command": cmd,
+            "menu": CUSTOMER_BOT_MENU,
+            "submenu": "categories",
+            "is_admin": is_admin,
+            "message": "دسته بندی املاک فعال:\nبرای مشاهده فایل های هر نوع ملک روی دکمه مربوطه کلیک کنید:",
+        }
+
     if cmd == "/contact":
         s = SiteSettings.objects.filter(singleton_key="default").first()
         contact_data = {
@@ -404,6 +472,7 @@ def execute_bot_menu_command(
         return {
             "command": cmd,
             "menu": CUSTOMER_BOT_MENU,
+            "is_admin": is_admin,
             "contact": contact_data,
             "message": format_contact_message(contact_data),
         }
@@ -417,6 +486,7 @@ def execute_bot_menu_command(
         return {
             "command": cmd,
             "menu": CUSTOMER_BOT_MENU,
+            "is_admin": is_admin,
             "about": about_data,
             "message": format_about_message(about_data),
         }
@@ -425,15 +495,14 @@ def execute_bot_menu_command(
         return {
             "command": cmd,
             "menu": CUSTOMER_BOT_MENU,
+            "is_admin": is_admin,
             "needs_query": True,
             "count": 0,
             "items": [],
             "message": (
-                "برای جستجوی ملک، دستور /search را همراه با نام محله، نوع ملک یا کد فایل ارسال کنید.\n"
-                "مثال:\n"
-                "/search ولیعصر\n"
-                "/search APT-1001\n\n"
-                "یا می توانید مستقیما نام محله یا عنوان مورد نظر را بنویسید."
+                "حالت جستجوی ملک فعال شد.\n"
+                "اکنون نام محله، نوع ملک یا کد فایل (مثلا: ولیعصر یا APT-1001) را ارسال کنید، "
+                "یا از دکمه های سریع زیر استفاده کنید:"
             ),
         }
 
@@ -447,12 +516,36 @@ def execute_bot_menu_command(
         .prefetch_related("dynamic_values__field", "dynamic_values__selected_option", "media_items")
         .order_by("-created_at")
     )
+    q = query_text.strip()
     if cmd == "/sale":
-        qs = qs.filter(deal_type__in=["sale", "presale"])
+        if q == "پیش فروش":
+            qs = qs.filter(deal_type="presale")
+        else:
+            qs = qs.filter(deal_type__in=["sale", "presale"])
+            if q:
+                qs = qs.filter(
+                    Q(title__icontains=q)
+                    | Q(code__icontains=q)
+                    | Q(district__name__icontains=q)
+                    | Q(city__name__icontains=q)
+                    | Q(public_location_label__icontains=q)
+                    | Q(category__title_fa__icontains=q)
+                )
     elif cmd == "/rent":
-        qs = qs.filter(deal_type__in=["rent", "mortgage"])
-    elif cmd == "/search" and query_text.strip():
-        q = query_text.strip()
+        if q == "رهن":
+            qs = qs.filter(deal_type="mortgage")
+        else:
+            qs = qs.filter(deal_type__in=["rent", "mortgage"])
+            if q:
+                qs = qs.filter(
+                    Q(title__icontains=q)
+                    | Q(code__icontains=q)
+                    | Q(district__name__icontains=q)
+                    | Q(city__name__icontains=q)
+                    | Q(public_location_label__icontains=q)
+                    | Q(category__title_fa__icontains=q)
+                )
+    elif cmd == "/search" and q:
         qs = qs.filter(
             Q(title__icontains=q)
             | Q(code__icontains=q)
@@ -462,7 +555,9 @@ def execute_bot_menu_command(
             | Q(category__title_fa__icontains=q)
         )
 
-    items = PropertyPublicSerializer(qs[:5], many=True).data
+    from apps.cms_settings.ad_templates_services import _property_model_to_ad_dict
+
+    items = [_property_model_to_ad_dict(obj) for obj in qs[:5]]
     formatted = [
         format_property_caption(
             platform=platform,
@@ -472,7 +567,13 @@ def execute_bot_menu_command(
         )
         for item in items
     ]
-    return {"command": cmd, "menu": CUSTOMER_BOT_MENU, "count": len(items), "items": formatted}
+    return {
+        "command": cmd,
+        "menu": CUSTOMER_BOT_MENU,
+        "is_admin": is_admin,
+        "count": len(items),
+        "items": formatted,
+    }
 
 
 def check_bot_platform_connection(*, platform: str, actor_label: str = "admin") -> dict[str, Any]:

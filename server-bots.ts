@@ -1,5 +1,25 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { HttpsProxyAgent } from 'https-proxy-agent';
+import { SocksProxyAgent } from 'socks-proxy-agent';
+import {
+  type AdContactContext,
+  type StoredAdTemplate,
+  ensureDefaultAdTemplates,
+  renderAdWithTemplate,
+  resolveAdTemplate,
+} from './server-ad-templates';
+
 export type BotPlatform = 'telegram' | 'rubika';
 export type BotConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'error' | 'pending_config';
+export type TelegramProxyProtocol = 'socks5' | 'socks5h' | 'http' | 'https' | 'mtproto';
+export type ProxyHealthStatus = 'unknown' | 'healthy' | 'unhealthy' | 'disabled';
 
 export interface StoredBotCommand {
   id: string;
@@ -51,6 +71,7 @@ export interface StoredPublicationJob {
 export interface BotCatalogEntry {
   id?: string;
   code: string;
+  slug?: string;
   title: string;
   dealType: string;
   category: string;
@@ -61,6 +82,23 @@ export interface BotCatalogEntry {
   deposit: number;
   monthlyRent: number;
   area?: number;
+  landArea?: number;
+  bedrooms?: number;
+  bathrooms?: number;
+  floor?: number;
+  totalFloors?: number;
+  yearBuilt?: number;
+  documentType?: string;
+  habitable?: boolean;
+  carAccessibleAlley?: boolean;
+  utilities?: string;
+  equipment?: string[];
+  features?: string[];
+  description?: string;
+  publicLocationLabel?: string;
+  hasElevator?: boolean;
+  hasParking?: boolean;
+  parkingCount?: number;
   status: string;
   isFeatured?: boolean;
 }
@@ -84,6 +122,68 @@ export interface BotEvaluationResult {
   pollingActive: boolean;
 }
 
+export interface StoredExternalServiceProfile {
+  id: string;
+  serviceKey: 'telegram' | 'ai_providers' | 'neshan' | 'other_messengers' | 'external_apis';
+  displayName: string;
+  category: string;
+  isManaged: boolean;
+  proxyEnabled: boolean;
+  autoFailoverEnabled: boolean;
+  fallbackToDirect: boolean;
+  maxFailoverAttempts: number;
+  cooldownSeconds: number;
+  activeProxyId: string | null;
+  lastFailoverAt: string | null;
+  lastHealthCheckAt: string | null;
+  lastErrorMessage: string;
+  extraConfig: Record<string, string>;
+  updatedAt: string;
+}
+
+export interface StoredTelegramProxyEndpoint {
+  id: string;
+  name: string;
+  protocol: TelegramProxyProtocol;
+  host: string;
+  port: number;
+  username: string;
+  passwordEncrypted: string;
+  priority: number;
+  isEnabled: boolean;
+  isDefault: boolean;
+  isActive: boolean;
+  healthStatus: ProxyHealthStatus;
+  lastLatencyMs: number | null;
+  lastCheckedAt: string | null;
+  lastErrorMessage: string;
+  consecutiveFailures: number;
+  cooldownUntil: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredProxyAuditEvent {
+  id: string;
+  level: 'info' | 'warning' | 'error';
+  actorLabel: string;
+  action: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface StoredExternalConnectionsState {
+  services: StoredExternalServiceProfile[];
+  telegramProxies: StoredTelegramProxyEndpoint[];
+  events: StoredProxyAuditEvent[];
+}
+
+export interface TelegramProxyContextAccessor {
+  getState: () => StoredExternalConnectionsState;
+  getEncryptionSecret: () => string;
+  persist: () => void;
+}
+
 const DEFAULT_BOT_COMMANDS: StoredBotCommand[] = [
   { id: 'cmd-search', command: '/search', description: 'جستجوی ملک بر اساس محله یا کد فایل', enabled: true },
   { id: 'cmd-latest', command: '/latest', description: 'جدیدترین املاک ثبت شده', enabled: true },
@@ -93,20 +193,114 @@ const DEFAULT_BOT_COMMANDS: StoredBotCommand[] = [
   { id: 'cmd-about', command: '/about', description: 'معرفی املاک کاشانه', enabled: true },
 ];
 
+export type BotMenuButtonRow = Array<{ text: string; callback_data: string; id?: string }>;
+
 export const BOT_INLINE_MENU_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
   [
     { text: 'جدیدترین املاک', callback_data: 'menu:/latest' },
     { text: 'جستجوی ملک', callback_data: 'menu:/search' },
   ],
   [
-    { text: 'خرید و فروش', callback_data: 'menu:/sale' },
-    { text: 'رهن و اجاره', callback_data: 'menu:/rent' },
+    { text: 'فروش و خرید', callback_data: 'menu:/sale_menu' },
+    { text: 'رهن و اجاره', callback_data: 'menu:/rent_menu' },
+  ],
+  [
+    { text: 'دسته بندی املاک', callback_data: 'menu:/categories' },
+    { text: 'راهنما', callback_data: 'menu:/help' },
   ],
   [
     { text: 'تماس با دفتر', callback_data: 'menu:/contact' },
     { text: 'درباره کاشانه', callback_data: 'menu:/about' },
   ],
 ];
+
+export const BOT_ADMIN_ROW_BUTTONS: Array<{ text: string; callback_data: string }> = [
+  { text: 'وضعیت ربات (مدیریت)', callback_data: 'menu:/admin_status' },
+  { text: 'در انتظار حذف', callback_data: 'menu:/admin_pending' },
+];
+
+export const BOT_SALE_SUBMENU_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
+  [
+    { text: 'همه فایل های فروش', callback_data: 'cmd:sale:all' },
+    { text: 'فروش آپارتمان', callback_data: 'cmd:sale:apartment' },
+  ],
+  [
+    { text: 'فروش خانه و ویلایی', callback_data: 'cmd:sale:villa' },
+    { text: 'زمین و کلنگی', callback_data: 'cmd:sale:land' },
+  ],
+  [
+    { text: 'فایل های پیش فروش', callback_data: 'cmd:sale:presale' },
+    { text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' },
+  ],
+];
+
+export const BOT_RENT_SUBMENU_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
+  [
+    { text: 'همه فایل های رهن و اجاره', callback_data: 'cmd:rent:all' },
+    { text: 'اجاره آپارتمان', callback_data: 'cmd:rent:apartment' },
+  ],
+  [
+    { text: 'مغازه و تجاری', callback_data: 'cmd:rent:commercial' },
+    { text: 'رهن کامل', callback_data: 'cmd:rent:mortgage' },
+  ],
+  [
+    { text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' },
+  ],
+];
+
+export const BOT_CATEGORIES_SUBMENU_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
+  [
+    { text: 'آپارتمان', callback_data: 'cmd:cat:apartment' },
+    { text: 'خانه و ویلایی', callback_data: 'cmd:cat:villa' },
+  ],
+  [
+    { text: 'زمین و کلنگی', callback_data: 'cmd:cat:land' },
+    { text: 'تجاری و اداری', callback_data: 'cmd:cat:commercial' },
+  ],
+  [
+    { text: 'باغ و ویلا', callback_data: 'cmd:cat:garden' },
+    { text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' },
+  ],
+];
+
+export const BOT_SEARCH_PROMPT_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
+  [
+    { text: 'جستجو در ولیعصر', callback_data: 'cmd:search_q:ولیعصر' },
+    { text: 'جستجو در زعفرانیه', callback_data: 'cmd:search_q:زعفرانیه' },
+  ],
+  [
+    { text: 'جستجو در ائل گلی', callback_data: 'cmd:search_q:ائل گلی' },
+    { text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' },
+  ],
+];
+
+export const BOT_RESULT_ACTION_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
+  [
+    { text: 'جستجوی جدید', callback_data: 'menu:/search' },
+    { text: 'جدیدترین املاک', callback_data: 'menu:/latest' },
+  ],
+  [
+    { text: 'فروش و خرید', callback_data: 'menu:/sale_menu' },
+    { text: 'رهن و اجاره', callback_data: 'menu:/rent_menu' },
+  ],
+  [
+    { text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' },
+  ],
+];
+
+export function getBotMenuButtons(
+  menuKey: 'main' | 'sale_menu' | 'rent_menu' | 'categories' | 'search_prompt' | 'results' = 'main',
+  isAdmin = false,
+): Array<Array<{ text: string; callback_data: string }>> {
+  if (menuKey === 'sale_menu') return BOT_SALE_SUBMENU_BUTTONS.map((r) => [...r]);
+  if (menuKey === 'rent_menu') return BOT_RENT_SUBMENU_BUTTONS.map((r) => [...r]);
+  if (menuKey === 'categories') return BOT_CATEGORIES_SUBMENU_BUTTONS.map((r) => [...r]);
+  if (menuKey === 'search_prompt') return BOT_SEARCH_PROMPT_BUTTONS.map((r) => [...r]);
+  if (menuKey === 'results') return BOT_RESULT_ACTION_BUTTONS.map((r) => [...r]);
+  const rows = BOT_INLINE_MENU_BUTTONS.map((r) => [...r]);
+  if (isAdmin) rows.push([...BOT_ADMIN_ROW_BUTTONS]);
+  return rows;
+}
 
 export function createInitialBotRuntimeConfigs(created: string): Record<BotPlatform, StoredBotRuntimeConfig> {
   return {
@@ -182,7 +376,1110 @@ export function sanitizeBotTokenError(message: string, token?: string): string {
   if (token && token.trim()) {
     out = out.split(token.trim()).join('***BOT_TOKEN***');
   }
+  out = out.replace(/(https?|socks5h?|socks4a?):\/\/[^:@/\s]+:[^@/\s]+@/gi, '$1://***:***@');
   return out.slice(0, 500);
+}
+
+export const MTPROTO_COMPATIBILITY_INFO = {
+  protocol: 'mtproto',
+  supported: false,
+  label: 'MTProto',
+  reason:
+    'سرویس ربات تلگرام از ارتباط HTTPS به Bot API (api.telegram.org) و کتابخانه pyTelegramBotAPI استفاده می کند. ' +
+    'پروکسی MTProto تنها با پروتکل باینری کلاینت MTProto سازگار است و از ترافیک HTTP/HTTPS Bot API پشتیبانی نمی کند؛ ' +
+    'بنابراین برای ارتباط پایدار ربات، پروتکل های SOCKS5 و HTTP/HTTPS پیاده سازی شده اند.',
+};
+
+export const PROXY_PROTOCOL_CAPABILITIES = {
+  socks5: {
+    protocol: 'socks5',
+    label: 'SOCKS5',
+    supported: true,
+    supports_auth: true,
+    note: 'پشتیبانی کامل با PySocks / socks-proxy-agent و حل DNS سمت پروکسی (socks5h).',
+  },
+  socks5h: {
+    protocol: 'socks5h',
+    label: 'SOCKS5 (DNS سمت پروکسی)',
+    supported: true,
+    supports_auth: true,
+    note: 'بهترین گزینه برای VPS ایران؛ درخواست DNS نیز از تونل پروکسی عبور می کند.',
+  },
+  http: {
+    protocol: 'http',
+    label: 'HTTP Proxy',
+    supported: true,
+    supports_auth: true,
+    note: 'پشتیبانی کامل تونل HTTPS CONNECT از طریق پروکسی واسط.',
+  },
+  https: {
+    protocol: 'https',
+    label: 'HTTPS Proxy',
+    supported: true,
+    supports_auth: true,
+    note: 'اتصال امن TLS به سرور پروکسی واسط با پشتیبانی کامل احراز هویت.',
+  },
+  mtproto: MTPROTO_COMPATIBILITY_INFO,
+};
+
+export function createInitialExternalConnectionsState(created: string): StoredExternalConnectionsState {
+  const envEnabled = (process.env.TELEGRAM_PROXY_ENABLED || '').trim().toLowerCase() === 'true';
+  const envAutoFailover = (process.env.TELEGRAM_PROXY_AUTO_FAILOVER || 'true').trim().toLowerCase() !== 'false';
+  const envFallbackDirect = (process.env.TELEGRAM_PROXY_FALLBACK_DIRECT || 'false').trim().toLowerCase() === 'true';
+
+  return {
+    services: [
+      {
+        id: 'svc-telegram',
+        serviceKey: 'telegram',
+        displayName: 'ربات تلگرام (Bot API)',
+        category: 'messenger',
+        isManaged: true,
+        proxyEnabled: envEnabled,
+        autoFailoverEnabled: envAutoFailover,
+        fallbackToDirect: envFallbackDirect,
+        maxFailoverAttempts: 3,
+        cooldownSeconds: 90,
+        activeProxyId: null,
+        lastFailoverAt: null,
+        lastHealthCheckAt: null,
+        lastErrorMessage: '',
+        extraConfig: {},
+        updatedAt: created,
+      },
+      {
+        id: 'svc-ai',
+        serviceKey: 'ai_providers',
+        displayName: 'APIهای هوش مصنوعی (Gemini / OpenAI / OpenRouter)',
+        category: 'ai',
+        isManaged: false,
+        proxyEnabled: false,
+        autoFailoverEnabled: false,
+        fallbackToDirect: true,
+        maxFailoverAttempts: 3,
+        cooldownSeconds: 90,
+        activeProxyId: null,
+        lastFailoverAt: null,
+        lastHealthCheckAt: null,
+        lastErrorMessage: '',
+        extraConfig: {
+          status_note: 'در این مرحله بدون تغییر از مسیر فعلی سرور استفاده می کند و آماده اتصال به مدیریت پروکسی در فاز بعد است.',
+        },
+        updatedAt: created,
+      },
+      {
+        id: 'svc-neshan',
+        serviceKey: 'neshan',
+        displayName: 'سرویس نقشه و مسیریابی نشان',
+        category: 'maps',
+        isManaged: false,
+        proxyEnabled: false,
+        autoFailoverEnabled: false,
+        fallbackToDirect: true,
+        maxFailoverAttempts: 3,
+        cooldownSeconds: 90,
+        activeProxyId: null,
+        lastFailoverAt: null,
+        lastHealthCheckAt: null,
+        lastErrorMessage: '',
+        extraConfig: {
+          status_note: 'مسیر مستقیم فعلی حفظ شده است و آماده مدیریت وضعیت و سیاست اتصال در فازهای بعدی است.',
+        },
+        updatedAt: created,
+      },
+      {
+        id: 'svc-other-messengers',
+        serviceKey: 'other_messengers',
+        displayName: 'سایر پیام رسان ها (روبیکا و خدمات مشابه)',
+        category: 'messenger',
+        isManaged: false,
+        proxyEnabled: false,
+        autoFailoverEnabled: false,
+        fallbackToDirect: true,
+        maxFailoverAttempts: 3,
+        cooldownSeconds: 90,
+        activeProxyId: null,
+        lastFailoverAt: null,
+        lastHealthCheckAt: null,
+        lastErrorMessage: '',
+        extraConfig: {
+          status_note: 'مسیر مستقل و مستقیم روبیکا بدون هیچ گونه تغییر حفظ شده است.',
+        },
+        updatedAt: created,
+      },
+      {
+        id: 'svc-external-apis',
+        serviceKey: 'external_apis',
+        displayName: 'سایر APIهای خارجی (پیامک و وب سرویس ها)',
+        category: 'external_api',
+        isManaged: false,
+        proxyEnabled: false,
+        autoFailoverEnabled: false,
+        fallbackToDirect: true,
+        maxFailoverAttempts: 3,
+        cooldownSeconds: 90,
+        activeProxyId: null,
+        lastFailoverAt: null,
+        lastHealthCheckAt: null,
+        lastErrorMessage: '',
+        extraConfig: {
+          status_note: 'آماده ثبت ارائه دهندگان و مسیرهای خارجی جدید در ساختار مرکزی بدون بازنویسی هسته.',
+        },
+        updatedAt: created,
+      },
+    ],
+    telegramProxies: [],
+    events: [],
+  };
+}
+
+export function ensureExternalConnectionsState(
+  raw: Partial<StoredExternalConnectionsState> | undefined,
+  created: string,
+): StoredExternalConnectionsState {
+  const defaults = createInitialExternalConnectionsState(created);
+  if (!raw || typeof raw !== 'object') return defaults;
+  const existingByKey = new Map<string, StoredExternalServiceProfile>();
+  if (Array.isArray(raw.services)) {
+    for (const s of raw.services) {
+      if (s && s.serviceKey) existingByKey.set(s.serviceKey, s);
+    }
+  }
+  const services = defaults.services.map((defSvc) => {
+    const found = existingByKey.get(defSvc.serviceKey);
+    return found ? { ...defSvc, ...found } : defSvc;
+  });
+  return {
+    services,
+    telegramProxies: Array.isArray(raw.telegramProxies) ? raw.telegramProxies : [],
+    events: Array.isArray(raw.events) ? raw.events.slice(0, 60) : [],
+  };
+}
+
+export function isTelegramProxyLocalhostAllowed(): boolean {
+  return (process.env.TELEGRAM_PROXY_ALLOW_LOCALHOST || '').trim().toLowerCase() === 'true';
+}
+
+function deriveAesKey(secret: string): Buffer {
+  return crypto.createHash('sha256').update(secret || 'kashaneh-proxy-default-key').digest();
+}
+
+export function encryptProxyPassword(rawPassword: string, secret: string): string {
+  const clean = (rawPassword || '').trim();
+  if (!clean) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', deriveAesKey(secret), iv);
+  const encrypted = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`;
+}
+
+export function decryptProxyPassword(encrypted: string, secret: string): string {
+  if (!encrypted) return '';
+  try {
+    const parts = encrypted.split(':');
+    if (parts.length !== 4 || parts[0] !== 'v1') return '';
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const data = Buffer.from(parts[3], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveAesKey(secret), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function maskProxyUsername(username: string): string {
+  const clean = (username || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 3) return '*'.repeat(clean.length);
+  return `${clean.slice(0, 2)}***${clean.slice(-1)}`;
+}
+
+export function maskProxySecret(secret: string): string {
+  const clean = (secret || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 6) return '*'.repeat(clean.length);
+  return `${clean.slice(0, 4)}***${clean.slice(-4)}`;
+}
+
+export function sanitizeProxyError(
+  rawMessage: unknown,
+  secrets?: { password?: string; username?: string; botToken?: string },
+): string {
+  let msg = String(rawMessage || '').trim() || 'خطا در برقراری ارتباط با پروکسی تلگرام.';
+  if (secrets?.botToken?.trim()) {
+    msg = msg.split(secrets.botToken.trim()).join('***BOT_TOKEN***');
+  }
+  if (secrets?.password?.trim()) {
+    const pwd = secrets.password.trim();
+    msg = msg.split(pwd).join('***');
+    msg = msg.split(encodeURIComponent(pwd)).join('***');
+  }
+  if (secrets?.username?.trim()) {
+    msg = msg.split(secrets.username.trim()).join('***');
+  }
+  msg = msg.replace(/(https?|socks5h?|socks4a?):\/\/[^:@/\s]+:[^@/\s]+@/gi, '$1://***:***@');
+  return msg.slice(0, 400);
+}
+
+const FORBIDDEN_HOSTNAMES = new Set([
+  'db',
+  'postgres',
+  'postgresql',
+  'redis',
+  'web',
+  'nginx',
+  'frontend',
+  'celery',
+  'celery_worker',
+  'celery_beat',
+  'telegram_bot',
+  'rubika_bot',
+  'metadata',
+  'metadata.google.internal',
+  '169.254.169.254',
+]);
+
+const FORBIDDEN_HOST_SUFFIXES = ['.internal', '.local', '.localhost', '.localdomain', '.invalid', '.arpa'];
+
+function ipv4ToInt(ip: string): number {
+  return ip.split('.').reduce((acc, octet) => ((acc << 8) + Number(octet)) >>> 0, 0);
+}
+
+function isForbiddenIp(ipRaw: string, allowLoopback: boolean): boolean {
+  const ip = ipRaw.replace(/^::ffff:/i, '').trim().toLowerCase();
+  const ver = net.isIP(ip);
+  if (ver === 4) {
+    const val = ipv4ToInt(ip);
+    const inRange = (cidrBase: string, maskBits: number) => {
+      const base = ipv4ToInt(cidrBase);
+      const mask = maskBits === 0 ? 0 : (~0 << (32 - maskBits)) >>> 0;
+      return (val & mask) === (base & mask);
+    };
+    if (inRange('127.0.0.0', 8)) return !allowLoopback;
+    if (
+      inRange('0.0.0.0', 8) ||
+      inRange('10.0.0.0', 8) ||
+      inRange('100.64.0.0', 10) ||
+      inRange('169.254.0.0', 16) ||
+      inRange('172.16.0.0', 12) ||
+      inRange('192.168.0.0', 16) ||
+      inRange('224.0.0.0', 4) ||
+      inRange('240.0.0.0', 4)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (ver === 6) {
+    if (ip === '::1') return !allowLoopback;
+    if (ip === '::' || ip.startsWith('fe80:') || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('ff')) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+export class ExpressProxyValidationError extends Error {
+  constructor(
+    public readonly field: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function validateProxyFields(input: {
+  name: string;
+  protocol: string;
+  host: string;
+  port: unknown;
+  username?: string;
+  allowLocalhost?: boolean;
+  allowMtproto?: boolean;
+}): { name: string; protocol: TelegramProxyProtocol; host: string; port: number; username: string } {
+  const name = String(input.name || '').trim();
+  if (!name) throw new ExpressProxyValidationError('name', 'نام پروکسی الزامی است.');
+  if (name.length > 120) {
+    throw new ExpressProxyValidationError('name', 'نام پروکسی نباید بیش از ۱۲۰ کاراکتر باشد.');
+  }
+
+  const proto = String(input.protocol || '').trim().toLowerCase();
+  if (proto === 'mtproto') {
+    if (!input.allowMtproto) {
+      throw new ExpressProxyValidationError('protocol', MTPROTO_COMPATIBILITY_INFO.reason);
+    }
+  } else if (!['socks5', 'socks5h', 'http', 'https'].includes(proto)) {
+    throw new ExpressProxyValidationError(
+      'protocol',
+      'پروتکل پروکسی باید یکی از گزینه های SOCKS5، SOCKS5h، HTTP یا HTTPS باشد.',
+    );
+  }
+
+  const host = String(input.host || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || host.includes('://') || host.includes('/') || host.includes('@')) {
+    throw new ExpressProxyValidationError(
+      'host',
+      'نشانی میزبان پروکسی نامعتبر است (فقط نام دامنه یا IP را وارد کنید).',
+    );
+  }
+  if (!/^[a-z0-9._:-]+$/i.test(host) || host.length > 253) {
+    throw new ExpressProxyValidationError('host', 'فرمت میزبان پروکسی معتبر نیست.');
+  }
+
+  const allowLocal = input.allowLocalhost ?? isTelegramProxyLocalhostAllowed();
+  if (FORBIDDEN_HOSTNAMES.has(host) || FORBIDDEN_HOST_SUFFIXES.some((sfx) => host.endsWith(sfx))) {
+    throw new ExpressProxyValidationError(
+      'host',
+      'استفاده از نام سرویس های داخلی Docker یا دامنه های محلی مجاز نیست.',
+    );
+  }
+  if ((host === 'localhost' || host === 'host.docker.internal') && !allowLocal) {
+    throw new ExpressProxyValidationError(
+      'host',
+      'استفاده از localhost بدون فعال سازی TELEGRAM_PROXY_ALLOW_LOCALHOST در محیط سرور مجاز نیست.',
+    );
+  }
+
+  if (net.isIP(host)) {
+    if (isForbiddenIp(host, allowLocal)) {
+      throw new ExpressProxyValidationError(
+        'host',
+        'استفاده از آدرس IP داخلی شبکه، متادیتای ابری یا حلقه محلی مسدود شده است.',
+      );
+    }
+  } else if (!host.includes('.') && host !== 'localhost') {
+    throw new ExpressProxyValidationError('host', 'نام دامنه میزبان پروکسی معتبر نیست.');
+  }
+
+  const portNum = Number(input.port);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new ExpressProxyValidationError('port', 'شماره پورت پروکسی باید عدد صحیح بین ۱ تا ۶۵۵۳۵ باشد.');
+  }
+
+  const username = String(input.username || '').trim();
+  if (username.length > 120) {
+    throw new ExpressProxyValidationError('username', 'نام کاربری پروکسی بسیار طولانی است.');
+  }
+
+  return {
+    name,
+    protocol: proto as TelegramProxyProtocol,
+    host,
+    port: portNum,
+    username,
+  };
+}
+
+export async function verifyProxyHostSsrf(
+  host: string,
+  allowLocalhost: boolean = isTelegramProxyLocalhostAllowed(),
+): Promise<void> {
+  const cleanHost = (host || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!cleanHost) throw new ExpressProxyValidationError('host', 'میزبان پروکسی خالی است.');
+  if (FORBIDDEN_HOSTNAMES.has(cleanHost) || FORBIDDEN_HOST_SUFFIXES.some((s) => cleanHost.endsWith(s))) {
+    throw new ExpressProxyValidationError('host', 'اتصال به سرویس های داخلی شبکه مسدود شد.');
+  }
+  if (net.isIP(cleanHost)) {
+    if (isForbiddenIp(cleanHost, allowLocalhost)) {
+      throw new ExpressProxyValidationError('host', 'اتصال به آدرس IP خصوصی یا غیرمجاز مسدود شد.');
+    }
+    return;
+  }
+  if (cleanHost === 'localhost') {
+    if (!allowLocalhost) {
+      throw new ExpressProxyValidationError('host', 'اتصال به localhost مجاز نیست.');
+    }
+    return;
+  }
+  try {
+    const records = await dns.lookup(cleanHost, { all: true });
+    for (const rec of records) {
+      if (isForbiddenIp(rec.address, allowLocalhost)) {
+        throw new ExpressProxyValidationError(
+          'host',
+          'دامنه انتخاب شده به آدرس شبکه داخلی یا خصوصی اشاره دارد و مسدود شد.',
+        );
+      }
+    }
+  } catch (err) {
+    if (err instanceof ExpressProxyValidationError) throw err;
+    // Ignore transient DNS failure here so connection probe reports latency/network error cleanly
+  }
+}
+
+export function buildExpressProxyUrl(params: {
+  protocol: TelegramProxyProtocol;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+}): string {
+  const scheme = params.protocol === 'socks5' ? 'socks5h' : params.protocol;
+  const host = params.host.includes(':') && !params.host.startsWith('[') ? `[${params.host}]` : params.host;
+  const user = (params.username || '').trim();
+  const pwd = (params.password || '').trim();
+  const auth = user || pwd ? `${encodeURIComponent(user)}:${encodeURIComponent(pwd)}@` : '';
+  return `${scheme}://${auth}${host}:${params.port}`;
+}
+
+export function createProxyAgentForUrl(proxyUrl: string | null | undefined) {
+  if (!proxyUrl) return undefined;
+  const lower = proxyUrl.toLowerCase();
+  if (lower.startsWith('socks5h://') || lower.startsWith('socks5://')) {
+    return new SocksProxyAgent(proxyUrl);
+  }
+  return new HttpsProxyAgent(proxyUrl);
+}
+
+export function resolveTelegramApiBaseUrl(): string {
+  const custom = (process.env.TELEGRAM_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  return custom || 'https://api.telegram.org';
+}
+
+export async function telegramHttpJsonRequest<T = Record<string, unknown>>(params: {
+  path: string;
+  method?: 'GET' | 'POST';
+  body?: unknown;
+  proxyUrl?: string | null;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<{ status: number; data: T }> {
+  const baseUrl = resolveTelegramApiBaseUrl();
+  const fullUrl = new URL(`${baseUrl}${params.path.startsWith('/') ? '' : '/'}${params.path}`);
+  const isHttps = fullUrl.protocol === 'https:';
+  const reqLib = isHttps ? https : http;
+  const agent = createProxyAgentForUrl(params.proxyUrl);
+  const timeoutMs = Math.max(2000, params.timeoutMs || 15000);
+  const payloadStr = params.body !== undefined ? JSON.stringify(params.body) : undefined;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (payloadStr !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = String(Buffer.byteLength(payloadStr));
+    }
+
+    const req = reqLib.request(
+      fullUrl,
+      {
+        method: params.method || 'GET',
+        agent,
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let parsed: T = {} as T;
+          try {
+            parsed = (raw ? JSON.parse(raw) : {}) as T;
+          } catch {
+            parsed = {} as T;
+          }
+          resolve({ status: res.statusCode || 0, data: parsed });
+        });
+      },
+    );
+
+    const cleanupAbort = () => {
+      if (params.signal) {
+        params.signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const failWith = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanupAbort();
+      reject(err);
+    };
+
+    const onAbort = () => {
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      req.destroy(abortErr);
+      failWith(abortErr);
+    };
+
+    if (params.signal) {
+      if (params.signal.aborted) {
+        onAbort();
+        return;
+      }
+      params.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    req.on('timeout', () => {
+      const timeoutErr = new Error('Telegram proxy request timed out');
+      timeoutErr.name = 'ReadTimeoutError';
+      req.destroy(timeoutErr);
+      failWith(timeoutErr);
+    });
+
+    req.on('error', (err) => {
+      cleanupAbort();
+      failWith(err instanceof Error ? err : new Error(String(err)));
+    });
+
+    req.on('close', cleanupAbort);
+
+    if (payloadStr !== undefined) {
+      req.write(payloadStr);
+    }
+    req.end();
+  });
+}
+
+export function classifyExpressTelegramFailure(err: unknown): {
+  failoverEligible: boolean;
+  safeToRetrySend: boolean;
+} {
+  const msg = String(err instanceof Error ? err.message : err || '').toLowerCase();
+  const code = String((err as { code?: string })?.code || '').toUpperCase();
+  const name = String(err instanceof Error ? err.name : '').toLowerCase();
+
+  if (name === 'aborterror' || msg.includes('operation was aborted')) {
+    return { failoverEligible: false, safeToRetrySend: false };
+  }
+  if (
+    name.includes('timeout') ||
+    code === 'ETIMEDOUT' ||
+    msg.includes('timed out') ||
+    msg.includes('timeout')
+  ) {
+    return { failoverEligible: true, safeToRetrySend: false };
+  }
+  if (
+    msg.includes('407') ||
+    msg.includes('proxy authentication') ||
+    msg.includes('proxy connection ended') ||
+    msg.includes('unable to connect to proxy') ||
+    msg.includes('proxy handshake') ||
+    msg.includes('socks')
+  ) {
+    return { failoverEligible: true, safeToRetrySend: true };
+  }
+  if (
+    msg.includes('telegram http 400') ||
+    msg.includes('telegram http 401') ||
+    msg.includes('telegram http 403') ||
+    msg.includes('telegram http 404') ||
+    msg.includes('telegram http 409') ||
+    msg.includes('unauthorized') ||
+    msg.includes('bad request') ||
+    msg.includes('conflict')
+  ) {
+    return { failoverEligible: false, safeToRetrySend: false };
+  }
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ENOTFOUND' ||
+    code === 'EAI_AGAIN' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENETUNREACH' ||
+    code === 'ECONNRESET'
+  ) {
+    return { failoverEligible: true, safeToRetrySend: code !== 'ECONNRESET' };
+  }
+  return { failoverEligible: false, safeToRetrySend: false };
+}
+
+export function selectExpressFailoverCandidates(
+  proxies: StoredTelegramProxyEndpoint[],
+  excludeIds: Set<string> = new Set(),
+  nowMs: number = Date.now(),
+): StoredTelegramProxyEndpoint[] {
+  return proxies
+    .filter((p) => {
+      if (p.protocol === 'mtproto') return false;
+      if (!p.isEnabled) return false;
+      if (excludeIds.has(p.id)) return false;
+      if (p.cooldownUntil && Date.parse(p.cooldownUntil) > nowMs) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.id.localeCompare(b.id);
+    });
+}
+
+function appendProxyAuditEvent(
+  state: StoredExternalConnectionsState,
+  event: Omit<StoredProxyAuditEvent, 'id' | 'createdAt'>,
+): void {
+  state.events.unshift({
+    id: `pxev-${crypto.randomUUID().slice(0, 8)}`,
+    createdAt: new Date().toISOString(),
+    ...event,
+  });
+  if (state.events.length > 60) state.events.length = 60;
+}
+
+export async function probeTelegramProxyEndpoint(params: {
+  protocol: TelegramProxyProtocol;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  timeoutMs?: number;
+}): Promise<{
+  ok: boolean;
+  latency_ms: number;
+  telegram_reachable: boolean;
+  bot_verified: boolean;
+  bot_username: string;
+  error: string;
+}> {
+  const allowLocal = isTelegramProxyLocalhostAllowed();
+  const validated = validateProxyFields({
+    name: 'probe',
+    protocol: params.protocol,
+    host: params.host,
+    port: params.port,
+    username: params.username || '',
+    allowLocalhost: allowLocal,
+  });
+  await verifyProxyHostSsrf(validated.host, allowLocal);
+
+  const proxyUrl = buildExpressProxyUrl({
+    protocol: validated.protocol,
+    host: validated.host,
+    port: validated.port,
+    username: validated.username,
+    password: params.password || '',
+  });
+
+  const envCfg = resolvePlatformEnvConfig('telegram');
+  const hasRealToken = !isPlaceholderBotToken(envCfg.token);
+  const apiPath = hasRealToken
+    ? `/bot${envCfg.token}/getMe`
+    : '/bot0:kashaneh_probe/getMe';
+
+  const started = Date.now();
+  try {
+    const resp = await telegramHttpJsonRequest<{
+      ok?: boolean;
+      description?: string;
+      result?: { username?: string };
+    }>({
+      path: apiPath,
+      method: 'GET',
+      proxyUrl,
+      timeoutMs: params.timeoutMs || Math.max(4000, (Number(process.env.TELEGRAM_PROXY_TIMEOUT_SECONDS || 15) || 15) * 1000),
+    });
+    const latencyMs = Math.max(1, Date.now() - started);
+    if (hasRealToken) {
+      if (resp.status === 200 && resp.data?.ok) {
+        const u = String(resp.data.result?.username || '').trim();
+        return {
+          ok: true,
+          latency_ms: latencyMs,
+          telegram_reachable: true,
+          bot_verified: true,
+          bot_username: u ? `@${u}` : '',
+          error: '',
+        };
+      }
+      const detail = sanitizeProxyError(
+        resp.data?.description || `Telegram HTTP ${resp.status}`,
+        { password: params.password, username: params.username, botToken: envCfg.token },
+      );
+      if (resp.status === 401 || resp.status === 404) {
+        return {
+          ok: true,
+          latency_ms: latencyMs,
+          telegram_reachable: true,
+          bot_verified: false,
+          bot_username: '',
+          error: detail,
+        };
+      }
+      return {
+        ok: false,
+        latency_ms: latencyMs,
+        telegram_reachable: false,
+        bot_verified: false,
+        bot_username: '',
+        error: detail,
+      };
+    }
+
+    if (resp.data && typeof resp.data.ok === 'boolean') {
+      return {
+        ok: true,
+        latency_ms: latencyMs,
+        telegram_reachable: true,
+        bot_verified: false,
+        bot_username: '',
+        error: '',
+      };
+    }
+    return {
+      ok: false,
+      latency_ms: latencyMs,
+      telegram_reachable: false,
+      bot_verified: false,
+      bot_username: '',
+      error: `پاسخ نامعتبر از مسیر پروکسی (HTTP ${resp.status}).`,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - started);
+    return {
+      ok: false,
+      latency_ms: latencyMs,
+      telegram_reachable: false,
+      bot_verified: false,
+      bot_username: '',
+      error: sanitizeProxyError(err instanceof Error ? err.message : String(err), {
+        password: params.password,
+        username: params.username,
+        botToken: hasRealToken ? envCfg.token : '',
+      }),
+    };
+  }
+}
+
+export async function testSavedExpressProxy(
+  proxy: StoredTelegramProxyEndpoint,
+  accessor: TelegramProxyContextAccessor,
+  actorLabel: string = 'admin',
+) {
+  if (proxy.protocol === 'mtproto') {
+    throw new ExpressProxyValidationError('protocol', MTPROTO_COMPATIBILITY_INFO.reason);
+  }
+  const pwd = decryptProxyPassword(proxy.passwordEncrypted, accessor.getEncryptionSecret());
+  const res = await probeTelegramProxyEndpoint({
+    protocol: proxy.protocol,
+    host: proxy.host,
+    port: proxy.port,
+    username: proxy.username,
+    password: pwd,
+  });
+  const now = new Date().toISOString();
+  proxy.lastCheckedAt = now;
+  proxy.lastLatencyMs = res.latency_ms;
+  proxy.updatedAt = now;
+  if (res.ok) {
+    proxy.healthStatus = proxy.isEnabled ? 'healthy' : 'disabled';
+    proxy.lastErrorMessage = '';
+    proxy.consecutiveFailures = 0;
+    proxy.cooldownUntil = null;
+  } else {
+    proxy.healthStatus = 'unhealthy';
+    proxy.lastErrorMessage = res.error;
+    proxy.consecutiveFailures = Math.min(20, (proxy.consecutiveFailures || 0) + 1);
+  }
+  const state = accessor.getState();
+  appendProxyAuditEvent(state, {
+    level: res.ok ? 'info' : 'warning',
+    actorLabel,
+    action: `تست اتصال پروکسی تلگرام (${proxy.name})`,
+    details: `host=${proxy.host}:${proxy.port}; ok=${res.ok}; latency_ms=${res.latency_ms}`,
+  });
+  accessor.persist();
+  return { ...res, checked_at: now, proxy_id: proxy.id };
+}
+
+export async function activateExpressProxy(
+  proxy: StoredTelegramProxyEndpoint,
+  accessor: TelegramProxyContextAccessor,
+  actorLabel: string = 'admin',
+) {
+  if (proxy.protocol === 'mtproto') {
+    throw new ExpressProxyValidationError('protocol', MTPROTO_COMPATIBILITY_INFO.reason);
+  }
+  if (!proxy.isEnabled) {
+    throw new ExpressProxyValidationError('is_enabled', 'پروکسی غیرفعال قابل انتخاب به عنوان پروکسی فعال نیست.');
+  }
+  const probe = await testSavedExpressProxy(proxy, accessor, actorLabel);
+  if (!probe.ok) {
+    throw new ExpressProxyValidationError(
+      'active_proxy',
+      `تست اتصال پروکسی پیش از فعال سازی ناموفق بود: ${probe.error}`,
+    );
+  }
+  const state = accessor.getState();
+  const tgSvc = state.services.find((s) => s.serviceKey === 'telegram')!;
+  for (const item of state.telegramProxies) {
+    item.isActive = item.id === proxy.id;
+  }
+  tgSvc.activeProxyId = proxy.id;
+  tgSvc.lastErrorMessage = '';
+  tgSvc.updatedAt = new Date().toISOString();
+  appendProxyAuditEvent(state, {
+    level: 'info',
+    actorLabel,
+    action: `فعال سازی پروکسی تلگرام (${proxy.name})`,
+    details: `protocol=${proxy.protocol}; endpoint=${proxy.host}:${proxy.port}; latency_ms=${probe.latency_ms}`,
+  });
+  accessor.persist();
+  return probe;
+}
+
+export async function attemptExpressAutoFailover(params: {
+  accessor: TelegramProxyContextAccessor;
+  failedProxy: StoredTelegramProxyEndpoint | null;
+  reason: string;
+  actorLabel?: string;
+}): Promise<StoredTelegramProxyEndpoint | null> {
+  const { accessor, failedProxy, reason, actorLabel = 'system' } = params;
+  const state = accessor.getState();
+  const tgSvc = state.services.find((s) => s.serviceKey === 'telegram')!;
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const cooldownBase = Math.max(15, tgSvc.cooldownSeconds || 90);
+  const excludeIds = new Set<string>();
+
+  if (failedProxy) {
+    excludeIds.add(failedProxy.id);
+    const failures = Math.min(10, (failedProxy.consecutiveFailures || 0) + 1);
+    const backoffSec = Math.min(300, cooldownBase * Math.pow(2, failures - 1));
+    failedProxy.consecutiveFailures = failures;
+    failedProxy.healthStatus = 'unhealthy';
+    failedProxy.lastCheckedAt = now;
+    failedProxy.lastErrorMessage = sanitizeProxyError(reason);
+    failedProxy.cooldownUntil = new Date(nowMs + backoffSec * 1000).toISOString();
+    failedProxy.isActive = false;
+    failedProxy.updatedAt = now;
+  }
+
+  if (!tgSvc.autoFailoverEnabled) {
+    accessor.persist();
+    return null;
+  }
+
+  const candidates = selectExpressFailoverCandidates(state.telegramProxies, excludeIds, nowMs);
+  const maxAttempts = Math.max(1, Math.min(5, tgSvc.maxFailoverAttempts || 3));
+
+  for (const cand of candidates.slice(0, maxAttempts)) {
+    const pwd = decryptProxyPassword(cand.passwordEncrypted, accessor.getEncryptionSecret());
+    const res = await probeTelegramProxyEndpoint({
+      protocol: cand.protocol,
+      host: cand.host,
+      port: cand.port,
+      username: cand.username,
+      password: pwd,
+    });
+    const checkIso = new Date().toISOString();
+    cand.lastCheckedAt = checkIso;
+    cand.lastLatencyMs = res.latency_ms;
+    cand.updatedAt = checkIso;
+    if (res.ok) {
+      cand.healthStatus = 'healthy';
+      cand.lastErrorMessage = '';
+      cand.consecutiveFailures = 0;
+      cand.cooldownUntil = null;
+      for (const p of state.telegramProxies) {
+        p.isActive = p.id === cand.id;
+      }
+      tgSvc.activeProxyId = cand.id;
+      tgSvc.lastFailoverAt = checkIso;
+      tgSvc.lastErrorMessage = '';
+      tgSvc.updatedAt = checkIso;
+      appendProxyAuditEvent(state, {
+        level: 'warning',
+        actorLabel,
+        action: 'جایگزینی خودکار پروکسی تلگرام',
+        details: `from=${failedProxy?.name || 'none'} -> to=${cand.name} (${cand.host}:${cand.port}); latency_ms=${res.latency_ms}`,
+      });
+      accessor.persist();
+      return cand;
+    }
+
+    const candFail = Math.min(10, (cand.consecutiveFailures || 0) + 1);
+    cand.consecutiveFailures = candFail;
+    cand.healthStatus = 'unhealthy';
+    cand.lastErrorMessage = res.error;
+    cand.cooldownUntil = new Date(
+      Date.now() + Math.min(300, cooldownBase * Math.pow(2, candFail - 1)) * 1000,
+    ).toISOString();
+  }
+
+  tgSvc.activeProxyId = null;
+  tgSvc.lastErrorMessage = sanitizeProxyError(reason);
+  tgSvc.updatedAt = new Date().toISOString();
+  appendProxyAuditEvent(state, {
+    level: 'error',
+    actorLabel,
+    action: 'شکست جایگزینی خودکار پروکسی تلگرام',
+    details: sanitizeProxyError(reason),
+  });
+  accessor.persist();
+  return null;
+}
+
+export async function runExpressProxyHealthCheck(
+  accessor: TelegramProxyContextAccessor,
+  actorLabel: string = 'admin',
+) {
+  const state = accessor.getState();
+  const tgSvc = state.services.find((s) => s.serviceKey === 'telegram')!;
+  const enabledProxies = state.telegramProxies.filter((p) => p.isEnabled);
+  const results = [];
+  let activeFailed = false;
+
+  for (const proxy of enabledProxies) {
+    const r = await testSavedExpressProxy(proxy, accessor, actorLabel);
+    results.push(r);
+    if (tgSvc.activeProxyId === proxy.id && !r.ok) {
+      activeFailed = true;
+    }
+  }
+
+  let failoverTo: string | null = null;
+  if (tgSvc.proxyEnabled && activeFailed && tgSvc.autoFailoverEnabled) {
+    const activeObj = state.telegramProxies.find((p) => p.id === tgSvc.activeProxyId) || null;
+    const switched = await attemptExpressAutoFailover({
+      accessor,
+      failedProxy: activeObj,
+      reason: 'بررسی دوره ای سلامت پروکسی فعال ناموفق بود.',
+      actorLabel,
+    });
+    if (switched) failoverTo = switched.id;
+  }
+
+  tgSvc.lastHealthCheckAt = new Date().toISOString();
+  tgSvc.updatedAt = tgSvc.lastHealthCheckAt;
+  accessor.persist();
+
+  return {
+    checked_count: results.length,
+    results,
+    failover_to: failoverTo,
+    checked_at: tgSvc.lastHealthCheckAt,
+  };
+}
+
+export async function resolveEffectiveExpressTelegramProxy(
+  accessor?: TelegramProxyContextAccessor,
+): Promise<{ proxyUrl: string | null; proxyRow: StoredTelegramProxyEndpoint | null }> {
+  const envProxyUrl = (process.env.TELEGRAM_PROXY_URL || '').trim();
+  const envProxyEnabled = (process.env.TELEGRAM_PROXY_ENABLED || '').trim().toLowerCase() === 'true';
+
+  if (!accessor) {
+    return { proxyUrl: envProxyEnabled && envProxyUrl ? envProxyUrl : null, proxyRow: null };
+  }
+
+  const state = accessor.getState();
+  const tgSvc = state.services.find((s) => s.serviceKey === 'telegram');
+  if (!tgSvc || !tgSvc.proxyEnabled) {
+    return { proxyUrl: null, proxyRow: null };
+  }
+
+  const active = tgSvc.activeProxyId
+    ? state.telegramProxies.find((p) => p.id === tgSvc.activeProxyId && p.isEnabled)
+    : undefined;
+  if (active) {
+    const pwd = decryptProxyPassword(active.passwordEncrypted, accessor.getEncryptionSecret());
+    await verifyProxyHostSsrf(active.host);
+    return {
+      proxyUrl: buildExpressProxyUrl({
+        protocol: active.protocol,
+        host: active.host,
+        port: active.port,
+        username: active.username,
+        password: pwd,
+      }),
+      proxyRow: active,
+    };
+  }
+
+  const candidates = selectExpressFailoverCandidates(state.telegramProxies);
+  if (candidates.length > 0) {
+    const chosen = candidates[0];
+    for (const p of state.telegramProxies) p.isActive = p.id === chosen.id;
+    tgSvc.activeProxyId = chosen.id;
+    accessor.persist();
+    const pwd = decryptProxyPassword(chosen.passwordEncrypted, accessor.getEncryptionSecret());
+    await verifyProxyHostSsrf(chosen.host);
+    return {
+      proxyUrl: buildExpressProxyUrl({
+        protocol: chosen.protocol,
+        host: chosen.host,
+        port: chosen.port,
+        username: chosen.username,
+        password: pwd,
+      }),
+      proxyRow: chosen,
+    };
+  }
+
+  if (envProxyUrl) {
+    return { proxyUrl: envProxyUrl, proxyRow: null };
+  }
+  if (tgSvc.fallbackToDirect) {
+    return { proxyUrl: null, proxyRow: null };
+  }
+  throw new Error('حالت پروکسی تلگرام فعال است اما هیچ پروکسی سالم و فعالی در دسترس نیست.');
+}
+
+export async function executeExpressTelegramCall<T>(params: {
+  operationName: string;
+  idempotent: boolean;
+  accessor?: TelegramProxyContextAccessor;
+  fn: (proxyUrl: string | null) => Promise<T>;
+}): Promise<T> {
+  const { operationName, idempotent, accessor, fn } = params;
+  const { proxyUrl, proxyRow } = await resolveEffectiveExpressTelegramProxy(accessor);
+
+  try {
+    return await fn(proxyUrl);
+  } catch (err) {
+    if (!accessor) throw err;
+    const state = accessor.getState();
+    const tgSvc = state.services.find((s) => s.serviceKey === 'telegram');
+    if (!tgSvc || !tgSvc.proxyEnabled) throw err;
+
+    const classification = classifyExpressTelegramFailure(err);
+    if (!classification.failoverEligible) throw err;
+
+    const switched = await attemptExpressAutoFailover({
+      accessor,
+      failedProxy: proxyRow,
+      reason: `${operationName}: ${err instanceof Error ? err.message : String(err)}`,
+      actorLabel: 'system',
+    });
+
+    if (!idempotent && !classification.safeToRetrySend) {
+      throw err;
+    }
+
+    if (switched) {
+      const nextUrl = buildExpressProxyUrl({
+        protocol: switched.protocol,
+        host: switched.host,
+        port: switched.port,
+        username: switched.username,
+        password: decryptProxyPassword(switched.passwordEncrypted, accessor.getEncryptionSecret()),
+      });
+      return await fn(nextUrl);
+    }
+
+    if (tgSvc.fallbackToDirect && proxyRow) {
+      appendProxyAuditEvent(state, {
+        level: 'warning',
+        actorLabel: 'system',
+        action: 'بازگشت موقت تلگرام به مسیر مستقیم',
+        details: `operation=${operationName}`,
+      });
+      accessor.persist();
+      return await fn(null);
+    }
+
+    throw err;
+  }
 }
 
 export function resolvePlatformEnvConfig(platform: BotPlatform): {
@@ -361,46 +1658,59 @@ export function serializeBotConfigForAdmin(cfg: StoredBotRuntimeConfig) {
   };
 }
 
-export async function verifyTelegramBotApi(token: string): Promise<{
+export async function verifyTelegramBotApi(
+  token: string,
+  accessor?: TelegramProxyContextAccessor,
+): Promise<{
   username: string;
   firstName: string;
   webhookUrl: string;
 }> {
-  const meResp = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
-    method: 'GET',
-    signal: AbortSignal.timeout(10000),
+  return executeExpressTelegramCall({
+    operationName: 'check_connection',
+    idempotent: true,
+    accessor,
+    fn: async (proxyUrl) => {
+      const meResp = await telegramHttpJsonRequest<{
+        ok?: boolean;
+        description?: string;
+        result?: { username?: string; first_name?: string };
+      }>({
+        path: `/bot${token}/getMe`,
+        method: 'GET',
+        proxyUrl,
+        timeoutMs: 10000,
+      });
+      const meJson = meResp.data || {};
+      if (meResp.status < 200 || meResp.status >= 300 || !meJson.ok || !meJson.result) {
+        throw new Error(sanitizeBotTokenError(meJson.description || `Telegram HTTP ${meResp.status}`, token));
+      }
+
+      let webhookUrl = '';
+      try {
+        const whResp = await telegramHttpJsonRequest<{
+          ok?: boolean;
+          result?: { url?: string };
+        }>({
+          path: `/bot${token}/getWebhookInfo`,
+          method: 'GET',
+          proxyUrl,
+          timeoutMs: 8000,
+        });
+        if (whResp.status >= 200 && whResp.status < 300 && whResp.data?.ok && whResp.data.result?.url) {
+          webhookUrl = String(whResp.data.result.url);
+        }
+      } catch {
+        // Non-fatal
+      }
+
+      return {
+        username: String(meJson.result.username || ''),
+        firstName: String(meJson.result.first_name || ''),
+        webhookUrl,
+      };
+    },
   });
-  const meJson = (await meResp.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-    result?: { username?: string; first_name?: string };
-  };
-  if (!meResp.ok || !meJson.ok || !meJson.result) {
-    throw new Error(sanitizeBotTokenError(meJson.description || `Telegram HTTP ${meResp.status}`, token));
-  }
-
-  let webhookUrl = '';
-  try {
-    const whResp = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
-      method: 'GET',
-      signal: AbortSignal.timeout(8000),
-    });
-    const whJson = (await whResp.json().catch(() => ({}))) as {
-      ok?: boolean;
-      result?: { url?: string };
-    };
-    if (whResp.ok && whJson.ok && whJson.result?.url) {
-      webhookUrl = String(whJson.result.url);
-    }
-  } catch {
-    // Non-fatal
-  }
-
-  return {
-    username: String(meJson.result.username || ''),
-    firstName: String(meJson.result.first_name || ''),
-    webhookUrl,
-  };
 }
 
 export async function verifyRubikaBotApi(token: string): Promise<{
@@ -430,79 +1740,310 @@ export async function verifyRubikaBotApi(token: string): Promise<{
   };
 }
 
-export function parseIncomingBotText(rawText: string): { command: string; queryText: string } {
-  const text = (rawText || '').trim();
-  if (!text) return { command: '/start', queryText: '' };
+const CALLBACK_ACTION_MAP: Record<string, { command: string; queryText: string }> = {
+  'nav:main': { command: '/start', queryText: '' },
+  'menu:/start': { command: '/start', queryText: '' },
+  'menu:/menu': { command: '/start', queryText: '' },
+  'menu:/help': { command: '/help', queryText: '' },
+  'menu:/latest': { command: '/latest', queryText: '' },
+  'menu:/sale': { command: '/sale', queryText: '' },
+  'menu:/sale_menu': { command: '/sale_menu', queryText: '' },
+  'menu:/rent': { command: '/rent', queryText: '' },
+  'menu:/rent_menu': { command: '/rent_menu', queryText: '' },
+  'menu:/categories': { command: '/categories', queryText: '' },
+  'menu:/search': { command: '/search', queryText: '' },
+  'menu:/contact': { command: '/contact', queryText: '' },
+  'menu:/about': { command: '/about', queryText: '' },
+  'menu:/admin_status': { command: '/admin_status', queryText: '' },
+  'menu:/admin_pending': { command: '/admin_pending', queryText: '' },
+  'cmd:sale:all': { command: '/sale', queryText: '' },
+  'cmd:sale:apartment': { command: '/sale', queryText: 'آپارتمان' },
+  'cmd:sale:villa': { command: '/sale', queryText: 'ویلا' },
+  'cmd:sale:land': { command: '/sale', queryText: 'زمین' },
+  'cmd:sale:presale': { command: '/sale', queryText: 'پیش فروش' },
+  'cmd:rent:all': { command: '/rent', queryText: '' },
+  'cmd:rent:apartment': { command: '/rent', queryText: 'آپارتمان' },
+  'cmd:rent:commercial': { command: '/rent', queryText: 'تجاری' },
+  'cmd:rent:mortgage': { command: '/rent', queryText: 'رهن' },
+  'cmd:cat:apartment': { command: '/search', queryText: 'آپارتمان' },
+  'cmd:cat:villa': { command: '/search', queryText: 'ویلا' },
+  'cmd:cat:land': { command: '/search', queryText: 'زمین' },
+  'cmd:cat:commercial': { command: '/search', queryText: 'تجاری' },
+  'cmd:cat:garden': { command: '/search', queryText: 'باغ' },
+};
 
-  if (text.startsWith('menu:')) {
-    const cmd = text.slice(5).trim().split(/\s+/)[0].toLowerCase();
-    return { command: cmd || '/start', queryText: '' };
+const botConversationStates = new Map<string, { mode: string; expiresAt: number }>();
+const BOT_CHAT_STATE_TTL_MS = 300_000;
+const BOT_CHAT_STATE_MAX = 2000;
+
+function getExpressBotConversationState(platform: BotPlatform, chatId: string, senderId: string): string {
+  const key = `${platform}:${chatId}:${senderId || chatId}`;
+  const entry = botConversationStates.get(key);
+  if (!entry) return '';
+  if (entry.expiresAt <= Date.now()) {
+    botConversationStates.delete(key);
+    return '';
+  }
+  return entry.mode;
+}
+
+function setExpressBotConversationState(
+  platform: BotPlatform,
+  chatId: string,
+  senderId: string,
+  mode: string,
+): void {
+  const key = `${platform}:${chatId}:${senderId || chatId}`;
+  if (!mode) {
+    botConversationStates.delete(key);
+    return;
+  }
+  const now = Date.now();
+  if (botConversationStates.size >= BOT_CHAT_STATE_MAX) {
+    for (const [k, v] of botConversationStates.entries()) {
+      if (v.expiresAt <= now) botConversationStates.delete(k);
+    }
+    while (botConversationStates.size >= BOT_CHAT_STATE_MAX) {
+      const oldestKey = botConversationStates.keys().next().value;
+      if (!oldestKey) break;
+      botConversationStates.delete(oldestKey);
+    }
+  }
+  botConversationStates.set(key, { mode, expiresAt: now + BOT_CHAT_STATE_TTL_MS });
+}
+
+export function clearAllExpressBotConversationStatesForTest(): void {
+  botConversationStates.clear();
+}
+
+export function parseIncomingBotText(
+  rawText: string,
+  opts?: { isCallback?: boolean; sessionState?: string },
+): { command: string; queryText: string } {
+  const cleaned = (rawText || '').replace(/\s+/g, ' ').trim();
+  const isCallback = Boolean(opts?.isCallback);
+  const sessionState = opts?.sessionState || '';
+
+  if (!cleaned) {
+    return isCallback
+      ? { command: '/invalid_callback', queryText: '' }
+      : { command: '/start', queryText: '' };
+  }
+  if (cleaned === '__invalid_callback__') {
+    return { command: '/invalid_callback', queryText: '' };
   }
 
-  if (text.startsWith('/')) {
-    const parts = text.split(/\s+/);
+  const lowered = cleaned.toLowerCase();
+  if (CALLBACK_ACTION_MAP[lowered]) {
+    return { ...CALLBACK_ACTION_MAP[lowered] };
+  }
+
+  if (lowered.startsWith('cmd:search_q:')) {
+    const term = cleaned.slice('cmd:search_q:'.length).trim();
+    return { command: '/search', queryText: term };
+  }
+
+  if (lowered.startsWith('menu:')) {
+    const sub = cleaned.slice(5).trim();
+    if (sub.startsWith('/')) {
+      return parseIncomingBotText(sub, { isCallback: false, sessionState: '' });
+    }
+    console.warn(`[Bot] Unknown menu callback payload=${JSON.stringify(cleaned)}`);
+    return { command: '/invalid_callback', queryText: cleaned };
+  }
+
+  if (lowered.startsWith('cmd:') || lowered.startsWith('nav:')) {
+    console.warn(`[Bot] Unknown callback button_id=${JSON.stringify(cleaned)}`);
+    return { command: '/invalid_callback', queryText: cleaned };
+  }
+
+  if (cleaned.startsWith('/')) {
+    const parts = cleaned.split(/\s+/);
     let cmd = (parts[0] || '/start').toLowerCase();
     if (cmd.includes('@')) cmd = cmd.split('@')[0];
     const queryText = parts.slice(1).join(' ').trim();
     return { command: cmd, queryText };
   }
 
-  const normalized = text.replace(/\s+/g, ' ').trim();
   const aliasMap: Record<string, string> = {
     'شروع': '/start',
+    'سلام': '/start',
+    'درود': '/start',
     'منو': '/start',
     'منوی اصلی': '/start',
+    'بازگشت': '/start',
+    'بازگشت به منو': '/start',
+    'بازگشت به منوی اصلی': '/start',
     'راهنما': '/help',
     'جدیدترین': '/latest',
     'جدیدترین املاک': '/latest',
-    'خرید و فروش': '/sale',
-    'فروش و خرید': '/sale',
-    'رهن و اجاره': '/rent',
+    'خرید و فروش': '/sale_menu',
+    'فروش و خرید': '/sale_menu',
+    'همه فایل های فروش': '/sale',
+    'خرید': '/sale',
+    'فروش': '/sale',
+    'رهن و اجاره': '/rent_menu',
+    'همه فایل های رهن و اجاره': '/rent',
+    'اجاره': '/rent',
+    'رهن': '/rent',
+    'دسته بندی املاک': '/categories',
+    'دسته بندی ملک ها': '/categories',
+    'دسته بندی': '/categories',
+    'جستجو': '/search',
+    'جستجوی جدید': '/search',
+    'جستجوی ملک': '/search',
     'تماس با ما': '/contact',
     'تماس با دفتر': '/contact',
+    'تماس': '/contact',
     'درباره ما': '/about',
     'درباره کاشانه': '/about',
-    'جستجو': '/search',
-    'جستجوی ملک': '/search',
+    'درباره': '/about',
   };
-  if (aliasMap[normalized]) {
-    return { command: aliasMap[normalized], queryText: '' };
+  if (aliasMap[lowered]) {
+    return { command: aliasMap[lowered], queryText: '' };
   }
 
-  return { command: '/search', queryText: normalized };
+  if (sessionState === 'awaiting_search') {
+    return { command: '/search', queryText: cleaned };
+  }
+
+  if (isCallback) {
+    console.warn(`[Bot] Unrecognized callback payload=${JSON.stringify(cleaned)}`);
+    return { command: '/invalid_callback', queryText: cleaned };
+  }
+
+  if (lowered.startsWith('جستجو ')) {
+    return { command: '/search', queryText: cleaned.slice('جستجو '.length).trim() };
+  }
+
+  return { command: '/search', queryText: cleaned };
 }
 
-function formatCatalogItemCaption(item: BotCatalogEntry, includePrice: boolean, publicSiteUrl: string): string {
-  const priceText = !includePrice
-    ? 'برای استعلام قیمت با دفتر تماس بگیرید'
-    : item.dealType === 'rent' || item.dealType === 'mortgage'
-      ? `رهن: ${item.deposit.toLocaleString('fa-IR')} تومان | اجاره: ${item.monthlyRent.toLocaleString('fa-IR')} تومان`
-      : item.price > 0
-        ? `قیمت: ${item.price.toLocaleString('fa-IR')} تومان`
-        : 'قیمت توافقی';
-
-  const lines = [
-    `کد فایل: ${item.code}`,
-    `${item.title}`,
-    `موقعیت عمومی: ${item.city}${item.district ? `، ${item.district}` : ''}`,
-    item.area ? `متراژ: ${item.area.toLocaleString('fa-IR')} متر` : '',
-    priceText,
-    publicSiteUrl ? `مشاهده در سایت: ${publicSiteUrl.replace(/\/+$/, '')}/properties/${item.code}` : '',
-  ].filter(Boolean);
-
-  return lines.join('\n');
+export function renderBotCatalogCaption(
+  item: BotCatalogEntry,
+  includePrice: boolean,
+  contact: BotContactContext,
+  adTemplates?: StoredAdTemplate[],
+  adContactCtx?: AdContactContext,
+): string {
+  const templates =
+    Array.isArray(adTemplates) && adTemplates.length > 0
+      ? adTemplates
+      : ensureDefaultAdTemplates([], new Date().toISOString());
+  const propertyPayload: Record<string, unknown> = {
+    code: item.code,
+    slug: item.slug || item.code,
+    title: item.title,
+    deal_type: item.dealType,
+    category_slug: item.category,
+    city: item.city,
+    district: item.district,
+    public_location_label: item.publicLocationLabel || '',
+    area: item.area,
+    land_area: item.landArea,
+    bedrooms: item.bedrooms,
+    bathrooms: item.bathrooms,
+    floor: item.floor,
+    total_floors: item.totalFloors,
+    year_built: item.yearBuilt,
+    document_type: item.documentType,
+    habitable: item.habitable,
+    car_accessible_alley: item.carAccessibleAlley,
+    utilities: item.utilities,
+    features: item.features ?? item.equipment ?? [],
+    description: item.description || '',
+    has_elevator: item.hasElevator,
+    has_parking: item.hasParking,
+    parking_count: item.parkingCount,
+    pricing: {
+      price: item.price || undefined,
+      price_per_meter: item.pricePerMeter || undefined,
+      deposit: item.deposit || undefined,
+      monthly_rent: item.monthlyRent || undefined,
+      full_mortgage: item.dealType === 'mortgage' ? item.deposit || undefined : undefined,
+    },
+  };
+  const resolved = resolveAdTemplate(templates, {
+    categorySlug: item.category,
+    dealType: item.dealType,
+    propertyData: propertyPayload,
+  });
+  const ctx: AdContactContext = adContactCtx ?? {
+    brandName: contact.brandName,
+    officeAddress: contact.officeAddress,
+    mainPhone: contact.mainPhone,
+    supportPhone: contact.supportPhone,
+    workingHours: contact.workingHours,
+    telegramUrl: '',
+    instagramUrl: '',
+    rubikaUrl: '',
+    whatsappUrl: '',
+    publicSiteUrl: contact.publicSiteUrl,
+  };
+  return renderAdWithTemplate({
+    template: resolved,
+    propertyData: propertyPayload,
+    contactCtx: ctx,
+    includePrice,
+  }).renderedText;
 }
 
-export function buildBotReplyPayload(params: {
+function filterItemsBySubQuery(items: BotCatalogEntry[], queryText: string): BotCatalogEntry[] {
+  const q = queryText.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (p) =>
+      p.title.toLowerCase().includes(q) ||
+      p.code.toLowerCase().includes(q) ||
+      p.district.toLowerCase().includes(q) ||
+      p.city.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q),
+  );
+}
+
+export function buildBotReplyWithButtons(params: {
   platform: BotPlatform;
   cfg: StoredBotRuntimeConfig;
   senderId: string;
+  chatId?: string;
   rawText: string;
+  isCallback?: boolean;
+  malformedCallback?: boolean;
   catalog: BotCatalogEntry[];
   contact: BotContactContext;
-}): string {
-  const { platform, cfg, senderId, rawText, catalog, contact } = params;
-  const { command, queryText } = parseIncomingBotText(rawText);
+  adTemplates?: StoredAdTemplate[];
+  adContactCtx?: AdContactContext;
+}): {
+  text: string;
+  buttons: Array<Array<{ text: string; callback_data: string }>> | null;
+  command: string;
+  queryText: string;
+} {
+  const {
+    platform,
+    cfg,
+    senderId,
+    chatId = senderId,
+    rawText,
+    isCallback = false,
+    malformedCallback = false,
+    catalog,
+    contact,
+    adTemplates,
+    adContactCtx,
+  } = params;
+
+  const currentState = isCallback ? '' : getExpressBotConversationState(platform, chatId, senderId);
+  const { command, queryText } = malformedCallback
+    ? { command: '/invalid_callback', queryText: rawText }
+    : parseIncomingBotText(rawText, { isCallback, sessionState: currentState });
+
+  if (command === '/search' && !queryText.trim()) {
+    setExpressBotConversationState(platform, chatId, senderId, 'awaiting_search');
+  } else {
+    setExpressBotConversationState(platform, chatId, senderId, '');
+  }
+
   const envCfg = resolvePlatformEnvConfig(platform);
   const allowedAdmins = new Set<string>([
     ...cfg.allowedAdminIds.map((x) => x.trim()),
@@ -512,29 +2053,61 @@ export function buildBotReplyPayload(params: {
 
   if (command.startsWith('/admin')) {
     if (!isAdmin) {
-      return 'شناسه شما مجوز دسترسی به منوی مدیریت ربات را ندارد.';
+      return {
+        command,
+        queryText,
+        text: 'شناسه شما مجوز دسترسی به منوی مدیریت ربات را ندارد.',
+        buttons: null,
+      };
     }
     const activeCount = catalog.filter((p) => p.status === 'active').length;
     const evalState = evaluateExpressBotState(cfg);
-    return [
-      `وضعیت سرویس ربات: ${evalState.connectionStatus}`,
-      `تعداد املاک فعال: ${activeCount}`,
-      `تنظیم توکن: ${evalState.tokenConfigured ? 'بله' : 'خیر'}`,
-    ].join('\n');
+    return {
+      command,
+      queryText,
+      text: [
+        `وضعیت سرویس ربات: ${evalState.connectionStatus}`,
+        `تعداد املاک فعال: ${activeCount}`,
+        `تنظیم توکن: ${evalState.tokenConfigured ? 'بله' : 'خیر'}`,
+      ].join('\n'),
+      buttons: getBotMenuButtons('main', true),
+    };
   }
 
-  const cmdRule = cfg.commands.find((c) => c.command.toLowerCase() === command);
+  if (command === '/invalid_callback') {
+    return {
+      command,
+      queryText,
+      text: 'دکمه انتخاب شده نامعتبر یا منقضی شده است.\nلطفا یکی از گزینه های منوی اصلی زیر را انتخاب کنید.',
+      buttons: getBotMenuButtons('main', isAdmin),
+    };
+  }
+
+  const effectiveRuleCmd =
+    command === '/sale_menu'
+      ? '/sale'
+      : command === '/rent_menu'
+        ? '/rent'
+        : command === '/categories'
+          ? '/search'
+          : command;
+  const cmdRule = cfg.commands.find((c) => c.command.toLowerCase() === effectiveRuleCmd);
   if (cmdRule && !cmdRule.enabled && !['/start', '/help', '/menu'].includes(command)) {
-    return 'این دستور در تنظیمات پنل مدیریت ربات به صورت موقت غیرفعال شده است.';
+    return {
+      command,
+      queryText,
+      text: 'این دستور در تنظیمات پنل مدیریت ربات به صورت موقت غیرفعال شده است.',
+      buttons: getBotMenuButtons('main', isAdmin),
+    };
   }
 
   if (command === '/start' || command === '/help' || command === '/menu') {
     const lines = [
       `سلام! به ربات رسمی ${contact.brandName || 'املاک کاشانه'} خوش آمدید.`,
       '',
-      'از طریق این ربات می توانید جدیدترین فایل های ملکی تبریز و آذربایجان شرقی را مشاهده یا جستجو کنید:',
+      'از طریق دکمه های زیر می توانید جدیدترین فایل های ملکی تبریز و آذربایجان شرقی را مشاهده یا جستجو کنید:',
       '/latest - جدیدترین املاک ثبت شده',
-      '/sale - فایل های خرید و فروش و پیش خرید',
+      '/sale - فایل های خرید و فروش و پیش فروش',
       '/rent - فایل های رهن و اجاره',
       '/search <نام محله یا کد فایل> - جستجوی سریع ملک',
       '/contact - اطلاعات تماس و نشانی دفتر مرکزی',
@@ -543,62 +2116,137 @@ export function buildBotReplyPayload(params: {
       contact.publicSiteUrl ? `وب سایت رسمی: ${contact.publicSiteUrl}` : '',
       isAdmin ? 'دستورهای مدیریتی برای حساب شما فعال است: /admin_status' : '',
     ].filter(Boolean);
-    return lines.join('\n');
+    return {
+      command,
+      queryText,
+      text: lines.join('\n'),
+      buttons: getBotMenuButtons('main', isAdmin),
+    };
+  }
+
+  if (command === '/sale_menu') {
+    return {
+      command,
+      queryText,
+      text: 'بخش فایل های فروش و خرید:\nلطفا نوع ملک یا فیلتر مورد نظر خود را از دکمه های زیر انتخاب کنید:',
+      buttons: getBotMenuButtons('sale_menu', isAdmin),
+    };
+  }
+
+  if (command === '/rent_menu') {
+    return {
+      command,
+      queryText,
+      text: 'بخش فایل های رهن و اجاره:\nلطفا گزینه مورد نظر خود را از دکمه های زیر انتخاب کنید:',
+      buttons: getBotMenuButtons('rent_menu', isAdmin),
+    };
+  }
+
+  if (command === '/categories') {
+    return {
+      command,
+      queryText,
+      text: 'دسته بندی املاک فعال:\nبرای مشاهده فایل های هر نوع ملک روی دکمه مربوطه کلیک کنید:',
+      buttons: getBotMenuButtons('categories', isAdmin),
+    };
   }
 
   if (command === '/contact') {
-    return [
-      `اطلاعات تماس ${contact.brandName || 'املاک کاشانه'}`,
-      `تلفن ثابت: ${contact.mainPhone || '-'}`,
-      `پشتیبانی: ${contact.supportPhone || '-'}`,
-      `نشانی دفتر: ${contact.officeAddress || '-'}`,
-      `ساعات کاری: ${contact.workingHours || '-'}`,
-    ].join('\n');
+    return {
+      command,
+      queryText,
+      text: [
+        `اطلاعات تماس ${contact.brandName || 'املاک کاشانه'}`,
+        `تلفن ثابت: ${contact.mainPhone || '-'}`,
+        `پشتیبانی: ${contact.supportPhone || '-'}`,
+        `نشانی دفتر: ${contact.officeAddress || '-'}`,
+        `ساعات کاری: ${contact.workingHours || '-'}`,
+      ].join('\n'),
+      buttons: getBotMenuButtons('main', isAdmin),
+    };
   }
 
   if (command === '/about') {
-    return [contact.aboutHeading || 'درباره املاک کاشانه', contact.aboutSummary || ''].filter(Boolean).join('\n\n');
+    return {
+      command,
+      queryText,
+      text: [contact.aboutHeading || 'درباره املاک کاشانه', contact.aboutSummary || ''].filter(Boolean).join('\n\n'),
+      buttons: getBotMenuButtons('main', isAdmin),
+    };
   }
 
   if (command === '/search' && !queryText) {
-    return [
-      'برای جستجوی ملک، دستور /search را همراه با نام محله، نوع ملک یا کد فایل ارسال کنید.',
-      'مثال:',
-      '/search ولیعصر',
-      '/search APT-1042',
-      '',
-      'یا می توانید مستقیما نام محله مورد نظر را بنویسید.',
-    ].join('\n');
+    return {
+      command,
+      queryText,
+      text: [
+        'حالت جستجوی ملک فعال شد.',
+        'اکنون نام محله، نوع ملک یا کد فایل (مثلا: ولیعصر یا APT-1042) را ارسال کنید، یا از دکمه های سریع زیر استفاده کنید:',
+      ].join('\n'),
+      buttons: getBotMenuButtons('search_prompt', isAdmin),
+    };
   }
 
   let items = catalog.filter((p) => p.status === 'active');
   if (command === '/sale') {
-    items = items.filter((p) => p.dealType === 'sale' || p.dealType === 'presale');
+    items =
+      queryText === 'پیش فروش'
+        ? items.filter((p) => p.dealType === 'presale')
+        : filterItemsBySubQuery(
+            items.filter((p) => p.dealType === 'sale' || p.dealType === 'presale'),
+            queryText,
+          );
   } else if (command === '/rent') {
-    items = items.filter((p) => p.dealType === 'rent' || p.dealType === 'mortgage');
+    items =
+      queryText === 'رهن'
+        ? items.filter((p) => p.dealType === 'mortgage')
+        : filterItemsBySubQuery(
+            items.filter((p) => p.dealType === 'rent' || p.dealType === 'mortgage'),
+            queryText,
+          );
   } else if (command === '/search' && queryText) {
-    const q = queryText.toLowerCase();
-    items = items.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.code.toLowerCase().includes(q) ||
-        p.district.toLowerCase().includes(q) ||
-        p.city.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q),
-    );
+    items = filterItemsBySubQuery(items, queryText);
   }
 
   const topItems = items.slice(0, 5);
   if (topItems.length === 0) {
-    return [
-      'در حال حاضر مورد مطابقی در فهرست فعال یافت نشد.',
-      'می توانید عبارت جستجو را تغییر دهید یا از دکمه جدیدترین املاک استفاده کنید.',
-    ].join('\n');
+    return {
+      command,
+      queryText,
+      text: [
+        'در حال حاضر مورد مطابقی در فهرست فعال یافت نشد.',
+        'می توانید عبارت جستجو را تغییر دهید یا از دکمه های زیر استفاده کنید.',
+      ].join('\n'),
+      buttons: getBotMenuButtons('results', isAdmin),
+    };
   }
 
-  return topItems
-    .map((item) => formatCatalogItemCaption(item, cfg.includePriceInCaption, contact.publicSiteUrl))
-    .join('\n\n----------------\n\n');
+  return {
+    command,
+    queryText,
+    text: topItems
+      .map((item) =>
+        renderBotCatalogCaption(item, cfg.includePriceInCaption, contact, adTemplates, adContactCtx),
+      )
+      .join('\n\n----------------\n\n'),
+    buttons: getBotMenuButtons('results', isAdmin),
+  };
+}
+
+export function buildBotReplyPayload(params: {
+  platform: BotPlatform;
+  cfg: StoredBotRuntimeConfig;
+  senderId: string;
+  chatId?: string;
+  rawText: string;
+  isCallback?: boolean;
+  malformedCallback?: boolean;
+  catalog: BotCatalogEntry[];
+  contact: BotContactContext;
+  adTemplates?: StoredAdTemplate[];
+  adContactCtx?: AdContactContext;
+}): string {
+  return buildBotReplyWithButtons(params).text;
 }
 
 function isPermanentBotAuthError(message: string): boolean {
@@ -612,66 +2260,230 @@ function isPermanentBotAuthError(message: string): boolean {
   );
 }
 
-export function buildRubikaInlineKeypad(): {
-  rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }>;
-} {
-  return {
-    rows: BOT_INLINE_MENU_BUTTONS.map((row) => ({
-      buttons: row.map((btn) => ({
-        id: btn.callback_data,
-        type: 'Simple' as const,
-        button_text: btn.text,
-      })),
-    })),
-  };
+export class RubikaRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly errorKind: 'network' | 'timeout' | 'api' | 'auth',
+    public readonly statusCode?: number,
+    public readonly apiStatus?: string,
+  ) {
+    super(message);
+    this.name = 'RubikaRequestError';
+  }
 }
 
-export function buildRubikaChatKeypad(): {
+export function buildRubikaInlineKeypad(
+  customButtons?: Array<Array<{ text: string; callback_data?: string; id?: string }>> | null,
+): {
+  rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }>;
+} {
+  const source = customButtons && customButtons.length > 0 ? customButtons : BOT_INLINE_MENU_BUTTONS;
+  const seenIds = new Set<string>();
+  const rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }> = [];
+
+  for (const row of source) {
+    if (!Array.isArray(row)) continue;
+    const btns: Array<{ id: string; type: 'Simple'; button_text: string }> = [];
+    for (const btn of row) {
+      if (!btn || typeof btn !== 'object') continue;
+      const rec = btn as { text: string; callback_data?: string; id?: string };
+      const btnId = String(rec.id || rec.callback_data || '').trim();
+      const btnText = String(rec.text || '').trim();
+      if (!btnId || !btnText) continue;
+      if (seenIds.has(btnId)) {
+        throw new RubikaRequestError(
+          `شناسه دکمه تکراری در ساخت منوی روبیکا یافت شد: ${btnId}`,
+          'api',
+        );
+      }
+      seenIds.add(btnId);
+      btns.push({
+        id: btnId,
+        type: 'Simple' as const,
+        button_text: btnText,
+      });
+    }
+    if (btns.length > 0) {
+      rows.push({ buttons: btns });
+    }
+  }
+  return { rows };
+}
+
+export function buildRubikaChatKeypad(
+  customButtons?: Array<Array<{ text: string; callback_data?: string; id?: string }>> | null,
+): {
   rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }>;
   resize_keyboard: boolean;
   on_time_keyboard: boolean;
 } {
   return {
-    ...buildRubikaInlineKeypad(),
+    ...buildRubikaInlineKeypad(customButtons),
     resize_keyboard: true,
     on_time_keyboard: false,
   };
 }
 
-export function parseRubikaIncomingUpdate(upd: Record<string, unknown>): {
+function extractButtonIdFromObj(container: unknown): string {
+  if (!container || typeof container !== 'object') return '';
+  const rec = container as Record<string, unknown>;
+  if (rec.aux_data && typeof rec.aux_data === 'object') {
+    const aux = rec.aux_data as Record<string, unknown>;
+    for (const key of ['button_id', 'buttonId', 'callback_data', 'callbackData']) {
+      const val = aux[key];
+      if (val !== undefined && val !== null && String(val).trim()) {
+        return String(val).trim();
+      }
+    }
+  }
+  for (const key of ['button_id', 'buttonId', 'callback_data', 'callbackData']) {
+    const val = rec[key];
+    if (val !== undefined && val !== null && String(val).trim()) {
+      return String(val).trim();
+    }
+  }
+  return '';
+}
+
+function isDirectBotCommandText(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  return (
+    clean.startsWith('/') ||
+    lower.startsWith('menu:') ||
+    lower.startsWith('cmd:') ||
+    lower.startsWith('nav:')
+  );
+}
+
+export function parseRubikaIncomingUpdate(
+  rawUpd: Record<string, unknown>,
+  idx = 0,
+): {
+  updateId: string;
+  messageId: string;
   chatId: string;
   senderId: string;
   rawText: string;
+  buttonId: string;
+  eventTime: string;
   isCallback: boolean;
+  malformedCallback: boolean;
+  ignore: boolean;
 } {
-  const updType = String(upd.type || '');
-  const rootAux = (upd.aux_data && typeof upd.aux_data === 'object'
-    ? upd.aux_data
-    : {}) as Record<string, unknown>;
+  const upd =
+    rawUpd.update && typeof rawUpd.update === 'object'
+      ? (rawUpd.update as Record<string, unknown>)
+      : rawUpd;
 
-  if (updType === 'StartedBot') {
-    const startedMsg = (upd.new_message || upd.message || {}) as Record<string, unknown>;
-    const chatId = String(upd.chat_id || startedMsg.chat_id || '');
-    const senderId = String(upd.sender_id || startedMsg.sender_id || chatId);
-    return { chatId, senderId, rawText: '/start', isCallback: false };
+  const updType = String(upd.type || '').trim();
+  const updTypeLower = updType.toLowerCase();
+  const rootChatId = String(upd.chat_id || '').trim();
+  const rawUid = String(upd.update_id || '').trim();
+
+  if (updTypeLower === 'stoppedbot') {
+    return {
+      updateId: rawUid || `stop:${idx}`,
+      messageId: '',
+      chatId: rootChatId,
+      senderId: rootChatId,
+      rawText: '',
+      buttonId: '',
+      eventTime: String(upd.time || ''),
+      isCallback: false,
+      malformedCallback: false,
+      ignore: true,
+    };
   }
 
-  if (updType === 'ReceiveQuery') {
+  if (updType === 'StartedBot' || updTypeLower === 'startedbot') {
+    const startedMsg = ((upd.new_message && typeof upd.new_message === 'object'
+      ? upd.new_message
+      : upd.message && typeof upd.message === 'object'
+        ? upd.message
+        : {}) as Record<string, unknown>);
+    const chatId = String(rootChatId || startedMsg.chat_id || '').trim();
+    const senderId = String(upd.sender_id || startedMsg.sender_id || chatId).trim();
+    const messageId = String(startedMsg.message_id || '').trim();
+    return {
+      updateId: rawUid || messageId || `start:${chatId}:${idx}`,
+      messageId,
+      chatId,
+      senderId,
+      rawText: '/start',
+      buttonId: '',
+      eventTime: String(startedMsg.time || upd.time || ''),
+      isCallback: false,
+      malformedCallback: false,
+      ignore: false,
+    };
+  }
+
+  const isReceiveQuery =
+    updTypeLower === 'receivequery' ||
+    updTypeLower === 'callbackquery' ||
+    updTypeLower === 'callback_query' ||
+    (Boolean(upd.inline_message && typeof upd.inline_message === 'object') && !upd.new_message);
+
+  if (isReceiveQuery) {
     const inlineMsg = (upd.inline_message && typeof upd.inline_message === 'object'
       ? upd.inline_message
       : {}) as Record<string, unknown>;
-    const inlineAux = (inlineMsg.aux_data && typeof inlineMsg.aux_data === 'object'
-      ? inlineMsg.aux_data
+    const queryObj = (upd.query && typeof upd.query === 'object'
+      ? upd.query
       : {}) as Record<string, unknown>;
-    const btnId = String(inlineAux.button_id || rootAux.button_id || '').trim();
-    const text = String(inlineMsg.text || upd.text || '').trim();
-    const chatId = String(inlineMsg.chat_id || upd.chat_id || '');
-    const senderId = String(inlineMsg.sender_id || upd.sender_id || chatId);
+    const dataObj = (upd.data && typeof upd.data === 'object'
+      ? upd.data
+      : {}) as Record<string, unknown>;
+    const newMsg = (upd.new_message && typeof upd.new_message === 'object'
+      ? upd.new_message
+      : {}) as Record<string, unknown>;
+
+    const btnId =
+      extractButtonIdFromObj(inlineMsg) ||
+      extractButtonIdFromObj(queryObj) ||
+      extractButtonIdFromObj(dataObj) ||
+      extractButtonIdFromObj(newMsg) ||
+      extractButtonIdFromObj(upd);
+
+    const messageId = String(inlineMsg.message_id || queryObj.message_id || upd.message_id || '').trim();
+    const chatId = String(inlineMsg.chat_id || queryObj.chat_id || newMsg.chat_id || rootChatId).trim();
+    const senderId = String(
+      inlineMsg.sender_id || queryObj.sender_id || upd.sender_id || newMsg.sender_id || chatId,
+    ).trim();
+    const eventTime = String(inlineMsg.time || queryObj.time || upd.time || upd.timestamp || '').trim();
+    const inlineText = String(inlineMsg.text || queryObj.text || upd.text || '').trim();
+
+    let rawText = btnId;
+    let malformedCallback = false;
+    if (!rawText) {
+      if (isDirectBotCommandText(inlineText)) {
+        rawText = inlineText;
+      } else {
+        malformedCallback = true;
+        rawText = '__invalid_callback__';
+        console.warn(
+          `[Rubika] ReceiveQuery callback missing aux_data.button_id (chat=${chatId || '-'}, msg=${messageId || '-'}, keys=${Object.keys(upd).sort().join(',')})`,
+        );
+      }
+    }
+
+    const cbUid = rawUid
+      ? `rbk_cb:${rawUid}:${messageId}:${senderId}:${rawText}:${idx}`
+      : `rbk_cb:${messageId}:${senderId}:${rawText}:${eventTime}:${idx}`;
+
     return {
+      updateId: cbUid,
+      messageId,
       chatId,
       senderId,
-      rawText: btnId || text,
-      isCallback: Boolean(btnId || updType === 'ReceiveQuery'),
+      rawText,
+      buttonId: btnId,
+      eventTime,
+      isCallback: true,
+      malformedCallback,
+      ignore: false,
     };
   }
 
@@ -679,93 +2491,261 @@ export function parseRubikaIncomingUpdate(upd: Record<string, unknown>): {
     upd.updated_message ||
     upd.message ||
     {}) as Record<string, unknown>;
-  const msgAux = (msgObj.aux_data && typeof msgObj.aux_data === 'object'
-    ? msgObj.aux_data
-    : {}) as Record<string, unknown>;
-  const btnId = String(msgAux.button_id || rootAux.button_id || '').trim();
-  const chatId = String(upd.chat_id || msgObj.chat_id || '');
-  const senderId = String(msgObj.sender_id || upd.sender_id || chatId);
-  const rawText = btnId || String(msgObj.text || upd.text || '').trim();
+  const btnId = extractButtonIdFromObj(msgObj) || extractButtonIdFromObj(upd);
+  const messageId = String(msgObj.message_id || upd.message_id || '').trim();
+  const chatId = String(rootChatId || msgObj.chat_id || '').trim();
+  const senderId = String(msgObj.sender_id || upd.sender_id || chatId).trim();
+  const eventTime = String(msgObj.time || upd.time || '').trim();
+  const text = String(msgObj.text || upd.text || '').trim();
+  const rawText = btnId || text;
+  const baseUid = rawUid || messageId || `msg:${chatId}:${eventTime}:${idx}`;
+
   return {
+    updateId: btnId ? `rbk_cb:${baseUid}:${btnId}:${idx}` : baseUid,
+    messageId,
     chatId,
     senderId,
     rawText,
+    buttonId: btnId,
+    eventTime,
     isCallback: Boolean(btnId),
+    malformedCallback: false,
+    ignore: false,
   };
 }
 
-async function sendRubikaReplyWithButtons(
+export async function sendRubikaReplyWithButtons(
   token: string,
   chatId: string,
   text: string,
   signal: AbortSignal,
-): Promise<void> {
-  const sendAttempt = async (payload: Record<string, unknown>): Promise<{ ok: boolean; errMsg?: string; isAuth?: boolean }> => {
-    const resp = await fetch(`https://botapi.rubika.ir/v3/${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    const body = (await resp.json().catch(() => ({}))) as { status?: string; status_det?: string; message?: string };
+  buttons?: Array<Array<{ text: string; callback_data?: string; id?: string }>> | null,
+  opts?: { allowDegradedFallback?: boolean; fetchImpl?: typeof fetch },
+): Promise<{ messageId: string; keypadMode: 'inline_keypad' | 'chat_keypad' | 'plain' }> {
+  const fetchFn = opts?.fetchImpl || fetch;
+  const allowDegradedFallback = Boolean(opts?.allowDegradedFallback);
+
+  const sendAttempt = async (payload: Record<string, unknown>): Promise<string> => {
+    let resp: Response;
+    try {
+      resp = await fetchFn(`https://botapi.rubika.ir/v3/${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+    } catch (err) {
+      const msg = sanitizeBotTokenError(err instanceof Error ? err.message : String(err), token);
+      const isTimeout =
+        (err instanceof Error && err.name === 'AbortError') || msg.toLowerCase().includes('timeout');
+      throw new RubikaRequestError(
+        `خطای ${isTimeout ? 'Timeout' : 'شبکه'} در ارسال پیام روبیکا: ${msg}`,
+        isTimeout ? 'timeout' : 'network',
+      );
+    }
+
+    const body = (await resp.json().catch(() => ({}))) as {
+      status?: string;
+      status_det?: string;
+      message?: string;
+      data?: { message_id?: string };
+      message_id?: string;
+    };
     const statusUpper = String(body.status || '').toUpperCase();
     if (!resp.ok || (statusUpper && statusUpper !== 'OK')) {
-      const detail = String(body.status_det || body.message || `Rubika HTTP ${resp.status}`);
-      return {
-        ok: false,
-        errMsg: detail,
-        isAuth: resp.status === 401 || resp.status === 403 || isPermanentBotAuthError(detail),
-      };
+      const detail = sanitizeBotTokenError(
+        String(body.status_det || body.message || `Rubika HTTP ${resp.status}`),
+        token,
+      );
+      if (resp.status === 401 || resp.status === 403 || isPermanentBotAuthError(detail)) {
+        throw new RubikaRequestError(detail, 'auth', resp.status, statusUpper);
+      }
+      throw new RubikaRequestError(
+        `خطای API روبیکا (${statusUpper || resp.status}): ${detail}`,
+        'api',
+        resp.status,
+        statusUpper,
+      );
     }
-    return { ok: true };
+    return String(body.data?.message_id || body.message_id || '');
   };
 
-  // 1) Preferred Rubika Bot API v3 inline keypad
-  const inlineRes = await sendAttempt({
-    chat_id: chatId,
-    text,
-    disable_notification: false,
-    inline_keypad: buildRubikaInlineKeypad(),
-  });
-  if (inlineRes.ok || inlineRes.isAuth) {
-    if (!inlineRes.ok) throw new Error(inlineRes.errMsg);
-    return;
+  if (!buttons || buttons.length === 0) {
+    const msgId = await sendAttempt({
+      chat_id: chatId,
+      text: text.slice(0, 4096),
+      disable_notification: false,
+    });
+    return { messageId: msgId, keypadMode: 'plain' };
   }
 
-  // 2) Fallback to persistent chat keypad if client rejects inline_keypad schema
-  const chatKeypadRes = await sendAttempt({
-    chat_id: chatId,
-    text,
-    disable_notification: false,
-    chat_keypad_type: 'New',
-    chat_keypad: buildRubikaChatKeypad(),
-  });
-  if (chatKeypadRes.ok || chatKeypadRes.isAuth) {
-    if (!chatKeypadRes.ok) throw new Error(chatKeypadRes.errMsg);
-    return;
+  const inlineKeypad = buildRubikaInlineKeypad(buttons);
+  try {
+    const msgId = await sendAttempt({
+      chat_id: chatId,
+      text: text.slice(0, 4096),
+      disable_notification: false,
+      inline_keypad: inlineKeypad,
+    });
+    return { messageId: msgId, keypadMode: 'inline_keypad' };
+  } catch (err) {
+    const reqErr =
+      err instanceof RubikaRequestError
+        ? err
+        : new RubikaRequestError(
+            sanitizeBotTokenError(err instanceof Error ? err.message : String(err), token),
+            'network',
+          );
+    console.error(
+      `[Rubika][inline_keypad_error] chat=${chatId} kind=${reqErr.errorKind} detail=${reqErr.message}`,
+    );
+    if (!allowDegradedFallback || reqErr.errorKind !== 'api') {
+      throw reqErr;
+    }
+    console.warn(
+      `[Rubika] Explicit degraded chat_keypad fallback activated after logged inline_keypad API rejection: ${reqErr.message}`,
+    );
+    const msgId = await sendAttempt({
+      chat_id: chatId,
+      text: text.slice(0, 4096),
+      disable_notification: false,
+      chat_keypad_type: 'New',
+      chat_keypad: buildRubikaChatKeypad(buttons),
+    });
+    return { messageId: msgId, keypadMode: 'chat_keypad' };
+  }
+}
+
+export function resolveBotPollerOwnerMode(): 'auto' | 'django' | 'express' | 'disabled' {
+  const disableFlag = (process.env.DISABLE_EXPRESS_BOT_POLLING || '').trim().toLowerCase();
+  if (disableFlag === 'true' || disableFlag === '1') return 'django';
+  const raw = (process.env.BOT_POLLER_OWNER || 'auto').trim().toLowerCase();
+  if (raw === 'django' || raw === 'express' || raw === 'disabled' || raw === 'auto') {
+    return raw;
+  }
+  return 'auto';
+}
+
+function getPollerLeaseFilePath(platform: BotPlatform, token: string): string {
+  const digest = crypto.createHash('sha256').update(token.trim()).digest('hex').slice(0, 16);
+  return path.join(os.tmpdir(), `kashaneh_bot_owner_${platform}_${digest}.json`);
+}
+
+interface PollerLeasePayload {
+  owner: 'django' | 'express';
+  platform: BotPlatform;
+  instanceId: string;
+  pid: number;
+  updatedAtMs: number;
+  ttlMs: number;
+}
+
+export function checkOrClaimExpressPollerOwnership(
+  platform: BotPlatform,
+  token: string,
+  instanceId: string,
+  ttlMs = 90_000,
+): { allowed: boolean; reason: string } {
+  const ownerMode = resolveBotPollerOwnerMode();
+  if (ownerMode === 'disabled') {
+    return { allowed: false, reason: 'BOT_POLLER_OWNER=disabled' };
+  }
+  if (ownerMode === 'django') {
+    return { allowed: false, reason: 'مدیریت Polling ربات بر عهده سرویس Django است (BOT_POLLER_OWNER=django).' };
+  }
+  if (isPlaceholderBotToken(token)) {
+    return { allowed: false, reason: 'missing_token' };
   }
 
-  // 3) Final plain-text fallback so user still receives an answer
-  const plainRes = await sendAttempt({
-    chat_id: chatId,
-    text,
-    disable_notification: false,
-  });
-  if (!plainRes.ok) {
-    throw new Error(plainRes.errMsg || inlineRes.errMsg || 'Rubika sendMessage failed');
+  const leasePath = getPollerLeaseFilePath(platform, token);
+  if (ownerMode === 'auto') {
+    try {
+      if (fs.existsSync(leasePath)) {
+        const parsed = JSON.parse(fs.readFileSync(leasePath, 'utf-8')) as Partial<PollerLeasePayload>;
+        const updatedAtMs = Number(parsed.updatedAtMs || 0);
+        const existingTtl = Number(parsed.ttlMs || ttlMs);
+        const isActive = updatedAtMs > 0 && Date.now() - updatedAtMs < existingTtl;
+        if (isActive && parsed.instanceId && parsed.instanceId !== instanceId) {
+          return {
+            allowed: false,
+            reason: `یک سرویس Polling فعال دیگر (${parsed.owner || 'external'}) در حال استفاده از این توکن است.`,
+          };
+        }
+      }
+    } catch {
+      // Ignore corrupt lease file and re-claim below
+    }
+  }
+
+  try {
+    const payload: PollerLeasePayload = {
+      owner: 'express',
+      platform,
+      instanceId,
+      pid: process.pid,
+      updatedAtMs: Date.now(),
+      ttlMs,
+    };
+    const tmp = `${leasePath}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(payload), 'utf-8');
+    fs.renameSync(tmp, leasePath);
+  } catch {
+    // Non-fatal on restricted fs
+  }
+  return { allowed: true, reason: '' };
+}
+
+export function releaseExpressPollerOwnership(
+  platform: BotPlatform,
+  token: string,
+  instanceId: string,
+): void {
+  if (isPlaceholderBotToken(token)) return;
+  const leasePath = getPollerLeaseFilePath(platform, token);
+  try {
+    if (!fs.existsSync(leasePath)) return;
+    const parsed = JSON.parse(fs.readFileSync(leasePath, 'utf-8')) as Partial<PollerLeasePayload>;
+    if (parsed.instanceId === instanceId) {
+      fs.unlinkSync(leasePath);
+    }
+  } catch {
+    // Ignore cleanup errors
   }
 }
 
 export class ExpressBotPollingManager {
   private controllers = new Map<BotPlatform, AbortController>();
   private stopped = false;
+  private readonly instanceId = `express:${process.pid}:${crypto.randomUUID().slice(0, 8)}`;
+  private readonly seenRubikaEvents = new Map<string, number>();
 
   constructor(
     private readonly getConfig: (p: BotPlatform) => StoredBotRuntimeConfig,
     private readonly getCatalog: () => BotCatalogEntry[],
     private readonly getContact: () => BotContactContext,
     private readonly persist: () => void,
+    private readonly proxyAccessor?: TelegramProxyContextAccessor,
+    private readonly getAdTemplates?: () => StoredAdTemplate[],
+    private readonly getAdContact?: () => AdContactContext,
   ) {}
+
+  private isDuplicateRubikaEvent(eventKey: string, ttlMs: number): boolean {
+    if (!eventKey) return false;
+    const now = Date.now();
+    for (const [k, exp] of this.seenRubikaEvents.entries()) {
+      if (exp <= now) this.seenRubikaEvents.delete(k);
+    }
+    if (this.seenRubikaEvents.size >= 2000) {
+      const oldest = this.seenRubikaEvents.keys().next().value;
+      if (oldest) this.seenRubikaEvents.delete(oldest);
+    }
+    const existingExp = this.seenRubikaEvents.get(eventKey);
+    if (existingExp && existingExp > now) {
+      return true;
+    }
+    this.seenRubikaEvents.set(eventKey, now + ttlMs);
+    return false;
+  }
 
   start(): void {
     this.stopped = false;
@@ -779,6 +2759,8 @@ export class ExpressBotPollingManager {
       ctrl.abort();
       const cfg = this.getConfig(platform);
       cfg.pollingActive = false;
+      const envCfg = resolvePlatformEnvConfig(platform);
+      releaseExpressPollerOwnership(platform, envCfg.token, this.instanceId);
       this.controllers.delete(platform);
     }
     this.persist();
@@ -795,12 +2777,35 @@ export class ExpressBotPollingManager {
       if (existing) {
         existing.abort();
         this.controllers.delete(platform);
+        releaseExpressPollerOwnership(platform, envCfg.token, this.instanceId);
       }
       if (cfg.pollingActive || cfg.connectionStatus === 'connected' || cfg.connectionStatus === 'connecting') {
         cfg.pollingActive = false;
-        cfg.connectionStatus = !isPlaceholderBotToken(envCfg.token) ? 'disconnected' : cfg.enabled || envCfg.envEnabled ? 'error' : 'disconnected';
+        cfg.connectionStatus = !isPlaceholderBotToken(envCfg.token)
+          ? 'disconnected'
+          : cfg.enabled || envCfg.envEnabled
+            ? 'error'
+            : 'disconnected';
         this.persist();
       }
+      return;
+    }
+
+    const ownerCheck = checkOrClaimExpressPollerOwnership(
+      platform,
+      envCfg.token,
+      this.instanceId,
+      Math.max(90_000, envCfg.heartbeatTtlSeconds * 1000),
+    );
+    if (!ownerCheck.allowed) {
+      if (existing) {
+        existing.abort();
+        this.controllers.delete(platform);
+      }
+      console.info(`[Bots] Express skipped polling ${platform}: ${ownerCheck.reason}`);
+      cfg.pollingActive = false;
+      cfg.lastReport = ownerCheck.reason;
+      this.persist();
       return;
     }
 
@@ -826,6 +2831,7 @@ export class ExpressBotPollingManager {
 
     const heartbeatTimer = setInterval(() => {
       if (signal.aborted || this.stopped) return;
+      checkOrClaimExpressPollerOwnership('telegram', token, this.instanceId);
       if (cfg.pollingActive || cfg.connectionStatus === 'connecting') {
         cfg.lastHeartbeatAt = new Date().toISOString();
         this.persist();
@@ -834,37 +2840,58 @@ export class ExpressBotPollingManager {
 
     try {
       while (!signal.aborted && !this.stopped && !handshaked) {
+        const ownership = checkOrClaimExpressPollerOwnership('telegram', token, this.instanceId);
+        if (!ownership.allowed) {
+          cfg.pollingActive = false;
+          cfg.lastReport = ownership.reason;
+          this.persist();
+          return;
+        }
         cfg.connectionStatus = 'connecting';
         cfg.pollingActive = false;
         cfg.lastHeartbeatAt = new Date().toISOString();
         this.persist();
 
         try {
-          await fetch(`https://api.telegram.org/bot${token}/deleteWebhook`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ drop_pending_updates: false }),
-            signal,
+          await executeExpressTelegramCall({
+            operationName: 'clear_webhook',
+            idempotent: true,
+            accessor: this.proxyAccessor,
+            fn: (proxyUrl) =>
+              telegramHttpJsonRequest({
+                path: `/bot${token}/deleteWebhook`,
+                method: 'POST',
+                body: { drop_pending_updates: false },
+                proxyUrl,
+                signal,
+              }),
           });
-          const me = await verifyTelegramBotApi(token);
+          const me = await verifyTelegramBotApi(token, this.proxyAccessor);
           cfg.botUsername = me.username;
           cfg.lastSuccessfulApiAt = new Date().toISOString();
           cfg.lastErrorMessage = '';
-          await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              commands: [
-                { command: 'start', description: 'شروع و منوی اصلی کاشانه' },
-                { command: 'latest', description: 'جدیدترین املاک ثبت شده' },
-                { command: 'sale', description: 'املاک خرید و فروش و پیش خرید' },
-                { command: 'rent', description: 'املاک رهن و اجاره' },
-                { command: 'search', description: 'جستجوی ملک بر اساس محله یا کد' },
-                { command: 'contact', description: 'اطلاعات تماس و دفتر مرکزی' },
-                { command: 'about', description: 'درباره املاک کاشانه' },
-              ],
-            }),
-            signal,
+          await executeExpressTelegramCall({
+            operationName: 'set_commands',
+            idempotent: true,
+            accessor: this.proxyAccessor,
+            fn: (proxyUrl) =>
+              telegramHttpJsonRequest({
+                path: `/bot${token}/setMyCommands`,
+                method: 'POST',
+                body: {
+                  commands: [
+                    { command: 'start', description: 'شروع و منوی اصلی کاشانه' },
+                    { command: 'latest', description: 'جدیدترین املاک ثبت شده' },
+                    { command: 'sale', description: 'املاک خرید و فروش و پیش خرید' },
+                    { command: 'rent', description: 'املاک رهن و اجاره' },
+                    { command: 'search', description: 'جستجوی ملک بر اساس محله یا کد' },
+                    { command: 'contact', description: 'اطلاعات تماس و دفتر مرکزی' },
+                    { command: 'about', description: 'درباره املاک کاشانه' },
+                  ],
+                },
+                proxyUrl,
+                signal,
+              }),
           }).catch(() => undefined);
           handshaked = true;
         } catch (err) {
@@ -896,26 +2923,43 @@ export class ExpressBotPollingManager {
 
       while (!signal.aborted && !this.stopped) {
         envCfg = resolvePlatformEnvConfig('telegram');
+        const ownership = checkOrClaimExpressPollerOwnership('telegram', token, this.instanceId);
+        if (!ownership.allowed) {
+          console.warn(`[Bots] Telegram polling relinquished in Express: ${ownership.reason}`);
+          cfg.pollingActive = false;
+          cfg.lastReport = ownership.reason;
+          this.persist();
+          break;
+        }
         try {
-          const resp = await fetch(`https://api.telegram.org/bot${token}/getUpdates`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              offset: offset > 0 ? offset : undefined,
-              timeout: envCfg.longPollTimeoutSeconds,
-              limit: 50,
-              allowed_updates: ['message', 'callback_query'],
-            }),
-            signal,
+          const pollResp = await executeExpressTelegramCall({
+            operationName: 'get_updates',
+            idempotent: true,
+            accessor: this.proxyAccessor,
+            fn: async (proxyUrl) => {
+              const r = await telegramHttpJsonRequest<{
+                ok?: boolean;
+                description?: string;
+                result?: Array<Record<string, unknown>>;
+              }>({
+                path: `/bot${token}/getUpdates`,
+                method: 'POST',
+                body: {
+                  offset: offset > 0 ? offset : undefined,
+                  timeout: envCfg.longPollTimeoutSeconds,
+                  limit: 50,
+                  allowed_updates: ['message', 'callback_query'],
+                },
+                proxyUrl,
+                timeoutMs: (envCfg.longPollTimeoutSeconds + 10) * 1000,
+                signal,
+              });
+              if (r.status < 200 || r.status >= 300 || !r.data?.ok) {
+                throw new Error(r.data?.description || `Telegram HTTP ${r.status}`);
+              }
+              return r.data;
+            },
           });
-          const payload = (await resp.json().catch(() => ({}))) as {
-            ok?: boolean;
-            description?: string;
-            result?: Array<Record<string, unknown>>;
-          };
-          if (!resp.ok || !payload.ok) {
-            throw new Error(payload.description || `Telegram HTTP ${resp.status}`);
-          }
 
           const now = new Date().toISOString();
           cfg.connectionStatus = 'connected';
@@ -925,7 +2969,7 @@ export class ExpressBotPollingManager {
           cfg.lastErrorMessage = '';
           backoffMs = 3000;
 
-          const updates = Array.isArray(payload.result) ? payload.result : [];
+          const updates = Array.isArray(pollResp.result) ? pollResp.result : [];
           for (const upd of updates) {
             const updateId = Number(upd.update_id || 0);
             if (updateId >= offset) {
@@ -936,6 +2980,7 @@ export class ExpressBotPollingManager {
             let chatId = '';
             let senderId = '';
             let rawText = '';
+            let isCallback = false;
 
             const cb = upd.callback_query as Record<string, unknown> | undefined;
             const msg = (upd.message || cb?.message) as Record<string, unknown> | undefined;
@@ -946,12 +2991,20 @@ export class ExpressBotPollingManager {
             if (from?.id !== undefined) senderId = String(from.id);
             if (cb?.data) {
               rawText = String(cb.data);
+              isCallback = true;
               if (cb.id) {
-                void fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ callback_query_id: String(cb.id) }),
-                  signal,
+                void executeExpressTelegramCall({
+                  operationName: 'answer_callback_query',
+                  idempotent: true,
+                  accessor: this.proxyAccessor,
+                  fn: (proxyUrl) =>
+                    telegramHttpJsonRequest({
+                      path: `/bot${token}/answerCallbackQuery`,
+                      method: 'POST',
+                      body: { callback_query_id: String(cb.id) },
+                      proxyUrl,
+                      signal,
+                    }),
                 }).catch(() => undefined);
               }
             } else if (msg?.text) {
@@ -960,26 +3013,39 @@ export class ExpressBotPollingManager {
 
             if (chatId && rawText) {
               cfg.lastMessageReceivedAt = new Date().toISOString();
-              const replyText = buildBotReplyPayload({
+              const reply = buildBotReplyWithButtons({
                 platform: 'telegram',
                 cfg,
                 senderId: senderId || chatId,
+                chatId,
                 rawText,
+                isCallback,
                 catalog: this.getCatalog(),
                 contact: this.getContact(),
+                adTemplates: this.getAdTemplates?.(),
+                adContactCtx: this.getAdContact?.(),
               });
-              const sendResp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  chat_id: chatId,
-                  text: replyText,
-                  disable_web_page_preview: true,
-                  reply_markup: { inline_keyboard: BOT_INLINE_MENU_BUTTONS },
-                }),
-                signal,
+              const sendResp = await executeExpressTelegramCall({
+                operationName: 'send_reply',
+                idempotent: false,
+                accessor: this.proxyAccessor,
+                fn: (proxyUrl) =>
+                  telegramHttpJsonRequest({
+                    path: `/bot${token}/sendMessage`,
+                    method: 'POST',
+                    body: {
+                      chat_id: chatId,
+                      text: reply.text,
+                      disable_web_page_preview: true,
+                      ...(reply.buttons
+                        ? { reply_markup: { inline_keyboard: reply.buttons } }
+                        : {}),
+                    },
+                    proxyUrl,
+                    signal,
+                  }),
               });
-              if (sendResp.ok) {
+              if (sendResp.status >= 200 && sendResp.status < 300) {
                 cfg.lastMessageRepliedAt = new Date().toISOString();
               }
             }
@@ -1005,6 +3071,7 @@ export class ExpressBotPollingManager {
     } finally {
       clearInterval(heartbeatTimer);
       cfg.pollingActive = false;
+      releaseExpressPollerOwnership('telegram', token, this.instanceId);
       if (this.controllers.get('telegram')?.signal === signal) {
         this.controllers.delete('telegram');
       }
@@ -1021,6 +3088,7 @@ export class ExpressBotPollingManager {
 
     const heartbeatTimer = setInterval(() => {
       if (signal.aborted || this.stopped) return;
+      checkOrClaimExpressPollerOwnership('rubika', token, this.instanceId);
       if (cfg.pollingActive || cfg.connectionStatus === 'connecting') {
         cfg.lastHeartbeatAt = new Date().toISOString();
         this.persist();
@@ -1029,6 +3097,13 @@ export class ExpressBotPollingManager {
 
     try {
       while (!signal.aborted && !this.stopped && !handshaked) {
+        const ownership = checkOrClaimExpressPollerOwnership('rubika', token, this.instanceId);
+        if (!ownership.allowed) {
+          cfg.pollingActive = false;
+          cfg.lastReport = ownership.reason;
+          this.persist();
+          return;
+        }
         cfg.connectionStatus = 'connecting';
         cfg.pollingActive = false;
         cfg.lastHeartbeatAt = new Date().toISOString();
@@ -1084,6 +3159,14 @@ export class ExpressBotPollingManager {
 
       while (!signal.aborted && !this.stopped) {
         envCfg = resolvePlatformEnvConfig('rubika');
+        const ownership = checkOrClaimExpressPollerOwnership('rubika', token, this.instanceId);
+        if (!ownership.allowed) {
+          console.warn(`[Bots] Rubika polling relinquished in Express: ${ownership.reason}`);
+          cfg.pollingActive = false;
+          cfg.lastReport = ownership.reason;
+          this.persist();
+          break;
+        }
         try {
           const body: Record<string, unknown> = { limit: 50 };
           if (cfg.updateOffset) body.offset_id = cfg.updateOffset;
@@ -1095,11 +3178,24 @@ export class ExpressBotPollingManager {
           });
           const payload = (await resp.json().catch(() => ({}))) as {
             status?: string;
+            status_det?: string;
             message?: string;
             data?: { updates?: Array<Record<string, unknown>>; next_offset_id?: string };
           };
-          if (!resp.ok || (payload.status && payload.status.toUpperCase() !== 'OK')) {
-            throw new Error(payload.message || `Rubika HTTP ${resp.status}`);
+          const statusUpper = String(payload.status || '').toUpperCase();
+          if (!resp.ok || (statusUpper && statusUpper !== 'OK')) {
+            const detail = sanitizeBotTokenError(
+              String(payload.status_det || payload.message || `Rubika HTTP ${resp.status}`),
+              token,
+            );
+            throw new RubikaRequestError(
+              detail,
+              resp.status === 401 || resp.status === 403 || isPermanentBotAuthError(detail)
+                ? 'auth'
+                : 'api',
+              resp.status,
+              statusUpper,
+            );
           }
 
           const now = new Date().toISOString();
@@ -1108,28 +3204,76 @@ export class ExpressBotPollingManager {
           cfg.lastHeartbeatAt = now;
           cfg.lastSuccessfulApiAt = now;
           cfg.lastErrorMessage = '';
+          backoffMs = 3000;
 
           const data = payload.data || {};
+          const updates = Array.isArray(data.updates) ? data.updates : [];
+          let handledAny = false;
+          let lastReplyError = '';
+
+          for (let idx = 0; idx < updates.length; idx += 1) {
+            const upd = updates[idx];
+            if (!upd || typeof upd !== 'object') continue;
+            const parsed = parseRubikaIncomingUpdate(upd, idx);
+            if (parsed.ignore || !parsed.chatId || (!parsed.rawText && !parsed.malformedCallback)) {
+              continue;
+            }
+            const dedupKey = parsed.isCallback
+              ? `${parsed.updateId}:${parsed.rawText}`
+              : parsed.updateId;
+            const dedupTtlMs = parsed.isCallback ? 2000 : 300_000;
+            if (this.isDuplicateRubikaEvent(dedupKey, dedupTtlMs)) {
+              continue;
+            }
+
+            cfg.lastMessageReceivedAt = new Date().toISOString();
+            const reply = buildBotReplyWithButtons({
+              platform: 'rubika',
+              cfg,
+              senderId: parsed.senderId || parsed.chatId,
+              chatId: parsed.chatId,
+              rawText: parsed.rawText,
+              isCallback: parsed.isCallback,
+              malformedCallback: parsed.malformedCallback,
+              catalog: this.getCatalog(),
+              contact: this.getContact(),
+              adTemplates: this.getAdTemplates?.(),
+              adContactCtx: this.getAdContact?.(),
+            });
+            try {
+              await sendRubikaReplyWithButtons(token, parsed.chatId, reply.text, signal, reply.buttons);
+              cfg.lastMessageRepliedAt = new Date().toISOString();
+              handledAny = true;
+            } catch (replyErr) {
+              const rErr =
+                replyErr instanceof RubikaRequestError
+                  ? replyErr
+                  : new RubikaRequestError(
+                      sanitizeBotTokenError(
+                        replyErr instanceof Error ? replyErr.message : String(replyErr),
+                        token,
+                      ),
+                      'network',
+                    );
+              if (rErr.errorKind === 'auth' || rErr.errorKind === 'network' || rErr.errorKind === 'timeout') {
+                throw rErr;
+              }
+              lastReplyError = rErr.message;
+              console.error(
+                `[Rubika] Per-update API reply failure chat=${parsed.chatId} cmd=${reply.command}: ${rErr.message}`,
+              );
+            }
+          }
+
           if (data.next_offset_id) {
             cfg.updateOffset = String(data.next_offset_id);
           }
-          const updates = Array.isArray(data.updates) ? data.updates : [];
-          for (const upd of updates) {
-            if (!upd || typeof upd !== 'object') continue;
-            const parsed = parseRubikaIncomingUpdate(upd);
-            if (parsed.chatId && parsed.rawText) {
-              cfg.lastMessageReceivedAt = new Date().toISOString();
-              const replyText = buildBotReplyPayload({
-                platform: 'rubika',
-                cfg,
-                senderId: parsed.senderId || parsed.chatId,
-                rawText: parsed.rawText,
-                catalog: this.getCatalog(),
-                contact: this.getContact(),
-              });
-              await sendRubikaReplyWithButtons(token, parsed.chatId, replyText, signal);
-              cfg.lastMessageRepliedAt = new Date().toISOString();
-            }
+          if (lastReplyError) {
+            cfg.lastErrorAt = new Date().toISOString();
+            cfg.lastErrorMessage = lastReplyError;
+            cfg.lastReport = `خطا در ارسال پاسخ یا دکمه های روبیکا: ${lastReplyError}`;
+          } else if (handledAny) {
+            cfg.lastReport = `آخرین پیام یا کلیک روبیکا پاسخ داده شد (${cfg.botUsername || 'rubika'}).`;
           }
           this.persist();
         } catch (err) {
@@ -1146,12 +3290,16 @@ export class ExpressBotPollingManager {
           cfg.lastReport = errText;
           this.persist();
           if (isPermanentBotAuthError(errText)) break;
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          backoffMs = Math.min(45_000, backoffMs * 2);
+          continue;
         }
         await new Promise((resolve) => setTimeout(resolve, envCfg.pollingIntervalMs));
       }
     } finally {
       clearInterval(heartbeatTimer);
       cfg.pollingActive = false;
+      releaseExpressPollerOwnership('rubika', token, this.instanceId);
       if (this.controllers.get('rubika')?.signal === signal) {
         this.controllers.delete('rubika');
       }

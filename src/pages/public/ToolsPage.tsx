@@ -3,9 +3,13 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Calculator, GitCompareArrows, Percent, Wrench } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
+import { EmptyState } from '../../components/ui/StateViews';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
+import { cn } from '../../lib/utils';
 
 const TOOLS_LIST = [
   {
+    sectionKey: 'feature_tools_calculator',
     to: '/tools/calculator',
     title: 'ماشین حساب معاملات',
     description:
@@ -14,6 +18,7 @@ const TOOLS_LIST = [
     cta: 'باز کردن ماشین حساب',
   },
   {
+    sectionKey: 'feature_tools_commission',
     to: '/tools/commission',
     title: 'محاسبه گر کمیسیون املاک',
     description:
@@ -22,6 +27,7 @@ const TOOLS_LIST = [
     cta: 'محاسبه کمیسیون',
   },
   {
+    sectionKey: 'nav_compare',
     to: '/compare',
     title: 'مقایسه همزمان املاک',
     description:
@@ -32,6 +38,9 @@ const TOOLS_LIST = [
 ];
 
 export function ToolsPage() {
+  const { isVisibleAnyDevice, getResponsiveVisibilityClass } = useSiteExperience();
+  const visibleTools = TOOLS_LIST.filter((tool) => isVisibleAnyDevice(tool.sectionKey));
+
   return (
     <PublicLayout>
       <SeoHead
@@ -55,35 +64,45 @@ export function ToolsPage() {
       </div>
 
       <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-          {TOOLS_LIST.map((tool) => {
-            const Icon = tool.icon;
-            return (
-              <Link
-                key={tool.to}
-                to={tool.to}
-                className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-all hover:-translate-y-0.5 hover:border-[#C59B27] hover:shadow-md dark:border-slate-800 dark:bg-[#0B172A]"
-              >
-                <div>
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#D4AF37] transition-colors group-hover:bg-[#C59B27] group-hover:text-[#060F1D]">
-                    <Icon className="h-6 w-6" />
+        {visibleTools.length === 0 ? (
+          <EmptyState
+            title="در حال حاضر کارتی در این بخش نمایش داده نمی شود"
+            description="نمایش ابزارهای این بخش از تنظیمات پنل مدیریت قابل مدیریت است."
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+            {visibleTools.map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <Link
+                  key={tool.to}
+                  to={tool.to}
+                  className={cn(
+                    'group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 transition-all hover:-translate-y-0.5 hover:border-[#C59B27] hover:shadow-md dark:border-slate-800 dark:bg-[#0B172A]',
+                    getResponsiveVisibilityClass(tool.sectionKey)
+                  )}
+                >
+                  <div>
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#D4AF37] transition-colors group-hover:bg-[#C59B27] group-hover:text-[#060F1D]">
+                      <Icon className="h-6 w-6" />
+                    </div>
+                    <h2 className="mt-4 text-lg font-bold text-[#0B1F3A] dark:text-white">
+                      {tool.title}
+                    </h2>
+                    <p className="mt-2 text-sm leading-7 text-slate-600 dark:text-slate-400">
+                      {tool.description}
+                    </p>
                   </div>
-                  <h2 className="mt-4 text-lg font-bold text-[#0B1F3A] dark:text-white">
-                    {tool.title}
-                  </h2>
-                  <p className="mt-2 text-sm leading-7 text-slate-600 dark:text-slate-400">
-                    {tool.description}
-                  </p>
-                </div>
 
-                <div className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#C59B27]">
-                  <span>{tool.cta}</span>
-                  <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
+                  <div className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#C59B27]">
+                    <span>{tool.cta}</span>
+                    <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </div>
     </PublicLayout>
   );

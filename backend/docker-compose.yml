@@ -48,6 +48,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     depends_on:
       db:
         condition: service_healthy
@@ -80,6 +83,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: celery -A config worker -l info --concurrency=2
     depends_on:
       db:
@@ -104,6 +110,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     depends_on:
       db:
@@ -145,6 +154,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: python manage.py run_telegram_bot
     depends_on:
       db:

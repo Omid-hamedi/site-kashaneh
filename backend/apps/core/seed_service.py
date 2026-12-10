@@ -118,6 +118,30 @@ BASE_DYNAMIC_FIELDS: tuple[DynamicFieldSeedSpec, ...] = (
         is_filterable=False,
         sort_order=11,
     ),
+    DynamicFieldSeedSpec(
+        key="car_accessible_alley",
+        label_fa="کوچه ماشین رو",
+        field_type="boolean",
+        categories=("courtyard",),
+        is_filterable=True,
+        sort_order=12,
+    ),
+    DynamicFieldSeedSpec(
+        key="habitable",
+        label_fa="وضعیت سکونت",
+        field_type="boolean",
+        categories=("courtyard",),
+        is_filterable=True,
+        sort_order=13,
+    ),
+    DynamicFieldSeedSpec(
+        key="utilities",
+        label_fa="انشعابات",
+        field_type="text",
+        categories=("shop", "courtyard", "villa_garden", "industrial", "land"),
+        is_filterable=False,
+        sort_order=14,
+    ),
 )
 
 BOT_DEFAULT_COMMANDS: list[dict[str, object]] = [

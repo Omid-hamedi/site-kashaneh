@@ -7,12 +7,20 @@ import urllib.error
 import urllib.request
 from datetime import timedelta
 
+from typing import Any, Callable
+
 from django.conf import settings as django_settings
 from django.utils import timezone
 
 from apps.core.constants import DEFAULT_PROVINCE
 from apps.properties.models import Property
 from config.central_config import load_central_config
+from .ad_templates_services import serialize_chatbot_ad_draft
+from .chatbot_ad_tools import (
+    CHATBOT_AD_TOOL_DECLARATIONS,
+    build_django_chatbot_ad_prompt_section,
+    execute_django_chatbot_ad_tool,
+)
 
 from .chatbot_validators import (
     ChatbotValidationError,
@@ -154,13 +162,15 @@ def _call_gemini_generate_content(
     user_message: str,
     max_tokens: int,
     timeout_seconds: int = 20,
-) -> tuple[str, int, int]:
+    tools: list[dict[str, Any]] | None = None,
+    tool_executor: Callable[[str, dict[str, Any]], tuple[dict[str, Any], Any]] | None = None,
+) -> tuple[str, int, int, Any]:
     base = (api_base_url or "https://generativelanguage.googleapis.com/v1beta").strip().rstrip("/")
     validate_chatbot_api_base_url(base, required=True)
     endpoint = f"{base}/models/{model_name}:generateContent"
     verify_resolved_host_not_private(endpoint)
 
-    contents = [
+    contents: list[dict[str, Any]] = [
         {
             "role": "model" if msg["role"] == "assistant" else "user",
             "parts": [{"text": msg["content"]}],
@@ -169,53 +179,78 @@ def _call_gemini_generate_content(
     ]
     contents.append({"role": "user", "parts": [{"text": user_message}]})
 
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": contents,
-        "generationConfig": {
-            "maxOutputTokens": max_tokens,
-            "temperature": 0.35,
-        },
-    }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-            "Accept": "application/json",
-            "User-Agent": "KashanehRealEstateBot/1.0",
-        },
-    )
+    total_tokens = 0
+    total_latency_ms = 0
+    produced_draft = None
 
-    started = time.monotonic()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            latency_ms = max(1, int((time.monotonic() - started) * 1000))
-    except urllib.error.HTTPError as exc:
-        detail = ""
+    for _round in range(5):
+        payload: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": contents,
+            "generationConfig": {
+                "maxOutputTokens": max_tokens,
+                "temperature": 0.35,
+            },
+        }
+        if tools:
+            payload["tools"] = [{"functionDeclarations": tools}]
+
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+                "Accept": "application/json",
+                "User-Agent": "KashanehRealEstateBot/1.0",
+            },
+        )
+
+        started = time.monotonic()
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            parsed_err = json.loads(err_body)
-            detail = str(parsed_err.get("error", {}).get("message") or err_body)
-        except Exception:
-            detail = str(exc)
-        safe_detail = sanitize_provider_error(detail, api_key)
-        raise RuntimeError(f"خطای سرویس جمینای (کد {exc.code}): {safe_detail}") from exc
-    except Exception as exc:
-        safe_detail = sanitize_provider_error(str(exc), api_key)
-        raise RuntimeError(f"خطا در ارتباط با سرویس جمینای: {safe_detail}") from exc
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                total_latency_ms += max(1, int((time.monotonic() - started) * 1000))
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                parsed_err = json.loads(err_body)
+                detail = str(parsed_err.get("error", {}).get("message") or err_body)
+            except Exception:
+                detail = str(exc)
+            safe_detail = sanitize_provider_error(detail, api_key)
+            raise RuntimeError(f"خطای سرویس جمینای (کد {exc.code}): {safe_detail}") from exc
+        except Exception as exc:
+            safe_detail = sanitize_provider_error(str(exc), api_key)
+            raise RuntimeError(f"خطا در ارتباط با سرویس جمینای: {safe_detail}") from exc
 
-    data = json.loads(raw)
-    candidates = data.get("candidates") or []
-    parts = ((candidates[0] if candidates else {}).get("content") or {}).get("parts") or []
-    content = "".join(str(p.get("text") or "") for p in parts).strip()
-    tokens = int((data.get("usageMetadata") or {}).get("totalTokenCount") or 0)
-    if not content:
-        raise RuntimeError("پاسخ خالی از سرویس جمینای دریافت شد.")
-    return content, tokens, latency_ms
+        data = json.loads(raw)
+        total_tokens += int((data.get("usageMetadata") or {}).get("totalTokenCount") or 0)
+        candidates = data.get("candidates") or []
+        parts = ((candidates[0] if candidates else {}).get("content") or {}).get("parts") or []
+        func_calls = [p["functionCall"] for p in parts if isinstance(p, dict) and isinstance(p.get("functionCall"), dict)]
+
+        if func_calls and tool_executor is not None:
+            contents.append({"role": "model", "parts": parts})
+            response_parts: list[dict[str, Any]] = []
+            for fc in func_calls:
+                fname = str(fc.get("name") or "")
+                fargs = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                tool_res, draft_obj = tool_executor(fname, fargs)
+                if draft_obj is not None:
+                    produced_draft = draft_obj
+                response_parts.append({"functionResponse": {"name": fname, "response": tool_res}})
+            contents.append({"role": "user", "parts": response_parts})
+            continue
+
+        content = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+        if not content:
+            raise RuntimeError("پاسخ خالی از سرویس جمینای دریافت شد.")
+        return content, total_tokens, max(1, total_latency_ms), produced_draft
+
+    raise RuntimeError("تعداد مراحل اجرای ابزار چت بات از حد مجاز فراتر رفت.")
 
 
 def _call_openai_compatible_chat(
@@ -223,72 +258,107 @@ def _call_openai_compatible_chat(
     api_base_url: str,
     api_key: str,
     model_name: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     max_tokens: int,
     timeout_seconds: int = 20,
-) -> tuple[str, int, int]:
-    """Execute outbound HTTPS chat completions call; returns (reply_text, tokens_used, latency_ms)."""
+    tools: list[dict[str, Any]] | None = None,
+    tool_executor: Callable[[str, dict[str, Any]], tuple[dict[str, Any], Any]] | None = None,
+) -> tuple[str, int, int, Any]:
+    """Execute outbound HTTPS chat completions call; returns (reply_text, tokens_used, latency_ms, draft)."""
     validated_base = validate_chatbot_api_base_url(api_base_url, required=True)
     endpoint = normalize_chat_completions_url(validated_base)
     verify_resolved_host_not_private(endpoint)
 
-    payload = {
-        "model": model_name,
-        "messages": messages,
-        "max_tokens": max_tokens,
-        "temperature": 0.4,
-    }
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        endpoint,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-            "Accept": "application/json",
-            "User-Agent": "KashanehRealEstateBot/1.0",
-        },
-    )
+    convo_msgs = list(messages)
+    total_tokens = 0
+    total_latency_ms = 0
+    produced_draft = None
 
-    started = time.monotonic()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            latency_ms = max(1, int((time.monotonic() - started) * 1000))
-    except urllib.error.HTTPError as exc:
-        latency_ms = max(1, int((time.monotonic() - started) * 1000))
-        detail = ""
+    for _round in range(5):
+        payload: dict[str, Any] = {
+            "model": model_name,
+            "messages": convo_msgs,
+            "max_tokens": max_tokens,
+            "temperature": 0.4,
+        }
+        if tools:
+            payload["tools"] = [
+                {"type": "function", "function": t} for t in tools
+            ]
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "application/json",
+                "User-Agent": "KashanehRealEstateBot/1.0",
+            },
+        )
+
+        started = time.monotonic()
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            parsed_err = json.loads(err_body)
-            detail = str(parsed_err.get("error", {}).get("message") or parsed_err.get("detail") or err_body)
-        except Exception:
-            detail = str(exc)
-        safe_detail = sanitize_provider_error(detail, api_key)
-        raise RuntimeError(f"خطای سرویس هوش مصنوعی (کد {exc.code}): {safe_detail}") from exc
-    except urllib.error.URLError as exc:
-        safe_detail = sanitize_provider_error(str(exc.reason), api_key)
-        raise RuntimeError(f"عدم امکان برقراری ارتباط با سرویس هوش مصنوعی: {safe_detail}") from exc
-    except Exception as exc:
-        safe_detail = sanitize_provider_error(str(exc), api_key)
-        raise RuntimeError(f"خطا در دریافت پاسخ از سرویس هوش مصنوعی: {safe_detail}") from exc
+            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                total_latency_ms += max(1, int((time.monotonic() - started) * 1000))
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                parsed_err = json.loads(err_body)
+                detail = str(parsed_err.get("error", {}).get("message") or parsed_err.get("detail") or err_body)
+            except Exception:
+                detail = str(exc)
+            safe_detail = sanitize_provider_error(detail, api_key)
+            raise RuntimeError(f"خطای سرویس هوش مصنوعی (کد {exc.code}): {safe_detail}") from exc
+        except urllib.error.URLError as exc:
+            safe_detail = sanitize_provider_error(str(exc.reason), api_key)
+            raise RuntimeError(f"عدم امکان برقراری ارتباط با سرویس هوش مصنوعی: {safe_detail}") from exc
+        except Exception as exc:
+            safe_detail = sanitize_provider_error(str(exc), api_key)
+            raise RuntimeError(f"خطا در دریافت پاسخ از سرویس هوش مصنوعی: {safe_detail}") from exc
 
-    try:
-        data = json.loads(raw)
-        choices = data.get("choices") or []
-        first = choices[0] if choices else {}
-        message_obj = first.get("message") or {}
+        try:
+            data = json.loads(raw)
+            choices = data.get("choices") or []
+            first = choices[0] if choices else {}
+            message_obj = first.get("message") or {}
+            usage = data.get("usage") or {}
+            total_tokens += int(usage.get("total_tokens") or 0)
+        except Exception as exc:
+            raise RuntimeError("فرمت پاسخ دریافتی از سرویس هوش مصنوعی قابل پردازش نیست.") from exc
+
+        tool_calls = message_obj.get("tool_calls") or []
+        if tool_calls and tool_executor is not None:
+            convo_msgs.append(message_obj)
+            for tc in tool_calls:
+                fn_obj = tc.get("function") or {}
+                fname = str(fn_obj.get("name") or "")
+                raw_args = fn_obj.get("arguments") or "{}"
+                try:
+                    parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                except Exception:
+                    parsed_args = {}
+                tool_res, draft_obj = tool_executor(fname, parsed_args)
+                if draft_obj is not None:
+                    produced_draft = draft_obj
+                convo_msgs.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(tc.get("id") or fname),
+                        "content": json.dumps(tool_res, ensure_ascii=False),
+                    }
+                )
+            continue
+
         content = str(message_obj.get("content") or "").strip()
-        usage = data.get("usage") or {}
-        tokens = int(usage.get("total_tokens") or 0)
-    except Exception as exc:
-        raise RuntimeError("فرمت پاسخ دریافتی از سرویس هوش مصنوعی قابل پردازش نیست.") from exc
+        if not content:
+            raise RuntimeError("پاسخ خالی از سرویس هوش مصنوعی دریافت شد.")
+        return content, total_tokens, max(1, total_latency_ms), produced_draft
 
-    if not content:
-        raise RuntimeError("پاسخ خالی از سرویس هوش مصنوعی دریافت شد.")
-
-    return content, tokens, latency_ms
+    raise RuntimeError("تعداد مراحل اجرای ابزار چت بات از حد مجاز فراتر رفت.")
 
 
 def _dispatch_provider_call(
@@ -302,7 +372,9 @@ def _dispatch_provider_call(
     user_message: str,
     max_tokens: int,
     timeout_seconds: int,
-) -> tuple[str, int, int]:
+    tools: list[dict[str, Any]] | None = None,
+    tool_executor: Callable[[str, dict[str, Any]], tuple[dict[str, Any], Any]] | None = None,
+) -> tuple[str, int, int, Any]:
     if provider == "gemini":
         return _call_gemini_generate_content(
             api_base_url=api_base_url,
@@ -313,6 +385,8 @@ def _dispatch_provider_call(
             user_message=user_message,
             max_tokens=max_tokens,
             timeout_seconds=timeout_seconds,
+            tools=tools,
+            tool_executor=tool_executor,
         )
     messages = [{"role": "system", "content": system_prompt}, *history_messages, {"role": "user", "content": user_message}]
     return _call_openai_compatible_chat(
@@ -322,6 +396,8 @@ def _dispatch_provider_call(
         messages=messages,
         max_tokens=max_tokens,
         timeout_seconds=timeout_seconds,
+        tools=tools,
+        tool_executor=tool_executor,
     )
 
 
@@ -345,7 +421,7 @@ def test_chatbot_connection(
     timeout_s = load_central_config().chatbot.timeout_seconds
     now = timezone.now()
     try:
-        reply, tokens, latency_ms = _dispatch_provider_call(
+        reply, tokens, latency_ms, _draft = _dispatch_provider_call(
             provider=cfg.provider,
             api_base_url=base_url,
             api_key=api_key,
@@ -474,11 +550,23 @@ def send_user_chat_message(
     history.reverse()
 
     history_payload = [{"role": msg.role, "content": msg.content} for msg in history]
-    full_system_prompt = _build_kashaneh_system_prompt(cfg.system_prompt)
+    ad_prompt_section = build_django_chatbot_ad_prompt_section(user_scope=user_scope, user_id=user_id)
+    full_system_prompt = f"{_build_kashaneh_system_prompt(cfg.system_prompt)}\n\n{ad_prompt_section}"
+
+    def _exec_tool(tool_name: str, tool_args: dict[str, Any]):
+        return execute_django_chatbot_ad_tool(
+            tool_name=tool_name,
+            args=tool_args,
+            user_scope=user_scope,
+            user_id=user_id,
+            actor_label=user_label,
+            conversation_id=conversation.id,
+            latest_user_message=clean_prompt,
+        )
 
     timeout_s = load_central_config().chatbot.timeout_seconds
     try:
-        reply_text, tokens_used, latency_ms = _dispatch_provider_call(
+        reply_text, tokens_used, latency_ms, produced_draft = _dispatch_provider_call(
             provider=cfg.provider,
             api_base_url=cfg.api_base_url,
             api_key=api_key,
@@ -488,6 +576,8 @@ def send_user_chat_message(
             user_message=clean_prompt,
             max_tokens=max(64, min(4096, cfg.max_tokens)),
             timeout_seconds=timeout_s,
+            tools=CHATBOT_AD_TOOL_DECLARATIONS,
+            tool_executor=_exec_tool,
         )
     except (ChatbotValidationError, RuntimeError) as exc:
         err_msg = sanitize_provider_error(str(exc), api_key)
@@ -519,6 +609,8 @@ def send_user_chat_message(
         model_name=cfg.model_name,
         tokens_used=tokens_used,
     )
+    if produced_draft is not None:
+        setattr(bot_msg, "_produced_ad_draft", serialize_chatbot_ad_draft(produced_draft))
     now = timezone.now()
     conversation.last_message_at = now
     if conversation.title == "گفتگوی جدید" and clean_prompt:

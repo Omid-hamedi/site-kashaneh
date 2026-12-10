@@ -101,6 +101,7 @@
 - BOT_LONG_POLL_TIMEOUT_SECONDS: زمان انتظار هر درخواست Long Polling تلگرام `getUpdates` (پیش فرض ۲۵ ثانیه).
 - BOT_HEARTBEAT_TTL_SECONDS: حداکثر سن مجاز Heartbeat برای تایید وضعیت واقعی `متصل` (پیش فرض ۶۰ ثانیه).
 - BOT_HEARTBEAT_INTERVAL_SECONDS: فاصله زمانی ثبت Heartbeat توسط سرویس های `telegram_bot` و `rubika_bot` (پیش فرض ۱۵ ثانیه).
+- BOT_POLLER_OWNER: کنترل مالکیت Polling بین کارگرهای Django و Express در محیط یکپارچه (`auto`، `django`، `express` یا `disabled`؛ پیش فرض `auto` با قفل همکاری مبتنی بر توکن).
 - سرویس های مستقل داکر: `telegram_bot` (`python manage.py run_telegram_bot`) و `rubika_bot` (`python manage.py run_rubika_bot`) با سیاست `restart: unless-stopped` و قفل یکتا برای جلوگیری از اجرای همزمان چند Poller.
 
 ۱۱. کمیسیون، حذف زمان بندی شده و بکاپ رمزنگاری شده
@@ -121,4 +122,16 @@
 - AI_CHATBOT_API_KEY: کلید API سرویس هوش مصنوعی (در دیتابیس به صورت رمزنگاری شده نگهداری و در پنل ماسک می شود و هرگز به فرانت اند ارسال نمی شود).
 - AI_CHATBOT_MODEL: نام مدل پیش فرض هوش مصنوعی (مثلا `gpt-4o-mini`).
 - AI_CHATBOT_TIMEOUT_SECONDS: حداکثر زمان انتظار ارتباط سمت سرور با سرویس هوش مصنوعی (ثانیه).
+
+۱۳. مدیریت مرکزی پروکسی تلگرام و استقرار روی VPS داخل ایران (فاز ۱)
+--------------------------------------------------------------------------------
+- TELEGRAM_PROXY_ENABLED: فعال یا غیرفعال بودن پروکسی تلگرام به عنوان پیش فرض محیطی (`false` / `true`). تغییر و فعال سازی از پنل مدیریت بدون ری استارت کانتینر اعمال می شود و بر تنظیم محیطی اولویت زنده دارد.
+- TELEGRAM_PROXY_URL: نشانی پروکسی پیش فرض پشتیبان (مثال: `socks5h://user:pass@proxy-host:1080` یا `http://1.2.3.4:8080`). در حالت عادی مدیریت چند پروکسی از پنل مدیریت (`/admin/external-connections`) انجام می شود.
+- TELEGRAM_PROXY_AUTO_FAILOVER: فعال سازی تغییر مسیر خودکار بین پروکسی های سالم هنگام خطای شبکه یا پروکسی (پیش فرض `true`).
+- TELEGRAM_PROXY_FALLBACK_DIRECT: بازگشت اضطراری به اتصال مستقیم در صورت خرابی همه پروکسی ها (پیش فرض `false`).
+- TELEGRAM_PROXY_TIMEOUT_SECONDS: سقف زمان انتظار اتصال و پاسخ از طریق پروکسی تلگرام به ثانیه (پیش فرض `12`).
+- TELEGRAM_PROXY_ALLOW_LOCALHOST: در حالت پیش فرض `false` است تا سرور در برابر SSRF به `127.0.0.1` و سرویس های داخلی مسدود باشد. فقط اگر روی VPS داخل ایران از تونل محلی SSH/Xray/Sing-box روی پورت لوکال سرور استفاده می کنید، این مقدار را صراحتا `true` قرار دهید.
+- نکته مهم پروتکل ها: ربات تلگرام پروژه از Telegram Bot API روی HTTPS استفاده می کند؛ بنابراین پروتکل های `SOCKS5h` (پیشنهادی برای جلوگیری از نشت و محدودیت DNS)، `SOCKS5`، `HTTP` و `HTTPS` پشتیبانی می شوند؛ اما `MTProto` (مخصوص کلاینت MTProto تلگرام) در سطح HTTP Bot API قابل استفاده نیست.
+- ایزولاسیون Docker و سرویس های دیگر: متغیر `NO_PROXY` در سرویس های Docker شامل `localhost,127.0.0.1,db,redis,web,frontend,nginx,botapi.rubika.ir,api.neshan.org` است و پروکسی تلگرام تنها روی ترافیک تلگرام اعمال می شود؛ بنابراین ارتباط PostgreSQL، Redis، Rubika، نقشه نشان و چت بات هرگز از پروکسی تلگرام عبور نمی کند.
+- تغییر پروکسی بدون Rebuild: پس از افزودن، تست و فعال سازی پروکسی در پنل مدیریت (`/admin/external-connections`)، سرویس Polling تلگرام و Celery Worker در درخواست بعدی به صورت آنی از پروکسی فعال جدید استفاده می کنند و نیاز به بازسازی ایمیج Docker یا تغییر کد نیست.
 

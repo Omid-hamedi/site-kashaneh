@@ -539,4 +539,120 @@
 - `GET, PUT, PATCH, DELETE /api/v1/admin/chatbot/suggested-questions/<uuid:question_id>/`: ویرایش یا حذف سوال پیشنهادی.
 - `POST /api/v1/media/upload/`: بارگذاری فایل رسانه ای برای درخواست ثبت آگهی کاربران.
 - `PATCH /api/v1/admin/media/<uuid:media_id>/metadata/`: بروزرسانی عنوان و متن جایگزین فایل رسانه ای.
+
 ================================================================================
+بخش ۱۵: مدیریت مرکزی ارتباطات خارجی و پروکسی تلگرام (فاز ۱ - اختصاصی تلگرام)
+================================================================================
+
+1) GET `/api/v1/admin/external-connections/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")` (`super_admin` یا مدیر دارای مجوز `bots` یا `settings`)
+- خروجی (200 OK): فهرست رجیستری سرویس های خارجی (`services` شامل `telegram`, `ai_providers`, `neshan`, `other_messengers`, `external_apis`)، سیاست مسیریابی تلگرام (`telegram_config`)، فهرست پروکسی های ثبت شده با رمز ماسک شده (`telegram_proxies`)، ماتریس پروتکل های پشتیبانی شده (`protocols`)، توضیح فنی عدم پشتیبانی MTProto در Bot API (`mtproto_support`) و آخرین رویدادها و تغییر مسیرهای Failover (`recent_events`).
+
+2) PATCH, PUT `/api/v1/admin/external-connections/telegram/config/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- ورودی: `{"proxy_enabled": true, "auto_failover_enabled": true, "fallback_to_direct": false, "max_failover_attempts": 2, "cooldown_seconds": 90, "active_proxy_id": "optional_uuid_or_null"}`
+- رفتار: اعمال زنده سیاست مسیریابی بدون نیاز به ری استارت کانتینرها. هنگام فعال سازی `proxy_enabled=true` یا انتخاب `active_proxy_id` تست زنده اتصال اجباری است.
+
+3) GET, POST `/api/v1/admin/external-connections/telegram/proxies/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- رفتار `POST`: اعتبارسنجی پروتکل (`socks5h`, `socks5`, `http`, `https` — رد صریح `mtproto`)، مسدودسازی آدرس های داخلی و متادیتا در برابر SSRF، رمزنگاری رمز عبور در دیتابیس و ثبت پروکسی. اگر `activate_after_test=true` باشد ابتدا تست زنده اجرا می شود.
+
+4) POST `/api/v1/admin/external-connections/telegram/proxies/test-draft/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- رفتار: تست زنده اتصال پیش از ذخیره از طریق پروکسی به Telegram API (`getMe`) و بازگشت تاخیر (`latency_ms`) یا پیام خطای ایمن شده.
+
+5) GET, PATCH, PUT, DELETE `/api/v1/admin/external-connections/telegram/proxies/<uuid:proxy_id>/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- رفتار: مشاهده، ویرایش (بدون بازگشت یا افشای رمز ذخیره شده و با گزینه `clear_credentials`) یا حذف پروکسی.
+
+6) POST `/api/v1/admin/external-connections/telegram/proxies/<uuid:proxy_id>/test/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- رفتار: اجرای تست سلامت زنده روی پروکسی ذخیره شده و بروزرسانی `health_status`، `last_latency_ms` و `last_checked_at`.
+
+7) POST `/api/v1/admin/external-connections/telegram/proxies/<uuid:proxy_id>/activate/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- رفتار: تست زنده اجباری پیش از فعال سازی و انتقال آنی ترافیک ربات تلگرام (Polling، ارسال پاسخ، انتشار و حذف پست و بررسی وضعیت) به پروکسی تایید شده بدون تغییر مسیر روبیکا، نشان یا چت بات.
+
+8) POST `/api/v1/admin/external-connections/telegram/health-check/`
+- دسترسی: `HasAdminPermission.for_keys("bots", "settings")`
+- رفتار: بررسی سلامت پروکسی های فعال و در صورت خرابی پروکسی اصلی، اجرای Failover کنترل شده به بالاترین اولویت سالم (خارج از دوره Cooldown).
+
+================================================================================
+بخش ۱۶: سیستم مدیریت پیام ها، اطلاعیه ها و پنهان سازی بخش های رابط کاربری
+================================================================================
+
+1) GET `/api/v1/messages/active/`
+- دسترسی: `AllowAny` (تفکیک دقیق هویت با Admin JWT، Customer JWT یا توکن ایزوله مهمان `kashaneh_guest_vid` / هدر `X-Kashaneh-Viewer-Id`)
+- Query Params: `?page=<target_page_key>` (مانند `home`, `properties`, `admin_all`)
+- رفتار: برگرداندن پیام های فعال، داخل بازه زمانی و متناسب با صفحه و مخاطب، مرتب شده بر اساس `priority` نزولی، با حذف پیام هایی که صرفا توسط همین کاربر یا مهمان در نسخه فعلی (`dismiss_forever`) بسته شده اند.
+
+2) POST `/api/v1/messages/<uuid:message_id>/view/`
+- دسترسی: `AllowAny`
+- رفتار: ثبت یکبار بازدید به ازای هر نسخه برای کاربر یا مهمان و افزایش شمارنده `view_count`.
+
+3) POST `/api/v1/messages/<uuid:message_id>/dismiss/`
+- دسترسی: `AllowAny`
+- رفتار: ثبت بستن پیام به صورت ایزوله برای همین کاربر یا مهمان. اگر `behavior_mode` برابر `dismiss_forever` باشد، `dismissed_version` ثبت می شود تا فقط در نسخه فعلی پنهان بماند؛ اگر `reshow_next_visit` باشد، صرفا لاگ بستن ثبت می شود و کاربر در بازدید یا ورود بعدی مجددا پیام را می بیند. بستن پیام برای یک کاربر هرگز بر سایر کاربران یا مهمان ها تاثیر نمی گذارد.
+
+4) GET, POST `/api/v1/admin/messages/`
+- دسترسی: `HasAdminPermission.for_keys("messages")`
+- رفتار: دریافت فهرست کامل پیام ها همراه با کاتالوگ صفحات و انواع پیام (با فیلتر `search`, `message_type`, `display_mode`, `publish_status`) یا ایجاد پیام جدید با اعتبارسنجی لینک امن CTA و تاریخ انتشار.
+
+5) GET, PATCH, PUT, DELETE `/api/v1/admin/messages/<uuid:message_id>/`
+- دسترسی: `HasAdminPermission.for_keys("messages")`
+- رفتار: مشاهده، ویرایش، تغییر وضعیت فعال/غیرفعال یا حذف پیام اطلاع رسانی همراه با ثبت در لاگ ممیزی.
+
+6) POST `/api/v1/admin/messages/<uuid:message_id>/republish/`
+- دسترسی: `HasAdminPermission.for_keys("messages")`
+- رفتار: افزایش شماره نسخه (`version += 1`) و فعال سازی مجدد پیام تا حتی کاربرانی که نسخه قبلی را بسته بودند نسخه جدید را مشاهده کنند.
+
+7) GET `/api/v1/visibility/`
+- دسترسی: `AllowAny`
+- رفتار: دریافت نقشه قوانین نمایش دسکتاپ و موبایل برای بخش های رابط کاربری همراه با اعمال وراثت سلسله مراتب والد-فرزند و حفاظت کامل بخش های مدیر اصلی.
+
+8) GET, PATCH `/api/v1/admin/visibility/`
+- دسترسی: `HasAdminPermission.for_keys("visibility")`
+- رفتار: دریافت فهرست قوانین نمایش با فیلترهای جستجو، دسته بندی و وضعیت پنهان/نمایش یا بروزرسانی دسته ای `desktop_visible` و `mobile_visible` بدون حذف هیچ داده یا تضعیف امنیت APIها.
+
+9) PATCH, PUT `/api/v1/admin/visibility/<str:section_key>/`
+- دسترسی: `HasAdminPermission.for_keys("visibility")`
+- رفتار: تغییر وضعیت نمایش دسکتاپ و موبایل برای یک بخش مشخص (بخش محافظت شده `admin_visibility` همیشه برای جلوگیری از قفل شدن مدیر اصلی فعال می ماند).
+
+10) POST `/api/v1/admin/visibility/reset/`
+- دسترسی: `HasAdminPermission.for_keys("visibility")`
+- ورودی اختیاری: `{"section_key": "..."}` (در صورت نبود، بازگردانی سراسری همه بخش ها به حالت پیش فرض).
+
+================================================================================
+بخش ۱۷: سیستم متمرکز قالب آگهی ملک و پیش نویس آگهی چت بات
+================================================================================
+
+1) GET, POST `/api/v1/admin/ad-templates/`
+- دسترسی: `GET`: `HasAdminPermission.for_keys("ad_templates", "bots")` | `POST`: `HasAdminPermission.for_keys("ad_templates")`
+- رفتار: دریافت فهرست کامل قالب های آگهی به همراه کاتالوگ فیلدهای قابل انتخاب (`field_catalog`) با قابلیت فیلتر `category`, `deal_type`, `active=true` و ایجاد قالب جدید با چیدمان دلخواه فیلدها و ثبت ممیزی.
+
+2) GET, PATCH, PUT, DELETE `/api/v1/admin/ad-templates/<uuid:template_id>/`
+- دسترسی: `HasAdminPermission.for_keys("ad_templates")`
+- رفتار: مشاهده، ویرایش مشخصات و فیلدهای قالب (ترتیب، برچسب، پیشوند، پسوند، متون بولی و فیلد ثابت) یا حذف قالب های غیر سیستمی (قالب های پایه سیستم قابل حذف نیستند و فقط ویرایش یا غیرفعال می شوند).
+
+3) POST `/api/v1/admin/ad-templates/<uuid:template_id>/set-default/`
+- دسترسی: `HasAdminPermission.for_keys("ad_templates")`
+- رفتار: تنظیم قالب انتخاب شده به عنوان قالب پیش فرض دسته بندی و نوع معامله متناظر.
+
+4) POST `/api/v1/admin/ad-templates/preview/`
+- دسترسی: `HasAdminPermission.for_keys("ad_templates", "bots", "properties")`
+- رفتار: پیش نمایش زنده رندر آگهی با ترکیب قالب، ملک واقعی یا داده نمونه (`property_id`, `template_id`, `template_override`, `include_price`, `sample_deal_type`) همراه با جلوگیری از نشت اطلاعات محرمانه و حذف خودکار فیلدهای نامتناسب با نوع معامله.
+
+5) GET `/api/v1/admin/ad-templates/history/`
+- دسترسی: `HasAdminPermission.for_keys("ad_templates")`
+- Query Params: `?template_id=<optional_uuid>&template_key=<optional_key>`
+- رفتار: دریافت تاریخچه تغییرات قالب های آگهی، ساخت و ویرایش پیش نویس ها و سوابق انتشار از پنل یا چت بات.
+
+6) PATCH `/api/v1/chatbot/ad-drafts/<uuid:draft_id>/`
+- دسترسی: `HasAdminPermission.for_keys("ad_templates", "properties", "bots")` (یا مالک مجاز پیش نویس در چت بات)
+- رفتار: ویرایش مستقیم متن پیش نویس آگهی تولید شده توسط دستیار هوشمند چت بات با اعمال بررسی عدم نشت اطلاعات محرمانه.
+
+7) POST `/api/v1/chatbot/ad-drafts/<uuid:draft_id>/publish/`
+- دسترسی: `HasAdminPermission.for_keys("bots")` به همراه الزامی بودن هر دو مجوز `bots` و `properties`
+- رفتار: انتشار آگهی نهایی در کانال تلگرام یا روبیکا منحصرا با تایید صریح کاربر (`confirm: true`) و ثبت کامل رویداد در تاریخچه انتشار و ممیزی قالب ها.
+================================================================================
+

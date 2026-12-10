@@ -3,6 +3,15 @@ from __future__ import annotations
 
 from django.urls import path
 
+from .ad_templates_views import (
+    AdminAdTemplateDetailView,
+    AdminAdTemplateHistoryView,
+    AdminAdTemplateListCreateView,
+    AdminAdTemplatePreviewView,
+    AdminAdTemplateSetDefaultView,
+    ChatbotAdDraftDetailView,
+    ChatbotAdDraftPublishView,
+)
 from .android_app_views import (
     AdminAndroidAppSettingsView,
     PublicAndroidAppInfoView,
@@ -22,6 +31,18 @@ from .chatbot_views import (
     ChatbotSendMessageView,
     ChatbotUserConfigView,
     PublicChatbotSuggestedQuestionsView,
+)
+from .messages_visibility_views import (
+    AdminMessageDetailView,
+    AdminMessageRepublishView,
+    AdminMessagesListCreateView,
+    AdminVisibilityDetailView,
+    AdminVisibilityListUpdateView,
+    AdminVisibilityResetView,
+    PublicActiveMessagesView,
+    PublicMessageDismissView,
+    PublicMessageViewTrackView,
+    PublicVisibilityRulesView,
 )
 from .settings_views import (
     AdminCentralConfigMaskedView,
@@ -150,5 +171,82 @@ urlpatterns = [
         "admin/chatbot/suggested-questions/<uuid:question_id>/",
         AdminChatbotSuggestedQuestionDetailView.as_view(),
         name="admin-chatbot-suggested-question-detail",
+    ),
+    path("messages/active/", PublicActiveMessagesView.as_view(), name="public-messages-active"),
+    path(
+        "messages/<uuid:message_id>/view/",
+        PublicMessageViewTrackView.as_view(),
+        name="public-message-view-track",
+    ),
+    path(
+        "messages/<uuid:message_id>/dismiss/",
+        PublicMessageDismissView.as_view(),
+        name="public-message-dismiss",
+    ),
+    path(
+        "admin/messages/",
+        AdminMessagesListCreateView.as_view(),
+        name="admin-messages-list-create",
+    ),
+    path(
+        "admin/messages/<uuid:message_id>/",
+        AdminMessageDetailView.as_view(),
+        name="admin-message-detail",
+    ),
+    path(
+        "admin/messages/<uuid:message_id>/republish/",
+        AdminMessageRepublishView.as_view(),
+        name="admin-message-republish",
+    ),
+    path("visibility/", PublicVisibilityRulesView.as_view(), name="public-visibility-rules"),
+    path(
+        "admin/visibility/",
+        AdminVisibilityListUpdateView.as_view(),
+        name="admin-visibility-list-update",
+    ),
+    path(
+        "admin/visibility/reset/",
+        AdminVisibilityResetView.as_view(),
+        name="admin-visibility-reset",
+    ),
+    path(
+        "admin/visibility/<str:section_key>/",
+        AdminVisibilityDetailView.as_view(),
+        name="admin-visibility-detail",
+    ),
+    path(
+        "admin/ad-templates/",
+        AdminAdTemplateListCreateView.as_view(),
+        name="admin-ad-templates-list-create",
+    ),
+    path(
+        "admin/ad-templates/preview/",
+        AdminAdTemplatePreviewView.as_view(),
+        name="admin-ad-templates-preview",
+    ),
+    path(
+        "admin/ad-templates/history/",
+        AdminAdTemplateHistoryView.as_view(),
+        name="admin-ad-templates-history",
+    ),
+    path(
+        "admin/ad-templates/<uuid:template_id>/",
+        AdminAdTemplateDetailView.as_view(),
+        name="admin-ad-template-detail",
+    ),
+    path(
+        "admin/ad-templates/<uuid:template_id>/set-default/",
+        AdminAdTemplateSetDefaultView.as_view(),
+        name="admin-ad-template-set-default",
+    ),
+    path(
+        "chatbot/ad-drafts/<uuid:draft_id>/",
+        ChatbotAdDraftDetailView.as_view(),
+        name="chatbot-ad-draft-detail",
+    ),
+    path(
+        "chatbot/ad-drafts/<uuid:draft_id>/publish/",
+        ChatbotAdDraftPublishView.as_view(),
+        name="chatbot-ad-draft-publish",
     ),
 ]

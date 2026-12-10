@@ -209,11 +209,17 @@ class ChatbotSendMessageView(APIView):
         except RuntimeError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
+        assistant_payload = _serialize_message(bot_msg)
+        produced_draft = getattr(bot_msg, "_produced_ad_draft", None)
+        if produced_draft is not None:
+            assistant_payload["ad_draft"] = produced_draft
+
         return Response(
             {
                 "conversation": _serialize_conversation(conv, include_messages=False),
                 "user_message": _serialize_message(user_msg),
-                "assistant_message": _serialize_message(bot_msg),
+                "assistant_message": assistant_payload,
+                "ad_draft": produced_draft,
             },
             status=status.HTTP_200_OK,
         )

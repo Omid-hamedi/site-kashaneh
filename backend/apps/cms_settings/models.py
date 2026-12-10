@@ -327,3 +327,204 @@ class AboutContactConfig(UUIDTimeStampedModel):
         db_table = "kashaneh_about_contact_configs"
 
 
+class AnnouncementMessage(UUIDTimeStampedModel):
+    """Manageable system announcements, tutorials, warnings, and site updates."""
+
+    class MessageType(models.TextChoices):
+        ANNOUNCEMENT = "announcement", "اطلاعیه"
+        TUTORIAL = "tutorial", "آموزش"
+        WARNING = "warning", "هشدار"
+        SITE_UPDATE = "site_update", "به روزرسانی سایت"
+
+    class DisplayMode(models.TextChoices):
+        TOP_BAR = "top_bar", "نوار اطلاع رسانی بالای صفحه"
+        INLINE_CARD = "inline_card", "کارت اطلاعیه داخل صفحه"
+        FLOATING_MODAL = "floating_modal", "پنجره شناور"
+        TUTORIAL_BOX = "tutorial_box", "پیام آموزشی"
+
+    class AppearanceTheme(models.TextChoices):
+        AUTO = "auto", "خودکار بر اساس نوع پیام"
+        NAVY = "navy", "آبی تیره کاشانه"
+        GOLD = "gold", "طلایی کاشانه"
+        EMERALD = "emerald", "سبز تایید"
+        AMBER = "amber", "کهربایی هشدار"
+        ROSE = "rose", "قرمز مهم"
+        SKY = "sky", "آبی آموزشی"
+
+    class Audience(models.TextChoices):
+        ALL = "all", "همه کاربران"
+        AUTHENTICATED = "authenticated", "فقط کاربران واردشده"
+        GUESTS = "guests", "فقط کاربران مهمان"
+        ADMINS = "admins", "مدیران پنل"
+
+    class BehaviorMode(models.TextChoices):
+        DISMISS_FOREVER = "dismiss_forever", "بستن دائمی برای کاربر تا انتشار نسخه جدید"
+        RESHOW_NEXT_VISIT = "reshow_next_visit", "نمایش مجدد در بازدیدهای بعدی"
+
+    title = models.CharField(max_length=180)
+    body = models.TextField()
+    message_type = models.CharField(
+        max_length=24, choices=MessageType.choices, default=MessageType.ANNOUNCEMENT, db_index=True
+    )
+    display_mode = models.CharField(
+        max_length=24, choices=DisplayMode.choices, default=DisplayMode.INLINE_CARD, db_index=True
+    )
+    appearance_theme = models.CharField(
+        max_length=24, choices=AppearanceTheme.choices, default=AppearanceTheme.AUTO
+    )
+    cta_label = models.CharField(max_length=80, blank=True)
+    cta_url = models.CharField(max_length=320, blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    starts_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    ends_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    priority = models.PositiveSmallIntegerField(default=10, db_index=True)
+    target_pages = models.JSONField(default=list, blank=True)
+    audience = models.CharField(
+        max_length=24, choices=Audience.choices, default=Audience.ALL, db_index=True
+    )
+    behavior_mode = models.CharField(
+        max_length=24, choices=BehaviorMode.choices, default=BehaviorMode.DISMISS_FOREVER
+    )
+    dismissible = models.BooleanField(default=True)
+    version = models.PositiveIntegerField(default=1)
+    view_count = models.PositiveIntegerField(default=0)
+    dismiss_count = models.PositiveIntegerField(default=0)
+    created_by_id = models.UUIDField(null=True, blank=True)
+    created_by_label = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_announcement_messages"
+        ordering = ["-priority", "-created_at"]
+
+
+class AnnouncementUserState(UUIDTimeStampedModel):
+    """Per-user and per-guest isolated dismissal & view state for announcements."""
+
+    message = models.ForeignKey(
+        AnnouncementMessage, on_delete=models.CASCADE, related_name="user_states"
+    )
+    actor_key = models.CharField(max_length=120, db_index=True)
+    dismissed_version = models.PositiveIntegerField(default=0)
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    last_viewed_version = models.PositiveIntegerField(default=0)
+    last_viewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_announcement_user_states"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["message", "actor_key"],
+                name="uniq_kashaneh_announcement_actor",
+            )
+        ]
+
+
+class UiVisibilityRule(UUIDTimeStampedModel):
+    """Database-backed per-device UI component visibility rules without deleting features or data."""
+
+    class Category(models.TextChoices):
+        NAV_MENU = "nav_menu", "منو و کشوی اصلی"
+        NAV_SUBMENU = "nav_submenu", "زیرمنو"
+        PUBLIC_PAGE = "public_page", "صفحه عمومی سایت"
+        HOMEPAGE_SECTION = "homepage_section", "بخش و کارت صفحه اصلی"
+        ACTION_BUTTON = "action_button", "دکمه و عملیات"
+        UI_ICON = "ui_icon", "آیکون و ابزارک"
+        OPTIONAL_FEATURE = "optional_feature", "قابلیت اختیاری"
+        ADMIN_SECTION = "admin_section", "بخش پنل مدیریت"
+
+    section_key = models.CharField(max_length=80, unique=True, db_index=True)
+    title = models.CharField(max_length=140)
+    category = models.CharField(
+        max_length=32, choices=Category.choices, default=Category.PUBLIC_PAGE, db_index=True
+    )
+    location_label = models.CharField(max_length=160)
+    parent_key = models.CharField(max_length=80, blank=True)
+    route_path = models.CharField(max_length=160, blank=True)
+    description = models.TextField(blank=True)
+    desktop_visible = models.BooleanField(default=True)
+    mobile_visible = models.BooleanField(default=True)
+    default_desktop_visible = models.BooleanField(default=True)
+    default_mobile_visible = models.BooleanField(default=True)
+    is_protected_for_primary_admin = models.BooleanField(default=False)
+    sort_order = models.PositiveSmallIntegerField(default=100, db_index=True)
+    updated_by_label = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_ui_visibility_rules"
+        ordering = ["sort_order", "section_key"]
+
+
+class AdTemplate(UUIDTimeStampedModel):
+    """Centralized property ad formatting template used across Admin panel, Bots, and AI Chatbot."""
+
+    key = models.CharField(max_length=80, unique=True, db_index=True)
+    name = models.CharField(max_length=160)
+    description = models.TextField(blank=True)
+    category_slug = models.CharField(max_length=40, blank=True, db_index=True)
+    deal_type = models.CharField(max_length=32, default="sale_presale", db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    is_default = models.BooleanField(default=False, db_index=True)
+    is_system_core = models.BooleanField(default=False)
+    header_text = models.CharField(max_length=240, blank=True)
+    footer_text = models.TextField(blank=True)
+    divider_text = models.CharField(max_length=64, default="------------------------")
+    include_contact_info = models.BooleanField(default=True)
+    include_social_links = models.BooleanField(default=True)
+    include_site_url = models.BooleanField(default=True)
+    fields_config = models.JSONField(default=list, blank=True)
+    sort_order = models.PositiveSmallIntegerField(default=100, db_index=True)
+    created_by_label = models.CharField(max_length=120, blank=True)
+    updated_by_label = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_ad_templates"
+        ordering = ["sort_order", "name"]
+
+
+class AdTemplateAuditLog(UUIDTimeStampedModel):
+    """Complete audit history for ad template changes and chatbot draft/publish operations."""
+
+    template = models.ForeignKey(
+        AdTemplate, on_delete=models.SET_NULL, null=True, blank=True, related_name="audit_logs"
+    )
+    template_key = models.CharField(max_length=80, blank=True, db_index=True)
+    template_name = models.CharField(max_length=160, blank=True)
+    action = models.CharField(max_length=40, db_index=True)
+    source = models.CharField(max_length=32, default="admin_panel", db_index=True)
+    actor_type = models.CharField(max_length=24, default="admin")
+    actor_label = models.CharField(max_length=120, blank=True)
+    details = models.TextField(blank=True)
+    before_snapshot = models.JSONField(default=dict, blank=True)
+    after_snapshot = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_ad_template_audit_logs"
+        ordering = ["-created_at"]
+
+
+class ChatbotAdDraft(UUIDTimeStampedModel):
+    """Interactive chatbot ad preview, revision, and explicit-confirm bot publish draft."""
+
+    conversation_id = models.UUIDField(null=True, blank=True, db_index=True)
+    user_scope = models.CharField(max_length=16, default="admin", db_index=True)
+    user_id = models.UUIDField(null=True, blank=True, db_index=True)
+    actor_label = models.CharField(max_length=120, blank=True)
+    template = models.ForeignKey(
+        AdTemplate, on_delete=models.SET_NULL, null=True, blank=True, related_name="chatbot_drafts"
+    )
+    template_key = models.CharField(max_length=80, blank=True)
+    template_name = models.CharField(max_length=160, blank=True)
+    property_id = models.UUIDField(null=True, blank=True, db_index=True)
+    property_code = models.CharField(max_length=40, blank=True)
+    category_slug = models.CharField(max_length=40, blank=True)
+    deal_type = models.CharField(max_length=32, blank=True)
+    input_payload = models.JSONField(default=dict, blank=True)
+    rendered_text = models.TextField()
+    edited_text = models.TextField(blank=True)
+    status = models.CharField(max_length=24, default="draft", db_index=True)
+    published_platforms = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_chatbot_ad_drafts"
+        ordering = ["-created_at"]
+

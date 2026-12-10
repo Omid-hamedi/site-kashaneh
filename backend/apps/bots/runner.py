@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
+import json
 import logging
 import os
 import signal
@@ -22,12 +24,16 @@ from config.env import env_str, is_placeholder_value
 
 from .adapters import (
     BotAdapterError,
+    BotApiError,
     BotAuthenticationError,
     BotConfigurationError,
     BotConflictError,
+    BotNetworkError,
     get_adapter_for_platform,
     sanitize_bot_error_message,
 )
+from apps.audit.models import AuditLog
+
 from .command_handler import handle_incoming_bot_event
 from .models import BotChannelConfig
 from .templates import CUSTOMER_BOT_MENU
@@ -35,23 +41,111 @@ from .templates import CUSTOMER_BOT_MENU
 logger = logging.getLogger(__name__)
 
 
+def resolve_bot_poller_owner_mode() -> str:
+    mode = env_str("BOT_POLLER_OWNER", "auto").strip().lower()
+    if mode in {"auto", "django", "express", "disabled"}:
+        return mode
+    return "auto"
+
+
+def _token_lease_path(platform: str, token_or_secret: str) -> Path | None:
+    clean = (token_or_secret or "").strip()
+    if not clean or is_placeholder_value(clean):
+        return None
+    digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"kashaneh_bot_owner_{platform}_{digest}.json"
+
+
 class BotInstanceLock:
     """
-    Single-instance distributed lock per platform.
-    Prefers Redis atomic lock (shared across containers) and falls back to fcntl file lock.
+    Single-instance distributed lock per platform + token-scoped coordination lease
+    so Django and Express never poll the same bot token simultaneously.
     """
 
-    def __init__(self, platform: str, instance_id: str, ttl_seconds: int = 90) -> None:
+    def __init__(
+        self,
+        platform: str,
+        instance_id: str,
+        ttl_seconds: int = 90,
+        token_or_secret: str = "",
+    ) -> None:
         self.platform = platform
         self.instance_id = instance_id
         self.ttl_seconds = max(30, ttl_seconds)
+        self.token_or_secret = token_or_secret
         self.redis_key = f"kashaneh:bot:poller_lock:{platform}"
         self._redis_client: Any = None
         self._file_handle: Any = None
         self._lock_path = Path(tempfile.gettempdir()) / f"kashaneh_bot_{platform}.lock"
+        self._lease_path = _token_lease_path(platform, token_or_secret)
         self.acquired = False
 
+    def _read_active_lease(self) -> dict[str, Any] | None:
+        if not self._lease_path or not self._lease_path.exists():
+            return None
+        try:
+            data = json.loads(self._lease_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None
+            updated_ms = float(data.get("updatedAtMs") or 0)
+            ttl_ms = float(data.get("ttlMs") or (self.ttl_seconds * 1000))
+            if updated_ms > 0 and (time.time() * 1000.0 - updated_ms) < ttl_ms:
+                return data
+        except Exception:
+            return None
+        return None
+
+    def _write_lease(self) -> None:
+        if not self._lease_path:
+            return
+        payload = {
+            "owner": "django",
+            "platform": self.platform,
+            "instanceId": self.instance_id,
+            "pid": os.getpid(),
+            "updatedAtMs": int(time.time() * 1000),
+            "ttlMs": int(self.ttl_seconds * 1000),
+        }
+        try:
+            tmp_path = self._lease_path.with_suffix(".tmp")
+            tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp_path, self._lease_path)
+        except Exception:
+            pass
+
+    def _remove_lease_if_owned(self) -> None:
+        if not self._lease_path or not self._lease_path.exists():
+            return
+        try:
+            data = json.loads(self._lease_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("instanceId") == self.instance_id:
+                self._lease_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def check_external_conflict(self) -> str:
+        owner_mode = resolve_bot_poller_owner_mode()
+        if owner_mode in {"express", "disabled"}:
+            return f"owner_mode={owner_mode}"
+        active = self._read_active_lease()
+        if (
+            active
+            and active.get("instanceId") != self.instance_id
+            and owner_mode == "auto"
+        ):
+            return f"external_owner={active.get('owner')}:{active.get('instanceId')}"
+        return ""
+
     def acquire(self) -> bool:
+        conflict = self.check_external_conflict()
+        if conflict:
+            logger.warning(
+                "Django poller skipping %s startup due to poller ownership guard (%s).",
+                self.platform,
+                conflict,
+            )
+            return False
+
         redis_url = env_str("REDIS_URL", "")
         if redis_url:
             try:
@@ -64,11 +158,13 @@ class BotInstanceLock:
                 if ok:
                     self._redis_client = client
                     self.acquired = True
+                    self._write_lease()
                     return True
                 holder = client.get(self.redis_key)
                 if holder and holder.decode("utf-8", errors="ignore") == self.instance_id:
                     self._redis_client = client
                     self.acquired = True
+                    self._write_lease()
                     return True
                 return False
             except Exception as exc:
@@ -84,6 +180,7 @@ class BotInstanceLock:
             self._file_handle.write(self.instance_id)
             self._file_handle.flush()
             self.acquired = True
+            self._write_lease()
             return True
         except OSError:
             if self._file_handle:
@@ -94,6 +191,7 @@ class BotInstanceLock:
     def renew(self) -> bool:
         if not self.acquired:
             return False
+        self._write_lease()
         if self._redis_client is not None:
             script = (
                 'if redis.call("get", KEYS[1]) == ARGV[1] then '
@@ -107,6 +205,7 @@ class BotInstanceLock:
         return True
 
     def release(self) -> None:
+        self._remove_lease_if_owned()
         if self._redis_client is not None:
             script = (
                 'if redis.call("get", KEYS[1]) == ARGV[1] then '
@@ -157,6 +256,9 @@ class BotPollingRunner:
         expired = [k for k, ts in self._seen_event_keys.items() if now_ts - ts > ttl_sec]
         for k in expired:
             self._seen_event_keys.pop(k, None)
+        if len(self._seen_event_keys) >= 2000:
+            oldest = min(self._seen_event_keys.items(), key=lambda x: x[1])[0]
+            self._seen_event_keys.pop(oldest, None)
         if event_key in self._seen_event_keys:
             return True
         self._seen_event_keys[event_key] = now_ts
@@ -315,8 +417,9 @@ class BotPollingRunner:
         cfg.last_error_message = ""
 
         handled_any = False
+        reply_errors: list[str] = []
         for ev in updates:
-            is_callback = ev.get("kind") == "callback_query"
+            is_callback = ev.get("kind") == "callback_query" or bool(ev.get("is_callback"))
             raw_dedup = str(ev.get("update_id") or ev.get("message_id") or "")
             dedup_id = f"{raw_dedup}:{ev.get('text') or ''}" if is_callback and raw_dedup else raw_dedup
             dedup_ttl = 2 if is_callback else 300
@@ -330,25 +433,78 @@ class BotPollingRunner:
                 adapter.answer_callback_query(cb_id)
 
             if not chat_id:
+                logger.warning("Skipping %s update without chat_id (update_id=%s)", self.platform, ev.get("update_id"))
                 continue
 
-            handled = handle_incoming_bot_event(platform=self.platform, event=ev)
-            adapter.send_reply(
-                chat_id=chat_id,
-                text=handled["reply_text"],
-                buttons=handled.get("buttons"),
-                reply_to_message_id=ev.get("message_id") or None,
-            )
-            cfg.last_message_replied_at = timezone.now()
-            handled_any = True
+            try:
+                handled = handle_incoming_bot_event(platform=self.platform, event=ev)
+                adapter.send_reply(
+                    chat_id=chat_id,
+                    text=handled["reply_text"],
+                    buttons=handled.get("buttons"),
+                    reply_to_message_id=ev.get("message_id") or None,
+                )
+                cfg.last_message_replied_at = timezone.now()
+                handled_any = True
+            except (BotAuthenticationError, BotNetworkError, BotConflictError):
+                raise
+            except BotApiError as api_exc:
+                err_msg = sanitize_bot_error_message(str(api_exc), central_platform.token_or_secret)
+                reply_errors.append(err_msg)
+                logger.error(
+                    "Reply send failed for %s chat=%s (command=%s): %s",
+                    self.platform,
+                    chat_id,
+                    ev.get("text") or "-",
+                    err_msg,
+                )
+                try:
+                    AuditLog.objects.create(
+                        level=AuditLog.Level.ERROR,
+                        module="bots",
+                        actor_type="system",
+                        actor_label=f"bot_runner:{self.platform}",
+                        action=f"خطا در ارسال پاسخ یا دکمه های ربات {self.platform}",
+                        details=err_msg,
+                    )
+                except Exception:
+                    pass
+            except Exception as exc:
+                err_msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+                reply_errors.append(err_msg)
+                logger.exception(
+                    "Unexpected error handling update for %s chat=%s: %s",
+                    self.platform,
+                    chat_id,
+                    err_msg,
+                )
 
         if next_offset:
             cfg.update_offset = next_offset
-        if handled_any:
-            cfg.last_report = f"آخرین پیام کاربر پاسخ داده شد ({cfg.bot_username or self.platform})."
-
-        cfg.save(
-            update_fields=[
+        if reply_errors:
+            last_err = reply_errors[-1]
+            cfg.last_error_at = timezone.now()
+            cfg.last_error_message = last_err
+            cfg.last_report = f"خطا در ارسال پاسخ یا منوی دکمه ای: {last_err}"
+            update_fields = [
+                "last_heartbeat_at",
+                "last_successful_api_at",
+                "polling_active",
+                "connection_status",
+                "last_error_at",
+                "last_error_message",
+                "last_message_received_at",
+                "last_message_replied_at",
+                "update_offset",
+                "last_report",
+                "updated_at",
+            ]
+        else:
+            if handled_any:
+                cfg.last_report = f"آخرین پیام کاربر پاسخ داده شد ({cfg.bot_username or self.platform})."
+            elif cfg.last_error_at or not cfg.last_report:
+                cfg.last_report = f"سرویس دریافت پیام فعال و متصل است ({cfg.bot_username or self.platform})."
+            update_fields = [
                 "last_heartbeat_at",
                 "last_successful_api_at",
                 "polling_active",
@@ -360,17 +516,20 @@ class BotPollingRunner:
                 "last_report",
                 "updated_at",
             ]
-        )
+
+        cfg.save(update_fields=update_fields)
         _ = central_platform
         return cfg
 
     def run_forever(self) -> int:
         self._install_signal_handlers()
         central_cfg = load_central_config()
+        central_platform = getattr(central_cfg, self.platform)
         lock = BotInstanceLock(
             self.platform,
             self.instance_id,
             ttl_seconds=max(90, central_cfg.bot_heartbeat_ttl_seconds + 30, central_cfg.bot_long_poll_timeout_seconds * 2 + 30),
+            token_or_secret=central_platform.token_or_secret,
         )
         if not lock.acquire():
             logger.warning(

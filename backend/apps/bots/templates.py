@@ -49,21 +49,6 @@ def assert_no_confidential_leak(
                 )
 
 
-def _format_price_lines(pricing: dict[str, Any]) -> str:
-    if not isinstance(pricing, dict):
-        return "قیمت: توافقی"
-    if pricing.get("price"):
-        line = f"قیمت کل: {pricing['price']:,} تومان"
-        if pricing.get("price_per_meter"):
-            line += f" (متری {pricing['price_per_meter']:,} تومان)"
-        return line
-    if pricing.get("deposit") and pricing.get("monthly_rent"):
-        return f"ودیعه: {pricing['deposit']:,} تومان | اجاره ماهانه: {pricing['monthly_rent']:,} تومان"
-    if pricing.get("deposit"):
-        return f"رهن کامل: {pricing['deposit']:,} تومان"
-    return "شرایط مالی: توافقی"
-
-
 def format_property_caption(
     *,
     platform: str,
@@ -71,42 +56,21 @@ def format_property_caption(
     include_price: bool = True,
     public_site_url: str = "",
     confidential_values: dict[str, Any] | None = None,
+    template_id: str | None = None,
+    template_key: str | None = None,
 ) -> str:
-    """Format strictly public property text tailored for Telegram or Rubika."""
-    code = str(property_data.get("code") or "")
-    title = str(property_data.get("title") or "")
-    category_title = str(property_data.get("category_title") or "")
-    deal_label = str(property_data.get("deal_type_label") or "")
-    city = str(property_data.get("city") or "تبریز")
-    district = str(property_data.get("district") or "")
-    loc_label = str(property_data.get("public_location_label") or "")
-    area = property_data.get("area") or property_data.get("land_area")
-    slug = str(property_data.get("slug") or code)
+    """Format strictly public property text via the single centralized Ad Template engine."""
+    from apps.cms_settings.ad_templates_services import render_property_with_central_template
 
-    location_str = f"{city}" + (f" - {district}" if district else "")
-    if loc_label and loc_label not in location_str:
-        location_str = f"{location_str} ({loc_label})"
-
-    lines = [
-        f"املاک کاشانه | کد {code}",
-        f"{title}",
-        f"دسته: {category_title} | معامله: {deal_label}",
-        f"محدوده: {location_str}",
-    ]
-    if area:
-        lines.append(f"متراژ: {area} متر مربع")
-    if include_price:
-        lines.append(_format_price_lines(property_data.get("pricing") or {}))
-
-    if public_site_url:
-        lines.append(f"مشاهده جزئیات: {public_site_url.rstrip('/')}/properties/{slug}")
-
-    if platform == "telegram":
-        header = "✨ " + lines[0]
-        body = "\n".join([header] + lines[1:])
-    else:
-        body = "\n".join(lines)
-
+    result = render_property_with_central_template(
+        property_data_or_model=property_data,
+        template_id=template_id,
+        template_key=template_key,
+        include_price=include_price,
+        public_site_url=public_site_url,
+        confidential_values=confidential_values,
+    )
+    body = str(result.get("rendered_text") or "").strip()
     assert_no_confidential_leak(rendered_text=body, confidential_values=confidential_values)
     return body
 

@@ -24,6 +24,7 @@ import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { SafeImage } from '../../components/ui/SafeImage';
 import { EmptyState, ErrorState, PropertyGridSkeleton } from '../../components/ui/StateViews';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { formatNumberFa } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
@@ -81,6 +82,7 @@ function selectCuratedFeatured(
 }
 
 export function HomePage() {
+  const { isVisibleAnyDevice, getResponsiveVisibilityClass } = useSiteExperience();
   const [homepage, setHomepage] = useState<HomepageConfig>(INITIAL_HOMEPAGE_CONFIG);
   const [regularProperties, setRegularProperties] = useState<Property[]>([]);
   const [featured, setFeatured] = useState<Property[]>([]);
@@ -220,7 +222,13 @@ export function HomePage() {
       />
 
       {/* Hero Visual Slider Section + Quick Search */}
-      <section className="relative overflow-hidden border-b border-slate-200 bg-[#0B1F3A] dark:border-slate-800">
+      {isVisibleAnyDevice('home_hero_section') && (
+      <section
+        className={cn(
+          'relative overflow-hidden border-b border-slate-200 bg-[#0B1F3A] dark:border-slate-800',
+          getResponsiveVisibilityClass('home_hero_section')
+        )}
+      >
         <div className="absolute inset-0">
           <SafeImage
             src={activeSlide.imageUrl}
@@ -248,15 +256,20 @@ export function HomePage() {
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
                 </Link>
-                <Link to="/submit-ad">
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    className="border-white/30 bg-white/10 text-white hover:bg-white/20 dark:border-white/30 dark:bg-white/10 dark:text-white"
+                {isVisibleAnyDevice('feature_submit_ad_cta') && (
+                  <Link
+                    to="/submit-ad"
+                    className={getResponsiveVisibilityClass('feature_submit_ad_cta')}
                   >
-                    ثبت آگهی ملک شما
-                  </Button>
-                </Link>
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      className="border-white/30 bg-white/10 text-white hover:bg-white/20 dark:border-white/30 dark:bg-white/10 dark:text-white"
+                    >
+                      ثبت آگهی ملک شما
+                    </Button>
+                  </Link>
+                )}
               </div>
             </div>
 
@@ -303,9 +316,16 @@ export function HomePage() {
           </div>
         </div>
       </section>
+      )}
 
       {/* Deal Quick Entry Cards */}
-      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      {isVisibleAnyDevice('home_deal_cards') && (
+      <section
+        className={cn(
+          'mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8',
+          getResponsiveVisibilityClass('home_deal_cards')
+        )}
+      >
         <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
           {DEAL_CARDS.map((card) => {
             const Icon = card.icon;
@@ -332,9 +352,17 @@ export function HomePage() {
           })}
         </div>
       </section>
+      )}
 
       {/* Position 1: Regular Published Properties Slider ("ملک ها") */}
-      <section aria-labelledby="homepage-properties-heading" className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      {isVisibleAnyDevice('home_regular_properties') && (
+      <section
+        aria-labelledby="homepage-properties-heading"
+        className={cn(
+          'mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8',
+          getResponsiveVisibilityClass('home_regular_properties')
+        )}
+      >
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2
@@ -401,9 +429,17 @@ export function HomePage() {
           </div>
         )}
       </section>
+      )}
 
       {/* Position 2: Property Categories + Selectable Featured Properties ("ملک ویژه") */}
-      <section aria-labelledby="homepage-categories-heading" className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      {isVisibleAnyDevice('home_categories_grid') && (
+      <section
+        aria-labelledby="homepage-categories-heading"
+        className={cn(
+          'mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8',
+          getResponsiveVisibilityClass('home_categories_grid')
+        )}
+      >
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2
@@ -446,6 +482,7 @@ export function HomePage() {
           })}
 
           {/* Selectable Featured Properties Card ("ملک ویژه") */}
+          {isVisibleAnyDevice('home_special_card') && (
           <button
             type="button"
             aria-expanded={showFeaturedSection}
@@ -455,7 +492,8 @@ export function HomePage() {
               'col-span-2 sm:col-span-3 lg:col-span-1 group flex cursor-pointer flex-col justify-between rounded-2xl border p-5 text-right transition-all hover:-translate-y-0.5',
               showFeaturedSection
                 ? 'border-[#C59B27] bg-[#0B1F3A] text-white shadow-sm dark:border-[#D4AF37] dark:bg-[#102542]'
-                : 'border-[#C59B27]/50 bg-white hover:border-[#C59B27] dark:border-[#C59B27]/40 dark:bg-[#0B172A]'
+                : 'border-[#C59B27]/50 bg-white hover:border-[#C59B27] dark:border-[#C59B27]/40 dark:bg-[#0B172A]',
+              getResponsiveVisibilityClass('home_special_card')
             )}
           >
             <div className="flex w-full items-center justify-between">
@@ -497,13 +535,17 @@ export function HomePage() {
               </p>
             </div>
           </button>
+          )}
         </div>
 
         {/* Selected Featured Properties Panel (Strictly isFeatured === true) */}
-        {showFeaturedSection && (
+        {isVisibleAnyDevice('home_special_card') && showFeaturedSection && (
           <div
             id="homepage-featured-panel"
-            className="mt-8 rounded-2xl border border-[#C59B27]/45 bg-white p-5 sm:p-6 dark:border-[#C59B27]/35 dark:bg-[#0B172A]"
+            className={cn(
+              'mt-8 rounded-2xl border border-[#C59B27]/45 bg-white p-5 sm:p-6 dark:border-[#C59B27]/35 dark:bg-[#0B172A]',
+              getResponsiveVisibilityClass('home_special_card')
+            )}
           >
             <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div>
@@ -583,10 +625,16 @@ export function HomePage() {
           </div>
         )}
       </section>
+      )}
 
       {/* Featured East Azerbaijan Locations (Data-driven) */}
-      {locations.length > 0 && (
-        <section className="border-y border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-[#081223]">
+      {isVisibleAnyDevice('home_locations_section') && locations.length > 0 && (
+        <section
+          className={cn(
+            'border-y border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-[#081223]',
+            getResponsiveVisibilityClass('home_locations_section')
+          )}
+        >
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="mb-8">
               <h2 className="text-2xl font-bold text-[#0B1F3A] dark:text-white">
@@ -633,7 +681,13 @@ export function HomePage() {
       )}
 
       {/* Latest Property Listings */}
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+      {isVisibleAnyDevice('home_latest_section') && (
+      <section
+        className={cn(
+          'mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8',
+          getResponsiveVisibilityClass('home_latest_section')
+        )}
+      >
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="text-2xl font-bold text-[#0B1F3A] dark:text-white">
@@ -661,9 +715,16 @@ export function HomePage() {
           </div>
         )}
       </section>
+      )}
 
       {/* About KASHANEH + Placeholder Stats */}
-      <section className="border-t border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-[#081223]">
+      {isVisibleAnyDevice('home_about_section') && (
+      <section
+        className={cn(
+          'border-t border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-[#081223]',
+          getResponsiveVisibilityClass('home_about_section')
+        )}
+      >
         <div className="mx-auto grid max-w-7xl grid-cols-1 items-stretch gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
           <div className="overflow-hidden rounded-2xl border border-slate-200 lg:col-span-6 dark:border-slate-800">
             <SafeImage
@@ -704,10 +765,16 @@ export function HomePage() {
           </div>
         </div>
       </section>
+      )}
 
       {/* Approved Customer Testimonials */}
-      {approvedTestimonials.length > 0 && (
-        <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+      {isVisibleAnyDevice('home_testimonials_section') && approvedTestimonials.length > 0 && (
+        <section
+          className={cn(
+            'mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8',
+            getResponsiveVisibilityClass('home_testimonials_section')
+          )}
+        >
           <div className="mb-8">
             <h2 className="text-2xl font-bold text-[#0B1F3A] dark:text-white">
               دیدگاه مشتریان و مالکان
@@ -743,7 +810,11 @@ export function HomePage() {
         </section>
       )}
 
-      <AndroidAppDownloadWidget />
+      {isVisibleAnyDevice('widget_android_download') && (
+        <div className={getResponsiveVisibilityClass('widget_android_download')}>
+          <AndroidAppDownloadWidget />
+        </div>
+      )}
     </PublicLayout>
   );
 }

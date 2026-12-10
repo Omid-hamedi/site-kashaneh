@@ -8,17 +8,85 @@ import path from 'node:path';
 import {
   type BotPlatform,
   type StoredBotRuntimeConfig,
+  type StoredExternalConnectionsState,
   type StoredPublicationJob,
+  type StoredTelegramProxyEndpoint,
+  type TelegramProxyContextAccessor,
   ExpressBotPollingManager,
+  ExpressProxyValidationError,
+  MTPROTO_COMPATIBILITY_INFO,
+  PROXY_PROTOCOL_CAPABILITIES,
+  activateExpressProxy,
   createInitialBotRuntimeConfigs,
+  createInitialExternalConnectionsState,
+  decryptProxyPassword,
+  encryptProxyPassword,
+  ensureExternalConnectionsState,
   evaluateExpressBotState,
   isPlaceholderBotToken,
+  isTelegramProxyLocalhostAllowed,
+  maskProxySecret,
+  maskProxyUsername,
+  probeTelegramProxyEndpoint,
   resolvePlatformEnvConfig,
+  runExpressProxyHealthCheck,
   sanitizeBotTokenError,
+  selectExpressFailoverCandidates,
   serializeBotConfigForAdmin,
+  testSavedExpressProxy,
+  validateProxyFields,
+  verifyProxyHostSsrf,
   verifyRubikaBotApi,
   verifyTelegramBotApi,
 } from './server-bots.ts';
+import {
+  APPEARANCE_THEME_CHOICES,
+  AUDIENCE_CHOICES,
+  BEHAVIOR_MODE_CHOICES,
+  DISPLAY_MODE_CHOICES,
+  MESSAGE_TYPE_CHOICES,
+  TARGET_PAGE_CATALOG,
+  VISIBILITY_CATEGORY_CHOICES,
+  type StoredAnnouncementMessage,
+  type StoredAnnouncementUserState,
+  type StoredUiVisibilityRule,
+  computeAnnouncementStatus,
+  ensureDefaultVisibilityRules,
+  filterActiveMessagesForViewer,
+  normalizeGuestToken,
+  parseCookiesHeader,
+  resolveEffectiveVisibilityMap,
+  serializeAnnouncement,
+  serializeVisibilityRule,
+  validateAnnouncementPayload,
+} from './server-cms-extras.ts';
+import {
+  AVAILABLE_AD_FIELD_CATALOG,
+  type StoredAdTemplate,
+  type StoredAdTemplateAuditLog,
+  type StoredChatbotAdDraft,
+  ConfidentialLeakDetectedError,
+  assertNoConfidentialLeak,
+  ensureDefaultAdTemplates,
+  extractContactContextFromStore,
+  normalizeAdTemplateInput,
+  renderAdWithTemplate,
+  resolveAdTemplate,
+  serializeAdTemplate,
+  serializeAdTemplateAudit,
+  serializeChatbotAdDraft,
+} from './server-ad-templates.ts';
+import {
+  type ChatbotActorContext,
+  GEMINI_CHATBOT_AD_TOOL_DECLARATIONS,
+  OPENAI_CHATBOT_AD_TOOLS,
+  buildChatbotAdSystemPromptSection,
+  canEditChatbotAdDraft,
+  canPublishBotsFromChatbot,
+  dispatchExpressBotTextPost,
+  executeChatbotAdToolCall,
+  recordAdTemplateAuditInStore,
+} from './server-chatbot-ads.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
@@ -75,6 +143,7 @@ interface StoredChatbotMessage {
   modelName: string;
   tokensUsed: number;
   createdAt: string;
+  adDraft?: ReturnType<typeof serializeChatbotAdDraft>;
 }
 
 interface StoredChatbotConversation {
@@ -192,6 +261,7 @@ interface StoredAboutContactConfig {
 interface CatalogSummaryItem {
   id?: string;
   code: string;
+  slug?: string;
   title: string;
   dealType: string;
   category: string;
@@ -202,7 +272,23 @@ interface CatalogSummaryItem {
   deposit: number;
   monthlyRent: number;
   area?: number;
+  landArea?: number;
   bedrooms?: number;
+  bathrooms?: number;
+  floor?: number;
+  totalFloors?: number;
+  yearBuilt?: number;
+  documentType?: string;
+  habitable?: boolean;
+  carAccessibleAlley?: boolean;
+  utilities?: string;
+  equipment?: string[];
+  features?: string[];
+  description?: string;
+  publicLocationLabel?: string;
+  hasElevator?: boolean;
+  hasParking?: boolean;
+  parkingCount?: number;
   status: string;
   isFeatured?: boolean;
   locationSelected?: boolean;
@@ -213,11 +299,14 @@ interface CatalogSummaryItem {
 export const ADMIN_PERMISSION_KEYS = [
   'overview',
   'properties',
+  'ad_templates',
   'saved_locations',
   'confidential',
   'coding',
   'reports',
   'content',
+  'messages',
+  'visibility',
   'bots',
   'chatbot',
   'requests',
@@ -333,6 +422,13 @@ interface PersistentStore {
   savedLocations: StoredSavedLocation[];
   botRuntime: Record<BotPlatform, StoredBotRuntimeConfig>;
   botPublicationJobs: StoredPublicationJob[];
+  externalConnections: StoredExternalConnectionsState;
+  announcements: StoredAnnouncementMessage[];
+  announcementStates: StoredAnnouncementUserState[];
+  uiVisibilityRules: StoredUiVisibilityRule[];
+  adTemplates: StoredAdTemplate[];
+  adTemplateAuditLogs: StoredAdTemplateAuditLog[];
+  chatbotAdDrafts: StoredChatbotAdDraft[];
 }
 
 function nowIso(): string {
@@ -668,6 +764,13 @@ function createInitialStore(): PersistentStore {
     savedLocations: [],
     botRuntime: createInitialBotRuntimeConfigs(created),
     botPublicationJobs: [],
+    externalConnections: createInitialExternalConnectionsState(created),
+    announcements: [],
+    announcementStates: [],
+    uiVisibilityRules: ensureDefaultVisibilityRules([], created),
+    adTemplates: ensureDefaultAdTemplates([], created),
+    adTemplateAuditLogs: [],
+    chatbotAdDrafts: [],
   };
 }
 
@@ -760,6 +863,13 @@ function loadStore(): PersistentStore {
         botPublicationJobs: Array.isArray(parsed.botPublicationJobs)
           ? parsed.botPublicationJobs
           : [],
+        externalConnections: ensureExternalConnectionsState(parsed.externalConnections, nowIso()),
+        announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+        announcementStates: Array.isArray(parsed.announcementStates) ? parsed.announcementStates : [],
+        uiVisibilityRules: ensureDefaultVisibilityRules(parsed.uiVisibilityRules, nowIso()),
+        adTemplates: ensureDefaultAdTemplates(parsed.adTemplates, nowIso()),
+        adTemplateAuditLogs: Array.isArray(parsed.adTemplateAuditLogs) ? parsed.adTemplateAuditLogs : [],
+        chatbotAdDrafts: Array.isArray(parsed.chatbotAdDrafts) ? parsed.chatbotAdDrafts : [],
       };
     }
   } catch {
@@ -863,7 +973,17 @@ async function runRealModelCompletion(
     apiKey?: string;
     modelName?: string;
   },
-): Promise<{ text: string; tokensUsed: number; modelUsed: string }> {
+  toolCtx?: {
+    actor: ChatbotActorContext;
+    conversationId: string;
+    proxyAccessor: TelegramProxyContextAccessor;
+  },
+): Promise<{
+  text: string;
+  tokensUsed: number;
+  modelUsed: string;
+  producedDraft?: StoredChatbotAdDraft;
+}> {
   const settings = store.chatbotSettings;
   const provider = override?.provider || settings.provider;
   const apiKey = override?.apiKey?.trim() || resolveEffectiveApiKey();
@@ -877,75 +997,178 @@ async function runRealModelCompletion(
     );
   }
 
+  const adSection =
+    !isHealthCheck && toolCtx
+      ? `\n\n${buildChatbotAdSystemPromptSection(store as unknown as Parameters<typeof buildChatbotAdSystemPromptSection>[0], toolCtx.actor)}`
+      : '';
   const systemInstruction = isHealthCheck
     ? 'شما دستیار هوشمند املاک کاشانه هستید. یک پاسخ بسیار کوتاه یک جمله ای برای تایید سلامت اتصال به زبان فارسی بدهید.'
-    : `${settings.systemPrompt || DEFAULT_KASHANEH_SYSTEM_PROMPT}\n\n${buildCatalogPromptBlock()}`;
+    : `${settings.systemPrompt || DEFAULT_KASHANEH_SYSTEM_PROMPT}\n\n${buildCatalogPromptBlock()}${adSection}`;
+
+  const contactCtx = extractContactContextFromStore(
+    {
+      siteSettings: store.siteSettings as unknown as Record<string, unknown>,
+      aboutContact: store.aboutContactConfig.contact as unknown as Record<string, unknown>,
+    },
+    (process.env.PUBLIC_SITE_URL || '').trim(),
+  );
 
   if (provider === 'gemini') {
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'kashaneh-aistudio-server' } },
     });
-    const contents = [
+    const contents: Array<Record<string, unknown>> = [
       ...history.slice(-10).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
       { role: 'user', parts: [{ text: userMessage }] },
     ];
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents,
-      config: {
-        systemInstruction,
-        maxOutputTokens: Math.max(150, Math.min(2400, Number(settings.maxTokens) || 900)),
-        temperature: 0.35,
-      },
-    });
-    const text = (response.text || '').trim();
-    if (!text) {
-      throw new Error('پاسخی از سرویس هوش مصنوعی دریافت نشد.');
+    let totalTokens = 0;
+    let producedDraft: StoredChatbotAdDraft | undefined;
+
+    for (let round = 0; round < 5; round += 1) {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: contents as unknown as string,
+        config: {
+          systemInstruction,
+          maxOutputTokens: Math.max(150, Math.min(2400, Number(settings.maxTokens) || 900)),
+          temperature: 0.35,
+          ...(!isHealthCheck && toolCtx
+            ? { tools: [{ functionDeclarations: GEMINI_CHATBOT_AD_TOOL_DECLARATIONS }] }
+            : {}),
+        },
+      });
+      totalTokens += Number(response.usageMetadata?.totalTokenCount || 0);
+      const candParts = response.candidates?.[0]?.content?.parts || [];
+      const fnCalls = response.functionCalls || [];
+
+      if (fnCalls.length > 0 && toolCtx && !isHealthCheck) {
+        contents.push({ role: 'model', parts: candParts });
+        const fnResponses: Array<Record<string, unknown>> = [];
+        for (const call of fnCalls) {
+          const toolName = String(call.name || '');
+          const args = (call.args && typeof call.args === 'object' ? call.args : {}) as Record<string, unknown>;
+          const execRes = await executeChatbotAdToolCall({
+            toolName,
+            args,
+            store: store as unknown as Parameters<typeof executeChatbotAdToolCall>[0]['store'],
+            actor: toolCtx.actor,
+            conversationId: toolCtx.conversationId,
+            latestUserMessage: userMessage,
+            contactCtx,
+            proxyAccessor: toolCtx.proxyAccessor,
+            persist: () => saveStore(),
+          });
+          if (execRes.producedDraft) producedDraft = execRes.producedDraft;
+          fnResponses.push({
+            functionResponse: {
+              name: toolName,
+              response: execRes.result,
+            },
+          });
+        }
+        contents.push({ role: 'user', parts: fnResponses });
+        continue;
+      }
+
+      const text = (response.text || '').trim();
+      if (!text) {
+        throw new Error('پاسخی از سرویس هوش مصنوعی دریافت نشد.');
+      }
+      return { text, tokensUsed: totalTokens, modelUsed: modelName, producedDraft };
     }
-    const tokensUsed = Number(response.usageMetadata?.totalTokenCount || 0);
-    return { text, tokensUsed, modelUsed: modelName };
+    throw new Error('تعداد مراحل اجرای ابزار چت بات از حد مجاز فراتر رفت.');
   }
 
   // OpenAI-compatible provider (OpenAI / OpenRouter / Custom)
   const baseUrl = (apiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const resp = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: modelName,
-      max_tokens: Math.max(150, Math.min(2400, Number(settings.maxTokens) || 900)),
-      temperature: 0.35,
-      messages: [
-        { role: 'system', content: systemInstruction },
-        ...history.slice(-10).map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
-        { role: 'user', content: userMessage },
-      ],
-    }),
-  });
-  const payload = (await resp.json().catch(() => ({}))) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    usage?: { total_tokens?: number };
-    error?: { message?: string };
-  };
-  if (!resp.ok) {
-    throw new Error(payload.error?.message || `خطا در ارتباط با سرویس مدل (${resp.status})`);
+  const convoMessages: Array<Record<string, unknown>> = [
+    { role: 'system', content: systemInstruction },
+    ...history.slice(-10).map((m) => ({
+      role: m.role,
+      content: m.content,
+    })),
+    { role: 'user', content: userMessage },
+  ];
+  let totalTokens = 0;
+  let producedDraft: StoredChatbotAdDraft | undefined;
+
+  for (let round = 0; round < 5; round += 1) {
+    const resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelName,
+        max_tokens: Math.max(150, Math.min(2400, Number(settings.maxTokens) || 900)),
+        temperature: 0.35,
+        messages: convoMessages,
+        ...(!isHealthCheck && toolCtx ? { tools: OPENAI_CHATBOT_AD_TOOLS } : {}),
+      }),
+    });
+    const payload = (await resp.json().catch(() => ({}))) as {
+      choices?: Array<{
+        message?: {
+          role?: string;
+          content?: string;
+          tool_calls?: Array<{
+            id?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+      }>;
+      usage?: { total_tokens?: number };
+      error?: { message?: string };
+    };
+    if (!resp.ok) {
+      throw new Error(payload.error?.message || `خطا در ارتباط با سرویس مدل (${resp.status})`);
+    }
+    totalTokens += Number(payload.usage?.total_tokens || 0);
+    const msg = payload.choices?.[0]?.message;
+    const toolCalls = msg?.tool_calls || [];
+    if (toolCalls.length > 0 && toolCtx && !isHealthCheck) {
+      convoMessages.push(msg as Record<string, unknown>);
+      for (const tc of toolCalls) {
+        const fnName = String(tc.function?.name || '');
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = tc.function?.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        const execRes = await executeChatbotAdToolCall({
+          toolName: fnName,
+          args: parsedArgs,
+          store: store as unknown as Parameters<typeof executeChatbotAdToolCall>[0]['store'],
+          actor: toolCtx.actor,
+          conversationId: toolCtx.conversationId,
+          latestUserMessage: userMessage,
+          contactCtx,
+          proxyAccessor: toolCtx.proxyAccessor,
+          persist: () => saveStore(),
+        });
+        if (execRes.producedDraft) producedDraft = execRes.producedDraft;
+        convoMessages.push({
+          role: 'tool',
+          tool_call_id: String(tc.id || fnName),
+          content: JSON.stringify(execRes.result),
+        });
+      }
+      continue;
+    }
+
+    const text = msg?.content?.trim() || '';
+    if (!text) {
+      throw new Error('پاسخی از سرویس مدل دریافت نشد.');
+    }
+    return { text, tokensUsed: totalTokens, modelUsed: modelName, producedDraft };
   }
-  const text = payload.choices?.[0]?.message?.content?.trim() || '';
-  if (!text) {
-    throw new Error('پاسخی از سرویس مدل دریافت نشد.');
-  }
-  const tokensUsed = Number(payload.usage?.total_tokens || 0);
-  return { text, tokensUsed, modelUsed: modelName };
+  throw new Error('تعداد مراحل اجرای ابزار چت بات از حد مجاز فراتر رفت.');
 }
 
 // Per-scope in-memory rate tracking
@@ -1521,12 +1744,13 @@ async function startServer() {
     return res.json({ deleted: true, id: target.id });
   });
 
-  // --- Sync active catalog from frontend state for grounded AI chatbot answers ---
+  // --- Sync active catalog from frontend state for grounded AI chatbot & bots answers ---
   app.post('/api/v1/sync/catalog/', (req: Request, res: Response) => {
     const items = Array.isArray(req.body?.properties) ? req.body.properties : [];
     store.catalogContext = items.slice(0, 120).map((item: Record<string, unknown>) => ({
       id: item.id ? String(item.id) : undefined,
       code: String(item.code || ''),
+      slug: item.slug ? String(item.slug) : String(item.code || ''),
       title: String(item.title || ''),
       dealType: String(item.dealType || ''),
       category: String(item.category || ''),
@@ -1537,7 +1761,38 @@ async function startServer() {
       deposit: Number(item.deposit || 0),
       monthlyRent: Number(item.monthlyRent || 0),
       area: item.area ? Number(item.area) : undefined,
-      bedrooms: item.bedrooms ? Number(item.bedrooms) : undefined,
+      landArea: item.landArea ? Number(item.landArea) : undefined,
+      bedrooms: item.bedrooms !== undefined && item.bedrooms !== null ? Number(item.bedrooms) : undefined,
+      bathrooms: item.bathrooms !== undefined && item.bathrooms !== null ? Number(item.bathrooms) : undefined,
+      floor: item.floor !== undefined && item.floor !== null ? Number(item.floor) : undefined,
+      totalFloors: item.totalFloors !== undefined && item.totalFloors !== null ? Number(item.totalFloors) : undefined,
+      yearBuilt: item.yearBuilt !== undefined && item.yearBuilt !== null ? Number(item.yearBuilt) : undefined,
+      documentType: typeof item.documentType === 'string' ? item.documentType : undefined,
+      habitable: typeof item.habitable === 'boolean' ? item.habitable : undefined,
+      carAccessibleAlley:
+        typeof item.carAccessibleAlley === 'boolean' ? item.carAccessibleAlley : undefined,
+      utilities: typeof item.utilities === 'string' ? item.utilities : undefined,
+      equipment: Array.isArray(item.equipment) ? item.equipment.map((x) => String(x)) : undefined,
+      features: Array.isArray(item.features) ? item.features.map((x) => String(x)) : undefined,
+      description: typeof item.description === 'string' ? item.description : undefined,
+      publicLocationLabel:
+        typeof item.publicLocationLabel === 'string' ? item.publicLocationLabel : undefined,
+      hasElevator:
+        typeof item.hasElevator === 'boolean'
+          ? item.hasElevator
+          : Array.isArray(item.features)
+            ? item.features.some((x) => String(x).includes('آسانسور'))
+            : undefined,
+      hasParking:
+        typeof item.hasParking === 'boolean'
+          ? item.hasParking
+          : item.parkingCount !== undefined && item.parkingCount !== null
+            ? Number(item.parkingCount) > 0
+            : Array.isArray(item.features)
+              ? item.features.some((x) => String(x).includes('پارکینگ'))
+              : undefined,
+      parkingCount:
+        item.parkingCount !== undefined && item.parkingCount !== null ? Number(item.parkingCount) : undefined,
       status: String(item.status || 'active'),
       isFeatured: Boolean(item.isFeatured),
       locationSelected: item.locationSelected === true,
@@ -2680,6 +2935,66 @@ async function startServer() {
     return res.json({ deleted: true, id: req.params.id });
   });
 
+  const telegramProxyAccessor: TelegramProxyContextAccessor = {
+    getState: () => store.externalConnections,
+    getEncryptionSecret: () => getExpressJwtSecret(),
+    persist: () => saveStore(),
+  };
+
+  function resolveExpressChatbotActor(
+    req: Request,
+    scopeKey: string,
+    fallbackLabel: string,
+  ): ChatbotActorContext {
+    const authHeader = (req.header('Authorization') || '').trim();
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        const adminPayload = verifyAdminJwt(token);
+        if (adminPayload) {
+          const session = store.adminSessions.find(
+            (s) => s.id === adminPayload.sid && s.adminId === adminPayload.sub,
+          );
+          const account = store.adminAccounts.find((a) => a.id === adminPayload.sub);
+          if (
+            session &&
+            !session.isRevoked &&
+            new Date(session.expiresAt).getTime() > Date.now() &&
+            account &&
+            account.isActive
+          ) {
+            return {
+              scopeKey,
+              actorScope: 'admin',
+              actorLabel: account.fullName || account.username || fallbackLabel,
+              isAuthenticatedAdmin: true,
+              isPrimaryAdmin: Boolean(account.isPrimaryAdmin),
+              permissions: account.isPrimaryAdmin
+                ? [...ADMIN_PERMISSION_KEYS]
+                : [...account.permissions],
+            };
+          }
+        }
+        return {
+          scopeKey,
+          actorScope: 'customer',
+          actorLabel: fallbackLabel,
+          isAuthenticatedAdmin: false,
+          isPrimaryAdmin: false,
+          permissions: [],
+        };
+      }
+    }
+    return {
+      scopeKey,
+      actorScope: 'guest',
+      actorLabel: fallbackLabel,
+      isAuthenticatedAdmin: false,
+      isPrimaryAdmin: false,
+      permissions: [],
+    };
+  }
+
   app.post('/api/v1/chatbot/messages/', async (req: Request, res: Response) => {
     const startedAt = Date.now();
     const scopeKey = getScopeKey(req);
@@ -2741,14 +3056,30 @@ async function startServer() {
       createdAt: nowIso(),
     };
 
+    const chatbotActor = resolveExpressChatbotActor(req, scopeKey, actorLabel);
+
     try {
-      const completion = await runRealModelCompletion(conv.messages, rawMessage, false);
+      const completion = await runRealModelCompletion(
+        conv.messages,
+        rawMessage,
+        false,
+        undefined,
+        {
+          actor: chatbotActor,
+          conversationId: conv.id,
+          proxyAccessor: telegramProxyAccessor,
+        },
+      );
+      const serializedDraft = completion.producedDraft
+        ? serializeChatbotAdDraft(completion.producedDraft)
+        : undefined;
       const assistantMsg: StoredChatbotMessage = {
         id: `msg-${crypto.randomUUID().slice(0, 8)}`,
         role: 'assistant',
         content: completion.text,
         modelName: completion.modelUsed,
         tokensUsed: completion.tokensUsed,
+        adDraft: serializedDraft,
         createdAt: nowIso(),
       };
       conv.messages.push(userMsg, assistantMsg);
@@ -2761,7 +3092,7 @@ async function startServer() {
       store.chatbotSettings.lastErrorMessage = '';
       store.usageLogs.unshift({
         id: `log-${crypto.randomUUID().slice(0, 8)}`,
-        userLabel: actorLabel,
+        userLabel: chatbotActor.actorLabel,
         eventType: 'chat',
         provider: store.chatbotSettings.provider,
         modelName: completion.modelUsed,
@@ -2783,6 +3114,7 @@ async function startServer() {
         },
         userMessage: userMsg,
         assistantMessage: assistantMsg,
+        ad_draft: serializedDraft ?? null,
       });
     } catch (error) {
       const detail =
@@ -3032,7 +3364,603 @@ async function startServer() {
     res.json({ results: store.suggestedQuestions });
   });
 
-  // --- Telegram & Rubika Bot Management & Honest Status ---
+  // --- Telegram & Rubika Bot Management, Proxy Manager & Honest Status ---
+
+  function serializeTelegramProxyForAdmin(p: StoredTelegramProxyEndpoint) {
+    const inCooldown = Boolean(p.cooldownUntil && Date.parse(p.cooldownUntil) > Date.now());
+    const isMtproto = p.protocol === 'mtproto';
+    const rawSecret = isMtproto && p.passwordEncrypted
+      ? decryptProxyPassword(p.passwordEncrypted, getExpressJwtSecret())
+      : '';
+    return {
+      id: p.id,
+      name: p.name,
+      protocol: p.protocol,
+      host: p.host,
+      port: p.port,
+      username_masked: isMtproto ? '' : maskProxyUsername(p.username),
+      has_credentials: !isMtproto && Boolean(p.username || p.passwordEncrypted),
+      has_secret: isMtproto && Boolean(p.passwordEncrypted),
+      secret_masked: isMtproto && rawSecret ? maskProxySecret(rawSecret) : '',
+      bot_api_supported: !isMtproto,
+      priority: p.priority,
+      is_enabled: isMtproto ? false : p.isEnabled,
+      is_default: isMtproto ? false : p.isDefault,
+      is_active: isMtproto ? false : p.isActive,
+      health_status: isMtproto ? 'disabled' : p.healthStatus,
+      last_latency_ms: p.lastLatencyMs,
+      last_checked_at: p.lastCheckedAt,
+      last_error_message: p.lastErrorMessage,
+      consecutive_failures: p.consecutiveFailures,
+      cooldown_until: p.cooldownUntil,
+      in_cooldown: inCooldown,
+      created_at: p.createdAt,
+      updated_at: p.updatedAt,
+    };
+  }
+
+  function buildExternalConnectionsOverviewPayload() {
+    const ext = ensureExternalConnectionsState(store.externalConnections, nowIso());
+    store.externalConnections = ext;
+    const tgProfile = ext.services.find((s) => s.serviceKey === 'telegram')!;
+    const activeProxy = tgProfile.activeProxyId
+      ? ext.telegramProxies.find((p) => p.id === tgProfile.activeProxyId)
+      : undefined;
+    const envProxyUrl = (process.env.TELEGRAM_PROXY_URL || '').trim();
+    const sortedProxies = [...ext.telegramProxies].sort((a, b) => a.priority - b.priority);
+
+    let effectiveMode = 'direct';
+    if (tgProfile.proxyEnabled) {
+      if (activeProxy && activeProxy.isEnabled) {
+        effectiveMode = 'proxy';
+      } else if (envProxyUrl) {
+        effectiveMode = 'env_proxy';
+      } else {
+        effectiveMode = 'proxy_unassigned';
+      }
+    }
+
+    const standbyEligibleCount = selectExpressFailoverCandidates(
+      sortedProxies,
+      activeProxy ? new Set([activeProxy.id]) : new Set(),
+    ).length;
+
+    return {
+      services: ext.services.map((s) => {
+        const sActive = s.activeProxyId
+          ? ext.telegramProxies.find((p) => p.id === s.activeProxyId)
+          : undefined;
+        return {
+          id: s.id,
+          service_key: s.serviceKey,
+          display_name: s.displayName,
+          category: s.category,
+          is_managed: s.isManaged,
+          proxy_enabled: s.proxyEnabled,
+          auto_failover_enabled: s.autoFailoverEnabled,
+          fallback_to_direct: s.fallbackToDirect,
+          max_failover_attempts: s.maxFailoverAttempts,
+          cooldown_seconds: s.cooldownSeconds,
+          active_proxy_id: s.activeProxyId,
+          active_proxy_name: sActive?.name || null,
+          last_failover_at: s.lastFailoverAt,
+          last_health_check_at: s.lastHealthCheckAt,
+          last_error_message: s.lastErrorMessage,
+          extra_config: s.extraConfig,
+          updated_at: s.updatedAt,
+        };
+      }),
+      telegram_config: {
+        service_key: tgProfile.serviceKey,
+        proxy_enabled: tgProfile.proxyEnabled,
+        auto_failover_enabled: tgProfile.autoFailoverEnabled,
+        fallback_to_direct: tgProfile.fallbackToDirect,
+        max_failover_attempts: tgProfile.maxFailoverAttempts,
+        cooldown_seconds: tgProfile.cooldownSeconds,
+        active_proxy_id: tgProfile.activeProxyId,
+        active_proxy_name: activeProxy?.name || null,
+        last_failover_at: tgProfile.lastFailoverAt,
+        last_health_check_at: tgProfile.lastHealthCheckAt,
+        last_error_message: tgProfile.lastErrorMessage,
+        effective_mode: effectiveMode,
+        allow_localhost_env: isTelegramProxyLocalhostAllowed(),
+        env_proxy_configured: Boolean(envProxyUrl),
+        standby_eligible_count: standbyEligibleCount,
+      },
+      telegram_proxies: sortedProxies.map(serializeTelegramProxyForAdmin),
+      protocols: PROXY_PROTOCOL_CAPABILITIES,
+      mtproto_support: MTPROTO_COMPATIBILITY_INFO,
+      recent_events: ext.events.slice(0, 20).map((ev) => ({
+        id: ev.id,
+        level: ev.level,
+        actor_label: ev.actorLabel,
+        action: ev.action,
+        details: ev.details,
+        created_at: ev.createdAt,
+      })),
+    };
+  }
+
+  function recordProxyEvent(
+    level: 'info' | 'warning' | 'error',
+    actorLabel: string,
+    action: string,
+    details: string,
+  ) {
+    store.externalConnections.events.unshift({
+      id: `pxev-${crypto.randomUUID().slice(0, 8)}`,
+      level,
+      actorLabel,
+      action,
+      details,
+      createdAt: nowIso(),
+    });
+    if (store.externalConnections.events.length > 60) {
+      store.externalConnections.events.length = 60;
+    }
+  }
+
+  app.get('/api/v1/admin/external-connections/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['bots', 'settings'])) return;
+    return res.json(buildExternalConnectionsOverviewPayload());
+  });
+
+  const updateTelegramProxyConfigHandler = async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const ext = ensureExternalConnectionsState(store.externalConnections, nowIso());
+    store.externalConnections = ext;
+    const tgSvc = ext.services.find((s) => s.serviceKey === 'telegram')!;
+    const actor = auth.account.username;
+
+    if (typeof body.auto_failover_enabled === 'boolean') {
+      tgSvc.autoFailoverEnabled = body.auto_failover_enabled;
+    }
+    if (typeof body.fallback_to_direct === 'boolean') {
+      tgSvc.fallbackToDirect = body.fallback_to_direct;
+    }
+    if (typeof body.max_failover_attempts === 'number' && Number.isFinite(body.max_failover_attempts)) {
+      tgSvc.maxFailoverAttempts = Math.max(1, Math.min(5, Math.round(body.max_failover_attempts)));
+    }
+    if (typeof body.cooldown_seconds === 'number' && Number.isFinite(body.cooldown_seconds)) {
+      tgSvc.cooldownSeconds = Math.max(15, Math.min(300, Math.round(body.cooldown_seconds)));
+    }
+
+    if (body.active_proxy_id !== undefined) {
+      if (body.active_proxy_id === null || body.active_proxy_id === '') {
+        tgSvc.activeProxyId = null;
+        for (const p of ext.telegramProxies) p.isActive = false;
+      } else {
+        const target = ext.telegramProxies.find((p) => p.id === String(body.active_proxy_id));
+        if (!target) {
+          return res.status(404).json({ detail: 'پروکسی انتخاب شده یافت نشد.' });
+        }
+        try {
+          await activateExpressProxy(target, telegramProxyAccessor, actor);
+        } catch (err) {
+          const msg = err instanceof ExpressProxyValidationError ? err.message : 'تست اتصال پروکسی ناموفق بود.';
+          return res.status(400).json({ detail: msg, field: 'active_proxy_id' });
+        }
+      }
+    }
+
+    if (typeof body.proxy_enabled === 'boolean') {
+      const wantEnable = body.proxy_enabled;
+      if (wantEnable) {
+        const hasEnvProxy = Boolean((process.env.TELEGRAM_PROXY_URL || '').trim());
+        const currentActive = tgSvc.activeProxyId
+          ? ext.telegramProxies.find((p) => p.id === tgSvc.activeProxyId && p.isEnabled)
+          : undefined;
+        let activated = false;
+        let lastErr =
+          'پیش از فعال سازی حالت پروکسی، حداقل یک پروکسی سالم باید ثبت و تست اتصال آن موفق باشد.';
+        if (currentActive) {
+          try {
+            await activateExpressProxy(currentActive, telegramProxyAccessor, actor);
+            activated = true;
+          } catch (err) {
+            lastErr = err instanceof ExpressProxyValidationError ? err.message : lastErr;
+          }
+        }
+        if (!activated) {
+          const candidates = selectExpressFailoverCandidates(
+            ext.telegramProxies,
+            currentActive ? new Set([currentActive.id]) : new Set(),
+          );
+          for (const cand of candidates) {
+            try {
+              await activateExpressProxy(cand, telegramProxyAccessor, actor);
+              activated = true;
+              break;
+            } catch (err) {
+              lastErr = err instanceof ExpressProxyValidationError ? err.message : lastErr;
+            }
+          }
+        }
+        if (!activated && !hasEnvProxy) {
+          return res.status(400).json({ detail: lastErr, field: 'proxy_enabled' });
+        }
+      }
+      tgSvc.proxyEnabled = wantEnable;
+    }
+
+    tgSvc.updatedAt = nowIso();
+    recordProxyEvent(
+      'info',
+      actor,
+      'بروزرسانی تنظیمات مسیریابی پروکسی تلگرام',
+      `proxy_enabled=${tgSvc.proxyEnabled}; auto_failover=${tgSvc.autoFailoverEnabled}; fallback_to_direct=${tgSvc.fallbackToDirect}`,
+    );
+    saveStore();
+    return res.json(buildExternalConnectionsOverviewPayload());
+  };
+
+  app.patch('/api/v1/admin/external-connections/telegram/config/', updateTelegramProxyConfigHandler);
+  app.put('/api/v1/admin/external-connections/telegram/config/', updateTelegramProxyConfigHandler);
+
+  app.get('/api/v1/admin/external-connections/telegram/proxies/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['bots', 'settings'])) return;
+    const ext = ensureExternalConnectionsState(store.externalConnections, nowIso());
+    return res.json([...ext.telegramProxies].sort((a, b) => a.priority - b.priority).map(serializeTelegramProxyForAdmin));
+  });
+
+  app.post('/api/v1/admin/external-connections/telegram/proxies/', async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const ext = ensureExternalConnectionsState(store.externalConnections, nowIso());
+    store.externalConnections = ext;
+
+    let validated;
+    const rawProto = String(body.protocol || '').trim().toLowerCase();
+    try {
+      validated = validateProxyFields({
+        name: String(body.name || ''),
+        protocol: rawProto,
+        host: String(body.host || ''),
+        port: body.port,
+        username: rawProto === 'mtproto' ? '' : String(body.username || ''),
+        allowMtproto: true,
+      });
+      await verifyProxyHostSsrf(validated.host);
+    } catch (err) {
+      const e = err as ExpressProxyValidationError;
+      return res.status(400).json({ detail: e.message, field: e.field || 'host' });
+    }
+
+    const isMtproto = validated.protocol === 'mtproto';
+    const rawSecret = isMtproto && typeof body.secret === 'string' ? body.secret.trim() : '';
+    const rawPassword = isMtproto
+      ? rawSecret
+      : typeof body.password === 'string'
+        ? body.password
+        : '';
+    const activateAfterTest = Boolean(body.activate_after_test);
+    if (isMtproto) {
+      if (!rawSecret) {
+        return res.status(400).json({
+          detail: 'برای ثبت پروکسی MTProto وارد کردن کلید Secret الزامی است.',
+          field: 'secret',
+        });
+      }
+      if (activateAfterTest) {
+        return res.status(400).json({ detail: MTPROTO_COMPATIBILITY_INFO.reason, field: 'protocol' });
+      }
+    }
+
+    const isEnabled = isMtproto ? false : body.is_enabled !== false;
+    const isDefault = isMtproto ? false : Boolean(body.is_default);
+    const priority =
+      typeof body.priority === 'number' && Number.isFinite(body.priority)
+        ? Math.max(1, Math.min(999, Math.round(body.priority)))
+        : 10;
+
+    if (activateAfterTest && !isEnabled) {
+      return res.status(400).json({
+        detail: 'پروکسی غیرفعال قابل انتخاب به عنوان پروکسی فعال نیست.',
+        field: 'is_enabled',
+      });
+    }
+
+    if (activateAfterTest) {
+      const probe = await probeTelegramProxyEndpoint({
+        protocol: validated.protocol,
+        host: validated.host,
+        port: validated.port,
+        username: validated.username,
+        password: rawPassword,
+      });
+      if (!probe.ok) {
+        return res.status(400).json({
+          detail: `تست اتصال پیش از فعال سازی ناموفق بود: ${probe.error}`,
+          test_result: probe,
+        });
+      }
+    }
+
+    if (isDefault) {
+      for (const p of ext.telegramProxies) p.isDefault = false;
+    }
+
+    const now = nowIso();
+    const created: StoredTelegramProxyEndpoint = {
+      id: `px-${crypto.randomUUID().slice(0, 10)}`,
+      name: validated.name,
+      protocol: validated.protocol,
+      host: validated.host,
+      port: validated.port,
+      username: validated.username,
+      passwordEncrypted: encryptProxyPassword(rawPassword, getExpressJwtSecret()),
+      priority,
+      isEnabled,
+      isDefault,
+      isActive: false,
+      healthStatus: isEnabled ? 'unknown' : 'disabled',
+      lastLatencyMs: null,
+      lastCheckedAt: null,
+      lastErrorMessage: '',
+      consecutiveFailures: 0,
+      cooldownUntil: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    ext.telegramProxies.push(created);
+
+    let testResult = null;
+    if (activateAfterTest) {
+      testResult = await activateExpressProxy(created, telegramProxyAccessor, auth.account.username);
+    }
+
+    recordProxyEvent(
+      'info',
+      auth.account.username,
+      `افزودن پروکسی تلگرام (${created.name})`,
+      `protocol=${created.protocol}; endpoint=${created.host}:${created.port}; bot_api_supported=${!isMtproto}`,
+    );
+    saveStore();
+    return res.status(201).json({
+      proxy: serializeTelegramProxyForAdmin(created),
+      test_result: testResult,
+      overview: buildExternalConnectionsOverviewPayload(),
+    });
+  });
+
+  app.post('/api/v1/admin/external-connections/telegram/proxies/test-draft/', async (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['bots', 'settings'])) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    let username = typeof body.username === 'string' ? body.username : '';
+    let password = typeof body.password === 'string' ? body.password : '';
+    const proxyId = typeof body.proxy_id === 'string' ? body.proxy_id.trim() : '';
+
+    if (proxyId) {
+      const existing = store.externalConnections.telegramProxies.find((p) => p.id === proxyId);
+      if (!existing) {
+        return res.status(404).json({ ok: false, error: 'پروکسی مورد نظر یافت نشد.' });
+      }
+      if (!username) username = existing.username;
+      if (!password) {
+        password = decryptProxyPassword(existing.passwordEncrypted, getExpressJwtSecret());
+      }
+    }
+
+    try {
+      const result = await probeTelegramProxyEndpoint({
+        protocol: String(body.protocol || '') as StoredTelegramProxyEndpoint['protocol'],
+        host: String(body.host || ''),
+        port: Number(body.port || 0),
+        username,
+        password,
+      });
+      return res.json(result);
+    } catch (err) {
+      const e = err as ExpressProxyValidationError;
+      return res.status(400).json({ ok: false, error: e.message, field: e.field || 'host' });
+    }
+  });
+
+  app.get('/api/v1/admin/external-connections/telegram/proxies/:proxyId/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['bots', 'settings'])) return;
+    const found = store.externalConnections.telegramProxies.find((p) => p.id === req.params.proxyId);
+    if (!found) return res.status(404).json({ detail: 'پروکسی یافت نشد.' });
+    return res.json(serializeTelegramProxyForAdmin(found));
+  });
+
+  const updateTelegramProxyHandler = async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const ext = store.externalConnections;
+    const proxyObj = ext.telegramProxies.find((p) => p.id === req.params.proxyId);
+    if (!proxyObj) return res.status(404).json({ detail: 'پروکسی یافت نشد.' });
+    const body = (req.body || {}) as Record<string, unknown>;
+    const clearCreds = Boolean(body.clear_credentials);
+
+    let validated;
+    const nextProtoRaw = typeof body.protocol === 'string' ? body.protocol.trim().toLowerCase() : proxyObj.protocol;
+    try {
+      validated = validateProxyFields({
+        name: typeof body.name === 'string' ? body.name : proxyObj.name,
+        protocol: nextProtoRaw,
+        host: typeof body.host === 'string' ? body.host : proxyObj.host,
+        port: body.port !== undefined ? body.port : proxyObj.port,
+        username:
+          nextProtoRaw === 'mtproto' || clearCreds
+            ? ''
+            : typeof body.username === 'string'
+              ? body.username
+              : proxyObj.username,
+        allowMtproto: true,
+      });
+      await verifyProxyHostSsrf(validated.host);
+    } catch (err) {
+      const e = err as ExpressProxyValidationError;
+      return res.status(400).json({ detail: e.message, field: e.field || 'host' });
+    }
+
+    const isMtproto = validated.protocol === 'mtproto';
+    if (isMtproto && body.is_enabled === true) {
+      return res.status(400).json({ detail: MTPROTO_COMPATIBILITY_INFO.reason, field: 'is_enabled' });
+    }
+
+    const newPwd = isMtproto
+      ? typeof body.secret === 'string'
+        ? body.secret.trim()
+        : ''
+      : typeof body.password === 'string'
+        ? body.password
+        : '';
+    if (isMtproto && !newPwd && !proxyObj.passwordEncrypted) {
+      return res.status(400).json({
+        detail: 'برای نگهداری پروکسی MTProto وارد کردن کلید Secret الزامی است.',
+        field: 'secret',
+      });
+    }
+
+    const nextEnabled = isMtproto ? false : typeof body.is_enabled === 'boolean' ? body.is_enabled : proxyObj.isEnabled;
+    const nextDefault = isMtproto ? false : typeof body.is_default === 'boolean' ? body.is_default : proxyObj.isDefault;
+    const nextPriority =
+      typeof body.priority === 'number' && Number.isFinite(body.priority)
+        ? Math.max(1, Math.min(999, Math.round(body.priority)))
+        : proxyObj.priority;
+
+    const endpointChanged =
+      validated.protocol !== proxyObj.protocol ||
+      validated.host !== proxyObj.host ||
+      validated.port !== proxyObj.port ||
+      validated.username !== proxyObj.username ||
+      Boolean(newPwd) ||
+      clearCreds;
+
+    if (nextDefault) {
+      for (const p of ext.telegramProxies) {
+        if (p.id !== proxyObj.id) p.isDefault = false;
+      }
+    }
+
+    proxyObj.name = validated.name;
+    proxyObj.protocol = validated.protocol;
+    proxyObj.host = validated.host;
+    proxyObj.port = validated.port;
+    proxyObj.username = validated.username;
+    if (clearCreds && !isMtproto) {
+      proxyObj.passwordEncrypted = '';
+    } else if (newPwd) {
+      proxyObj.passwordEncrypted = encryptProxyPassword(newPwd, getExpressJwtSecret());
+    }
+    proxyObj.priority = nextPriority;
+    proxyObj.isEnabled = nextEnabled;
+    proxyObj.isDefault = nextDefault;
+
+    const tgSvc = ext.services.find((s) => s.serviceKey === 'telegram')!;
+    if (!proxyObj.isEnabled) {
+      proxyObj.isActive = false;
+      proxyObj.healthStatus = 'disabled';
+      if (tgSvc.activeProxyId === proxyObj.id) tgSvc.activeProxyId = null;
+    } else if (endpointChanged) {
+      proxyObj.healthStatus = 'unknown';
+      proxyObj.consecutiveFailures = 0;
+      proxyObj.cooldownUntil = null;
+      proxyObj.lastErrorMessage = '';
+      if (proxyObj.isActive) {
+        proxyObj.isActive = false;
+        if (tgSvc.activeProxyId === proxyObj.id) tgSvc.activeProxyId = null;
+      }
+    }
+    proxyObj.updatedAt = nowIso();
+    recordProxyEvent(
+      'info',
+      auth.account.username,
+      `ویرایش پروکسی تلگرام (${proxyObj.name})`,
+      `protocol=${proxyObj.protocol}; endpoint=${proxyObj.host}:${proxyObj.port}; enabled=${proxyObj.isEnabled}`,
+    );
+    saveStore();
+    return res.json({
+      proxy: serializeTelegramProxyForAdmin(proxyObj),
+      overview: buildExternalConnectionsOverviewPayload(),
+    });
+  };
+  app.patch('/api/v1/admin/external-connections/telegram/proxies/:proxyId/', updateTelegramProxyHandler);
+  app.put('/api/v1/admin/external-connections/telegram/proxies/:proxyId/', updateTelegramProxyHandler);
+
+  app.delete('/api/v1/admin/external-connections/telegram/proxies/:proxyId/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const ext = store.externalConnections;
+    const idx = ext.telegramProxies.findIndex((p) => p.id === req.params.proxyId);
+    if (idx === -1) return res.status(404).json({ detail: 'پروکسی یافت نشد.' });
+    const [removed] = ext.telegramProxies.splice(idx, 1);
+    const tgSvc = ext.services.find((s) => s.serviceKey === 'telegram')!;
+    if (tgSvc.activeProxyId === removed.id) {
+      tgSvc.activeProxyId = null;
+      if (!tgSvc.fallbackToDirect) tgSvc.proxyEnabled = false;
+    }
+    recordProxyEvent(
+      'warning',
+      auth.account.username,
+      `حذف پروکسی تلگرام (${removed.name})`,
+      `endpoint=${removed.host}:${removed.port}`,
+    );
+    saveStore();
+    return res.json(buildExternalConnectionsOverviewPayload());
+  });
+
+  app.post('/api/v1/admin/external-connections/telegram/proxies/:proxyId/test/', async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const proxyObj = store.externalConnections.telegramProxies.find((p) => p.id === req.params.proxyId);
+    if (!proxyObj) return res.status(404).json({ detail: 'پروکسی یافت نشد.' });
+    try {
+      const testResult = await testSavedExpressProxy(proxyObj, telegramProxyAccessor, auth.account.username);
+      return res.json({
+        test_result: testResult,
+        proxy: serializeTelegramProxyForAdmin(proxyObj),
+        overview: buildExternalConnectionsOverviewPayload(),
+      });
+    } catch (err) {
+      const e = err as ExpressProxyValidationError;
+      return res.status(400).json({ detail: e.message, field: e.field || 'host' });
+    }
+  });
+
+  app.post('/api/v1/admin/external-connections/telegram/proxies/:proxyId/activate/', async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const proxyObj = store.externalConnections.telegramProxies.find((p) => p.id === req.params.proxyId);
+    if (!proxyObj) return res.status(404).json({ detail: 'پروکسی یافت نشد.' });
+    try {
+      const testResult = await activateExpressProxy(proxyObj, telegramProxyAccessor, auth.account.username);
+      const enableProxyMode = req.body?.enable_proxy_mode !== false;
+      if (enableProxyMode) {
+        const tgSvc = store.externalConnections.services.find((s) => s.serviceKey === 'telegram')!;
+        tgSvc.proxyEnabled = true;
+        tgSvc.updatedAt = nowIso();
+        saveStore();
+      }
+      return res.json({
+        test_result: testResult,
+        proxy: serializeTelegramProxyForAdmin(proxyObj),
+        overview: buildExternalConnectionsOverviewPayload(),
+      });
+    } catch (err) {
+      const e = err as ExpressProxyValidationError;
+      return res.status(400).json({
+        detail: e.message,
+        field: e.field || 'active_proxy',
+        proxy: serializeTelegramProxyForAdmin(proxyObj),
+      });
+    }
+  });
+
+  app.post('/api/v1/admin/external-connections/telegram/health-check/', async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'settings']);
+    if (!auth) return;
+    const summary = await runExpressProxyHealthCheck(telegramProxyAccessor, auth.account.username);
+    return res.json({
+      summary,
+      overview: buildExternalConnectionsOverviewPayload(),
+    });
+  });
+
   const botPollingManager = new ExpressBotPollingManager(
     (platform) => store.botRuntime[platform],
     () => store.catalogContext,
@@ -3047,6 +3975,19 @@ async function startServer() {
       publicSiteUrl: (process.env.PUBLIC_SITE_URL || '').trim(),
     }),
     () => saveStore(),
+    telegramProxyAccessor,
+    () => {
+      store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+      return store.adTemplates;
+    },
+    () =>
+      extractContactContextFromStore(
+        {
+          siteSettings: store.siteSettings as unknown as Record<string, unknown>,
+          aboutContact: store.aboutContactConfig.contact as unknown as Record<string, unknown>,
+        },
+        (process.env.PUBLIC_SITE_URL || '').trim(),
+      ),
   );
 
   app.get('/api/v1/admin/bots/', (req: Request, res: Response) => {
@@ -3183,7 +4124,7 @@ async function startServer() {
       try {
         const info =
           platform === 'telegram'
-            ? await verifyTelegramBotApi(envCfg.token)
+            ? await verifyTelegramBotApi(envCfg.token, telegramProxyAccessor)
             : await verifyRubikaBotApi(envCfg.token);
         apiReachable = true;
         webhookUrl = info.webhookUrl;
@@ -3225,7 +4166,74 @@ async function startServer() {
     });
   });
 
-  app.post('/api/v1/admin/bots/:platform/publish/', (req: Request, res: Response) => {
+  function getExpressAdContactContext() {
+    return extractContactContextFromStore(
+      {
+        siteSettings: store.siteSettings as unknown as Record<string, unknown>,
+        aboutContact: store.aboutContactConfig.contact as unknown as Record<string, unknown>,
+      },
+      (process.env.PUBLIC_SITE_URL || '').trim(),
+    );
+  }
+
+  function catalogEntryToAdPayload(prop: typeof store.catalogContext[number] | undefined): Record<string, unknown> {
+    if (!prop) {
+      return {
+        code: 'APT-001',
+        slug: 'apt-001',
+        title: 'آپارتمان نمونه در ولیعصر تبریز',
+        category_slug: 'apartment',
+        deal_type: 'sale',
+        city: 'تبریز',
+        district: 'ولیعصر',
+        area: 135,
+        bedrooms: 3,
+        year_built: 1402,
+        has_elevator: true,
+        has_parking: true,
+        document_type: 'سند ششدانگ',
+        description: 'واحد نورگیر با نقشه مهندسی و دسترسی عالی به مراکز خدماتی.',
+        features: ['آسانسور', 'پارکینگ اختصاصی', 'انباری'],
+        pricing: { price: 8900000000, price_per_meter: 65900000 },
+      };
+    }
+    return {
+      id: prop.id,
+      code: prop.code,
+      slug: prop.slug || prop.code,
+      title: prop.title,
+      category_slug: prop.category,
+      deal_type: prop.dealType,
+      city: prop.city,
+      district: prop.district,
+      public_location_label: prop.publicLocationLabel || '',
+      area: prop.area,
+      land_area: prop.landArea,
+      bedrooms: prop.bedrooms,
+      bathrooms: prop.bathrooms,
+      floor: prop.floor,
+      total_floors: prop.totalFloors,
+      year_built: prop.yearBuilt,
+      document_type: prop.documentType,
+      habitable: prop.habitable,
+      car_accessible_alley: prop.carAccessibleAlley,
+      utilities: prop.utilities,
+      equipment: prop.equipment,
+      features: prop.features ?? prop.equipment ?? [],
+      description: prop.description || '',
+      has_elevator: prop.hasElevator,
+      has_parking: prop.hasParking,
+      pricing: {
+        price: prop.price,
+        price_per_meter: prop.pricePerMeter,
+        deposit: prop.deposit,
+        monthly_rent: prop.monthlyRent,
+        full_mortgage: prop.dealType === 'mortgage' ? prop.deposit : undefined,
+      },
+    };
+  }
+
+  app.post('/api/v1/admin/bots/:platform/preview/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['bots', 'properties'])) return;
     const platform = req.params.platform as BotPlatform;
     if (platform !== 'telegram' && platform !== 'rubika') {
@@ -3233,40 +4241,1036 @@ async function startServer() {
     }
     const cfg = store.botRuntime[platform];
     const body = req.body || {};
-    const propertyId = String(body.property_id || '');
+    const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
     const prop = store.catalogContext.find((p) => p.id === propertyId || p.code === propertyId);
-    const dest = String(body.destination || cfg.destination || '').trim() || 'مقصد تنظیم نشده';
-    const envCfg = resolvePlatformEnvConfig(platform);
+    if (!prop) {
+      return res.status(404).json({ detail: 'ملک مورد نظر در فهرست همگام سازی شده یافت نشد.' });
+    }
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const payload = catalogEntryToAdPayload(prop);
+    const tmpl = resolveAdTemplate(store.adTemplates, {
+      categorySlug: String(prop.category || 'apartment'),
+      dealType: String(prop.dealType || 'sale'),
+      propertyData: payload,
+      templateId: body.template_id ? String(body.template_id) : undefined,
+      templateKey: body.template_key ? String(body.template_key) : undefined,
+    });
+    try {
+      const rendered = renderAdWithTemplate({
+        template: tmpl,
+        propertyData: payload,
+        contactCtx: getExpressAdContactContext(),
+        includePrice: cfg.includePriceInCaption,
+      });
+      return res.json({
+        platform,
+        destination: cfg.destination || '',
+        caption: rendered.renderedText,
+        template_id: rendered.templateId,
+        template_key: rendered.templateKey,
+        template_name: rendered.templateName,
+        used_fields: rendered.usedFields,
+        skipped_fields: rendered.skippedFields,
+      });
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
-    const job: StoredPublicationJob = {
-      id: `job-${crypto.randomUUID().slice(0, 8)}`,
-      propertyId: propertyId || (prop?.id ?? ''),
-      platform,
-      propertyCode: prop?.code || propertyId || '-',
-      propertyTitle: prop?.title || 'فایل ملکی',
-      destination: dest,
-      status: isPlaceholderBotToken(envCfg.token) ? 'failed' : 'queued',
-      message: isPlaceholderBotToken(envCfg.token)
-        ? 'توکن ربات برای ارسال پیام واقعی در سرور تنظیم نشده است.'
-        : 'درخواست انتشار در صف پردازش ثبت شد.',
-      timestamp: nowIso(),
-    };
-    store.botPublicationJobs.unshift(job);
-    if (store.botPublicationJobs.length > 150) store.botPublicationJobs.length = 150;
-    saveStore();
+  app.post('/api/v1/admin/bots/:platform/publish/', async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'properties']);
+    if (!auth) return;
+    const platform = req.params.platform as BotPlatform;
+    if (platform !== 'telegram' && platform !== 'rubika') {
+      return res.status(404).json({ detail: 'پلتفرم ربات یافت نشد.' });
+    }
+    const cfg = store.botRuntime[platform];
+    const body = req.body || {};
+    const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
+    const prop = store.catalogContext.find((p) => p.id === propertyId || p.code === propertyId);
+    const destOverride = typeof body.destination === 'string' ? body.destination.trim() : '';
+    const captionOverride =
+      typeof body.caption_override === 'string'
+        ? body.caption_override.trim()
+        : typeof body.captionOverride === 'string'
+        ? body.captionOverride.trim()
+        : '';
+
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    let finalCaption = captionOverride;
+    if (!finalCaption) {
+      const propPayload = catalogEntryToAdPayload(prop);
+      const tmpl = resolveAdTemplate(store.adTemplates, {
+        categorySlug: String(prop?.category || 'apartment'),
+        dealType: String(prop?.dealType || 'sale'),
+        propertyData: propPayload,
+        templateId: body.template_id ? String(body.template_id) : undefined,
+        templateKey: body.template_key ? String(body.template_key) : undefined,
+      });
+      const rendered = renderAdWithTemplate({
+        template: tmpl,
+        propertyData: propPayload,
+        contactCtx: getExpressAdContactContext(),
+        includePrice: cfg.includePriceInCaption,
+      });
+      finalCaption = rendered.renderedText;
+    }
+
+    try {
+      const dispatched = await dispatchExpressBotTextPost({
+        store: store as unknown as Parameters<typeof dispatchExpressBotTextPost>[0]['store'],
+        platform,
+        caption: finalCaption,
+        destinationOverride: destOverride || undefined,
+        propertyId: prop?.id || propertyId,
+        propertyCode: prop?.code || propertyId || '-',
+        propertyTitle: prop?.title || 'فایل ملکی',
+        actorLabel: auth.account.fullName || auth.account.username,
+        proxyAccessor: telegramProxyAccessor,
+      });
+      saveStore();
+      const job = dispatched.job;
+      if (!job) {
+        return res.status(dispatched.ok ? 200 : dispatched.status).json({
+          detail: dispatched.ok ? 'ارسال انجام شد.' : dispatched.detail,
+        });
+      }
+      return res.status(dispatched.ok ? 200 : 200).json({
+        id: job.id,
+        property_id: job.propertyId,
+        property_code_snapshot: job.propertyCode,
+        property_title_snapshot: job.propertyTitle,
+        platform: job.platform,
+        destination: job.destination,
+        external_message_id: job.externalMessageId || '',
+        status: job.status,
+        last_error: job.message,
+        updated_at: job.timestamp,
+        created_at: job.timestamp,
+      });
+    } catch (err) {
+      if (err instanceof ConfidentialLeakDetectedError) {
+        return res.status(400).json({ detail: err.message });
+      }
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // --- Centralized Property Ad Templates & Chatbot Drafts ---
+  app.get('/api/v1/admin/ad-templates/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['ad_templates', 'bots'])) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const cat = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+    const deal = typeof req.query.deal_type === 'string' ? req.query.deal_type.trim().toLowerCase() : '';
+    const activeOnly = req.query.active === 'true';
+
+    const filtered = store.adTemplates
+      .filter((t) => {
+        if (cat && t.categorySlug.toLowerCase() !== cat) return false;
+        if (deal && t.dealType.toLowerCase() !== deal) return false;
+        if (activeOnly && !t.isActive) return false;
+        return true;
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'fa'));
+
     return res.json({
-      id: job.id,
-      property_id: job.propertyId,
-      property_code_snapshot: job.propertyCode,
-      property_title_snapshot: job.propertyTitle,
-      platform: job.platform,
-      destination: job.destination,
-      status: job.status,
-      last_error: job.message,
-      updated_at: job.timestamp,
-      created_at: job.timestamp,
+      results: filtered.map(serializeAdTemplate),
+      field_catalog: AVAILABLE_AD_FIELD_CATALOG,
     });
   });
+
+  app.post('/api/v1/admin/ad-templates/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'ad_templates');
+    if (!auth) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const actorLabel = auth.account.fullName || auth.account.username;
+    try {
+      const normalized = normalizeAdTemplateInput((req.body || {}) as Record<string, unknown>, false);
+      let uniqueKey = normalized.key || `custom_${crypto.randomUUID().slice(0, 6)}`;
+      let suffix = 2;
+      while (store.adTemplates.some((t) => t.key === uniqueKey)) {
+        uniqueKey = `${normalized.key}_${suffix}`;
+        suffix += 1;
+      }
+      if (normalized.isDefault && normalized.categorySlug) {
+        for (const t of store.adTemplates) {
+          if (t.categorySlug === normalized.categorySlug && t.dealType === normalized.dealType) {
+            t.isDefault = false;
+          }
+        }
+      }
+      const now = nowIso();
+      const created: StoredAdTemplate = {
+        id: `adtmpl-${crypto.randomUUID().slice(0, 10)}`,
+        key: uniqueKey,
+        name: normalized.name!,
+        description: normalized.description ?? '',
+        categorySlug: normalized.categorySlug ?? '',
+        dealType: normalized.dealType ?? 'sale_presale',
+        isActive: normalized.isActive ?? true,
+        isDefault: Boolean(normalized.isDefault),
+        isSystemCore: false,
+        headerText: normalized.headerText ?? '',
+        footerText: normalized.footerText ?? '',
+        dividerText: normalized.dividerText ?? '------------------------',
+        includeContactInfo: normalized.includeContactInfo ?? true,
+        includeSocialLinks: normalized.includeSocialLinks ?? true,
+        includeSiteUrl: normalized.includeSiteUrl ?? true,
+        fieldsConfig: normalized.fieldsConfig ?? [],
+        sortOrder: normalized.sortOrder ?? 150,
+        createdByLabel: actorLabel,
+        updatedByLabel: actorLabel,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.adTemplates.push(created);
+      const serialized = serializeAdTemplate(created);
+      recordAdTemplateAuditInStore(
+        store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+        {
+          templateId: created.id,
+          templateKey: created.key,
+          templateName: created.name,
+          action: 'create',
+          source: 'admin_ui',
+          actorType: 'admin',
+          actorLabel,
+          details: `ایجاد قالب آگهی جدید: ${created.name}`,
+          afterSnapshot: serialized,
+        },
+      );
+      saveStore();
+      return res.status(201).json(serialized);
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/v1/admin/ad-templates/history/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'ad_templates')) return;
+    const templateId = typeof req.query.template_id === 'string' ? req.query.template_id.trim() : '';
+    const templateKey = typeof req.query.template_key === 'string' ? req.query.template_key.trim() : '';
+    const logs = store.adTemplateAuditLogs
+      .filter((l) => {
+        if (templateId && l.templateId !== templateId) return false;
+        if (templateKey && l.templateKey !== templateKey) return false;
+        return true;
+      })
+      .slice(0, 100);
+    return res.json({ results: logs.map(serializeAdTemplateAudit) });
+  });
+
+  app.post('/api/v1/admin/ad-templates/preview/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['ad_templates', 'bots', 'properties'])) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const body = (req.body || {}) as Record<string, unknown>;
+    const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
+    const matchedProp = propertyId
+      ? store.catalogContext.find((p) => p.id === propertyId || p.code === propertyId)
+      : store.catalogContext.find((p) => p.status === 'active') ?? store.catalogContext[0];
+
+    let propPayload =
+      body.property_data && typeof body.property_data === 'object'
+        ? { ...(body.property_data as Record<string, unknown>) }
+        : catalogEntryToAdPayload(matchedProp);
+
+    if (body.sample_deal_type && typeof body.sample_deal_type === 'string') {
+      propPayload = {
+        ...propPayload,
+        deal_type: body.sample_deal_type,
+      };
+    }
+
+    const baseTemplate = resolveAdTemplate(store.adTemplates, {
+      categorySlug: String(propPayload.category_slug ?? propPayload.category ?? 'apartment'),
+      dealType: String(propPayload.deal_type ?? propPayload.dealType ?? 'sale'),
+      propertyData: propPayload,
+      templateId: body.template_id ? String(body.template_id) : undefined,
+      templateKey: body.template_key ? String(body.template_key) : undefined,
+    });
+
+    let effectiveTemplate: StoredAdTemplate = {
+      ...baseTemplate,
+      fieldsConfig: baseTemplate.fieldsConfig.map((f) => ({ ...f })),
+    };
+
+    const rawOverride = body.template_override ?? body.templateOverride;
+    if (rawOverride && typeof rawOverride === 'object') {
+      try {
+        const patch = normalizeAdTemplateInput(rawOverride as Record<string, unknown>, true);
+        effectiveTemplate = {
+          ...effectiveTemplate,
+          ...patch,
+          key: effectiveTemplate.key,
+          id: effectiveTemplate.id,
+          fieldsConfig: patch.fieldsConfig ?? effectiveTemplate.fieldsConfig,
+        };
+      } catch (err) {
+        return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    try {
+      const rendered = renderAdWithTemplate({
+        template: effectiveTemplate,
+        propertyData: propPayload,
+        contactCtx: getExpressAdContactContext(),
+        includePrice: body.include_price !== false && body.includePrice !== false,
+      });
+      return res.json({
+        rendered_text: rendered.renderedText,
+        template_id: rendered.templateId,
+        template_key: rendered.templateKey,
+        template_name: rendered.templateName,
+        deal_mode: rendered.dealMode,
+        used_fields: rendered.usedFields,
+        skipped_fields: rendered.skippedFields,
+        property_code: String(propPayload.code ?? ''),
+        property_title: String(propPayload.title ?? ''),
+      });
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/v1/admin/ad-templates/:id/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'ad_templates')) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const tmpl = store.adTemplates.find((t) => t.id === req.params.id || t.key === req.params.id);
+    if (!tmpl) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
+    return res.json(serializeAdTemplate(tmpl));
+  });
+
+  const updateAdTemplateHandler = (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'ad_templates');
+    if (!auth) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const tmpl = store.adTemplates.find((t) => t.id === req.params.id || t.key === req.params.id);
+    if (!tmpl) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
+    const actorLabel = auth.account.fullName || auth.account.username;
+    const before = serializeAdTemplate(tmpl);
+    try {
+      const patch = normalizeAdTemplateInput((req.body || {}) as Record<string, unknown>, true);
+      if (tmpl.isSystemCore && patch.key && patch.key !== tmpl.key) {
+        return res.status(400).json({ detail: 'شناسه کلیدی قالب های پایه سیستم قابل تغییر نیست.' });
+      }
+      if (patch.key && patch.key !== tmpl.key) {
+        if (store.adTemplates.some((other) => other.id !== tmpl.id && other.key === patch.key)) {
+          return res.status(400).json({ detail: 'شناسه کلیدی وارد شده تکراری است.' });
+        }
+        tmpl.key = patch.key;
+      }
+      if (patch.name !== undefined) tmpl.name = patch.name;
+      if (patch.description !== undefined) tmpl.description = patch.description;
+      if (patch.categorySlug !== undefined) tmpl.categorySlug = patch.categorySlug;
+      if (patch.dealType !== undefined) tmpl.dealType = patch.dealType;
+      if (patch.isActive !== undefined) tmpl.isActive = patch.isActive;
+      if (patch.isDefault !== undefined) {
+        if (patch.isDefault && tmpl.categorySlug) {
+          for (const other of store.adTemplates) {
+            if (other.id !== tmpl.id && other.categorySlug === tmpl.categorySlug && other.dealType === tmpl.dealType) {
+              other.isDefault = false;
+            }
+          }
+        }
+        tmpl.isDefault = patch.isDefault;
+      }
+      if (patch.headerText !== undefined) tmpl.headerText = patch.headerText;
+      if (patch.footerText !== undefined) tmpl.footerText = patch.footerText;
+      if (patch.dividerText !== undefined) tmpl.dividerText = patch.dividerText;
+      if (patch.includeContactInfo !== undefined) tmpl.includeContactInfo = patch.includeContactInfo;
+      if (patch.includeSocialLinks !== undefined) tmpl.includeSocialLinks = patch.includeSocialLinks;
+      if (patch.includeSiteUrl !== undefined) tmpl.includeSiteUrl = patch.includeSiteUrl;
+      if (patch.sortOrder !== undefined) tmpl.sortOrder = patch.sortOrder;
+      if (patch.fieldsConfig !== undefined) tmpl.fieldsConfig = patch.fieldsConfig;
+
+      tmpl.updatedByLabel = actorLabel;
+      tmpl.updatedAt = nowIso();
+      const after = serializeAdTemplate(tmpl);
+      recordAdTemplateAuditInStore(
+        store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+        {
+          templateId: tmpl.id,
+          templateKey: tmpl.key,
+          templateName: tmpl.name,
+          action: 'update',
+          source: 'admin_ui',
+          actorType: 'admin',
+          actorLabel,
+          details: `ویرایش قالب آگهی: ${tmpl.name}`,
+          beforeSnapshot: before,
+          afterSnapshot: after,
+        },
+      );
+      saveStore();
+      return res.json(after);
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  app.patch('/api/v1/admin/ad-templates/:id/', updateAdTemplateHandler);
+  app.put('/api/v1/admin/ad-templates/:id/', updateAdTemplateHandler);
+
+  app.delete('/api/v1/admin/ad-templates/:id/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'ad_templates');
+    if (!auth) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const idx = store.adTemplates.findIndex((t) => t.id === req.params.id || t.key === req.params.id);
+    if (idx === -1) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
+    const tmpl = store.adTemplates[idx];
+    if (tmpl.isSystemCore) {
+      return res.status(400).json({
+        detail: 'قالب های پایه سیستم قابل حذف نیستند؛ می توانید آن ها را ویرایش یا غیرفعال کنید.',
+      });
+    }
+    const actorLabel = auth.account.fullName || auth.account.username;
+    const before = serializeAdTemplate(tmpl);
+    store.adTemplates.splice(idx, 1);
+    recordAdTemplateAuditInStore(
+      store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+      {
+        templateId: null,
+        templateKey: tmpl.key,
+        templateName: tmpl.name,
+        action: 'delete',
+        source: 'admin_ui',
+        actorType: 'admin',
+        actorLabel,
+        details: `حذف قالب آگهی: ${tmpl.name}`,
+        beforeSnapshot: before,
+      },
+    );
+    saveStore();
+    return res.json({ deleted: true, key: tmpl.key });
+  });
+
+  app.post('/api/v1/admin/ad-templates/:id/set-default/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'ad_templates');
+    if (!auth) return;
+    store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const tmpl = store.adTemplates.find((t) => t.id === req.params.id || t.key === req.params.id);
+    if (!tmpl) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
+    const actorLabel = auth.account.fullName || auth.account.username;
+    for (const other of store.adTemplates) {
+      if (other.id !== tmpl.id && other.categorySlug === tmpl.categorySlug && other.dealType === tmpl.dealType) {
+        other.isDefault = false;
+      }
+    }
+    tmpl.isDefault = true;
+    tmpl.isActive = true;
+    tmpl.updatedByLabel = actorLabel;
+    tmpl.updatedAt = nowIso();
+    const after = serializeAdTemplate(tmpl);
+    recordAdTemplateAuditInStore(
+      store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+      {
+        templateId: tmpl.id,
+        templateKey: tmpl.key,
+        templateName: tmpl.name,
+        action: 'set_default',
+        source: 'admin_ui',
+        actorType: 'admin',
+        actorLabel,
+        details: `تنظیم قالب پیش فرض برای دسته ${tmpl.categorySlug || 'همه'}`,
+        afterSnapshot: after,
+      },
+    );
+    saveStore();
+    return res.json(after);
+  });
+
+  app.patch('/api/v1/chatbot/ad-drafts/:id/', (req: Request, res: Response) => {
+    const scopeKey = getScopeKey(req);
+    const actor = resolveExpressChatbotActor(req, scopeKey, 'کاربر');
+    const draft = store.chatbotAdDrafts.find((d) => d.id === req.params.id);
+    if (!draft) return res.status(404).json({ detail: 'پیش نویس آگهی یافت نشد.' });
+    if (!canEditChatbotAdDraft(actor, draft)) {
+      return res.status(403).json({ detail: 'شما مجوز ویرایش این پیش نویس را ندارید.' });
+    }
+    const edited = String(req.body?.edited_text ?? req.body?.editedText ?? '').trim();
+    if (!edited) {
+      return res.status(400).json({ detail: 'متن ویرایش شده نمی تواند خالی باشد.' });
+    }
+    try {
+      assertNoConfidentialLeak(edited);
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+    draft.editedText = edited;
+    draft.updatedAt = nowIso();
+    recordAdTemplateAuditInStore(
+      store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+      {
+        templateId: draft.templateId,
+        templateKey: draft.templateKey,
+        templateName: draft.templateName,
+        action: 'chatbot_draft_edit',
+        source: 'chatbot',
+        actorType: actor.actorScope,
+        actorLabel: actor.actorLabel,
+        details: `ویرایش مستقیم پیش نویس آگهی ${draft.propertyCode}`,
+      },
+    );
+    saveStore();
+    return res.json(serializeChatbotAdDraft(draft));
+  });
+
+  app.post('/api/v1/chatbot/ad-drafts/:id/publish/', async (req: Request, res: Response) => {
+    const scopeKey = getScopeKey(req);
+    const actor = resolveExpressChatbotActor(req, scopeKey, 'کاربر');
+    if (!canPublishBotsFromChatbot(actor)) {
+      recordAdTemplateAuditInStore(
+        store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+        {
+          templateId: null,
+          templateKey: '',
+          templateName: '',
+          action: 'permission_denied',
+          source: 'chatbot',
+          actorType: actor.actorScope,
+          actorLabel: actor.actorLabel,
+          details: 'تلاش غیرمجاز برای انتشار پیش نویس آگهی در ربات',
+        },
+      );
+      saveStore();
+      return res.status(403).json({
+        detail: 'انتشار آگهی در تلگرام یا روبیکا فقط برای مدیران دارای مجوز ربات و املاک مجاز است.',
+      });
+    }
+    const draft = store.chatbotAdDrafts.find((d) => d.id === req.params.id);
+    if (!draft) return res.status(404).json({ detail: 'پیش نویس آگهی یافت نشد.' });
+    if (req.body?.confirm !== true) {
+      return res.status(400).json({ detail: 'تایید صریح انتشار (confirm=true) الزامی است.' });
+    }
+    const platform = String(req.body?.platform ?? '').trim().toLowerCase();
+    if (platform !== 'telegram' && platform !== 'rubika') {
+      return res.status(400).json({ detail: 'پلتفرم باید telegram یا rubika باشد.' });
+    }
+
+    const captionOverride = String(req.body?.edited_text ?? req.body?.editedText ?? '').trim();
+    const caption = (captionOverride || draft.editedText || draft.renderedText).trim();
+    if (captionOverride) {
+      try {
+        assertNoConfidentialLeak(captionOverride);
+        draft.editedText = captionOverride;
+      } catch (err) {
+        return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    const dispatched = await dispatchExpressBotTextPost({
+      store: store as unknown as Parameters<typeof dispatchExpressBotTextPost>[0]['store'],
+      platform: platform as BotPlatform,
+      caption,
+      destinationOverride: req.body?.destination ? String(req.body.destination).trim() : undefined,
+      propertyId: draft.propertyId ?? undefined,
+      propertyCode: draft.propertyCode,
+      propertyTitle: draft.templateName,
+      actorLabel: actor.actorLabel,
+      proxyAccessor: telegramProxyAccessor,
+    });
+    if (!dispatched.ok) {
+      saveStore();
+      return res.status(dispatched.status).json({ detail: dispatched.detail });
+    }
+    if (!draft.publishedPlatforms.includes(platform)) {
+      draft.publishedPlatforms.push(platform);
+    }
+    draft.status = 'published';
+    draft.updatedAt = nowIso();
+    recordAdTemplateAuditInStore(
+      store as unknown as Parameters<typeof recordAdTemplateAuditInStore>[0],
+      {
+        templateId: draft.templateId,
+        templateKey: draft.templateKey,
+        templateName: draft.templateName,
+        action: 'chatbot_publish',
+        source: 'chatbot',
+        actorType: 'admin',
+        actorLabel: actor.actorLabel,
+        details: `انتشار تاییدشده پیش نویس آگهی در ${platform} (${dispatched.destination})`,
+      },
+    );
+    saveStore();
+    return res.json({
+      ok: true,
+      platform,
+      destination: dispatched.destination,
+      external_message_id: dispatched.externalMessageId,
+      draft: serializeChatbotAdDraft(draft),
+    });
+  });
+
+  // --- Announcement Messages & UI Visibility Management ---
+  function resolveExpressViewerIdentity(req: Request): {
+    actorKey: string;
+    isCustomer: boolean;
+    isAdmin: boolean;
+    isPrimaryAdmin: boolean;
+    generatedGuestToken: string | null;
+  } {
+    const authHeader = (req.header('Authorization') || '').trim();
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        const adminPayload = verifyAdminJwt(token);
+        if (adminPayload) {
+          const session = store.adminSessions.find(
+            (s) => s.id === adminPayload.sid && s.adminId === adminPayload.sub,
+          );
+          const account = store.adminAccounts.find((a) => a.id === adminPayload.sub);
+          if (
+            session &&
+            !session.isRevoked &&
+            new Date(session.expiresAt).getTime() > Date.now() &&
+            account &&
+            account.isActive
+          ) {
+            return {
+              actorKey: `admin:${account.id}`,
+              isCustomer: false,
+              isAdmin: true,
+              isPrimaryAdmin: Boolean(account.isPrimaryAdmin),
+              generatedGuestToken: null,
+            };
+          }
+        }
+
+        // Verified non-admin customer token (local mock JWT or DRF customer JWT)
+        const rawCustomerScope = (req.header('X-Kashaneh-User') || '').trim();
+        const safeScope =
+          /^[a-zA-Z0-9_-]{2,64}$/.test(rawCustomerScope) &&
+          !rawCustomerScope.startsWith('admin:')
+            ? rawCustomerScope
+            : crypto.createHash('sha256').update(token).digest('hex').slice(0, 24);
+        return {
+          actorKey: `customer:${safeScope}`,
+          isCustomer: true,
+          isAdmin: false,
+          isPrimaryAdmin: false,
+          generatedGuestToken: null,
+        };
+      }
+    }
+
+    const cookies = parseCookiesHeader(req.header('Cookie'));
+    const cookieVid = normalizeGuestToken(cookies.kashaneh_guest_vid);
+    const headerVid = normalizeGuestToken(req.header('X-Kashaneh-Viewer-Id'));
+    let guestVid = cookieVid || headerVid;
+    let generatedGuestToken: string | null = null;
+    if (!guestVid) {
+      guestVid = crypto.randomUUID().replace(/-/g, '');
+      generatedGuestToken = guestVid;
+    }
+    return {
+      actorKey: `guest:${guestVid}`,
+      isCustomer: false,
+      isAdmin: false,
+      isPrimaryAdmin: false,
+      generatedGuestToken,
+    };
+  }
+
+  function applyGuestCookieIfGenerated(res: Response, generatedToken: string | null): void {
+    if (!generatedToken) return;
+    res.cookie('kashaneh_guest_vid', generatedToken, {
+      maxAge: 365 * 86400 * 1000,
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+    });
+  }
+
+  app.get('/api/v1/messages/active/', (req: Request, res: Response) => {
+    const pageKey = String(req.query.page || 'home').trim() || 'home';
+    const viewer = resolveExpressViewerIdentity(req);
+    const results = filterActiveMessagesForViewer(store.announcements, store.announcementStates, {
+      actorKey: viewer.actorKey,
+      pageKey,
+      isCustomer: viewer.isCustomer,
+      isAdmin: viewer.isAdmin,
+    });
+    applyGuestCookieIfGenerated(res, viewer.generatedGuestToken);
+    return res.json({
+      results,
+      page: pageKey,
+      viewer_scope: viewer.actorKey.split(':')[0],
+    });
+  });
+
+  app.post('/api/v1/messages/:messageId/view/', (req: Request, res: Response) => {
+    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    if (!msg) {
+      return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
+    }
+    const viewer = resolveExpressViewerIdentity(req);
+    const ts = nowIso();
+    let state = store.announcementStates.find(
+      (s) => s.messageId === msg.id && s.actorKey === viewer.actorKey,
+    );
+    if (!state) {
+      state = {
+        id: `mstate-${crypto.randomUUID().slice(0, 12)}`,
+        messageId: msg.id,
+        actorKey: viewer.actorKey,
+        dismissedVersion: 0,
+        lastViewedVersion: 0,
+        dismissedAt: null,
+        lastViewedAt: null,
+        updatedAt: ts,
+      };
+      store.announcementStates.push(state);
+    }
+    if (state.lastViewedVersion < msg.version) {
+      state.lastViewedVersion = msg.version;
+      state.lastViewedAt = ts;
+      state.updatedAt = ts;
+      msg.viewCount += 1;
+      saveStore();
+    }
+    applyGuestCookieIfGenerated(res, viewer.generatedGuestToken);
+    return res.json({ ok: true, view_count: msg.viewCount });
+  });
+
+  app.post('/api/v1/messages/:messageId/dismiss/', (req: Request, res: Response) => {
+    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    if (!msg) {
+      return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
+    }
+    const viewer = resolveExpressViewerIdentity(req);
+    const ts = nowIso();
+    let state = store.announcementStates.find(
+      (s) => s.messageId === msg.id && s.actorKey === viewer.actorKey,
+    );
+    if (!state) {
+      state = {
+        id: `mstate-${crypto.randomUUID().slice(0, 12)}`,
+        messageId: msg.id,
+        actorKey: viewer.actorKey,
+        dismissedVersion: 0,
+        lastViewedVersion: 0,
+        dismissedAt: null,
+        lastViewedAt: null,
+        updatedAt: ts,
+      };
+      store.announcementStates.push(state);
+    }
+
+    let shouldIncrement = false;
+    if (msg.behaviorMode === 'dismiss_forever') {
+      if (state.dismissedVersion < msg.version) {
+        state.dismissedVersion = msg.version;
+        state.dismissedAt = ts;
+        state.updatedAt = ts;
+        shouldIncrement = true;
+      }
+    } else {
+      state.dismissedAt = ts;
+      state.updatedAt = ts;
+      shouldIncrement = true;
+    }
+
+    if (shouldIncrement) {
+      msg.dismissCount += 1;
+      saveStore();
+    }
+
+    applyGuestCookieIfGenerated(res, viewer.generatedGuestToken);
+    return res.json({
+      ok: true,
+      message_id: msg.id,
+      dismissed_version: state.dismissedVersion,
+      behavior_mode: msg.behaviorMode,
+      dismiss_count: msg.dismissCount,
+    });
+  });
+
+  app.get('/api/v1/admin/messages/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'messages')) return;
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const mtype = String(req.query.message_type || '').trim();
+    const dmode = String(req.query.display_mode || '').trim();
+    const statusFilter = String(req.query.publish_status || '').trim();
+
+    const nowMs = Date.now();
+    let rows = [...store.announcements]
+      .sort((a, b) => {
+        if (b.priority !== a.priority) return b.priority - a.priority;
+        return b.createdAt.localeCompare(a.createdAt);
+      })
+      .map((m) => serializeAnnouncement(m, nowMs));
+
+    if (search) {
+      rows = rows.filter(
+        (r) => r.title.toLowerCase().includes(search) || r.body.toLowerCase().includes(search),
+      );
+    }
+    if (mtype) {
+      rows = rows.filter((r) => r.message_type === mtype);
+    }
+    if (dmode) {
+      rows = rows.filter((r) => r.display_mode === dmode);
+    }
+    if (statusFilter) {
+      rows = rows.filter((r) => r.publish_status === statusFilter);
+    }
+
+    return res.json({
+      results: rows,
+      catalog: {
+        message_types: MESSAGE_TYPE_CHOICES,
+        display_modes: DISPLAY_MODE_CHOICES,
+        appearance_themes: APPEARANCE_THEME_CHOICES,
+        audiences: AUDIENCE_CHOICES,
+        behaviors: BEHAVIOR_MODE_CHOICES,
+        target_pages: TARGET_PAGE_CATALOG,
+      },
+    });
+  });
+
+  app.post('/api/v1/admin/messages/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'messages');
+    if (!auth) return;
+
+    const validated = validateAnnouncementPayload((req.body || {}) as Record<string, unknown>, false);
+    if (!validated.ok) {
+      return res.status(400).json({ detail: validated.detail });
+    }
+
+    const ts = nowIso();
+    const created: StoredAnnouncementMessage = {
+      id: crypto.randomUUID(),
+      title: validated.data.title!,
+      body: validated.data.body!,
+      messageType: validated.data.messageType!,
+      displayMode: validated.data.displayMode!,
+      appearanceTheme: validated.data.appearanceTheme!,
+      ctaLabel: validated.data.ctaLabel ?? '',
+      ctaUrl: validated.data.ctaUrl ?? '',
+      isActive: validated.data.isActive ?? true,
+      startsAt: validated.data.startsAt ?? null,
+      endsAt: validated.data.endsAt ?? null,
+      priority: validated.data.priority ?? 10,
+      targetPages: validated.data.targetPages ?? ['all_public'],
+      audience: validated.data.audience ?? 'all',
+      behaviorMode: validated.data.behaviorMode ?? 'dismiss_forever',
+      dismissible: validated.data.dismissible ?? true,
+      version: 1,
+      viewCount: 0,
+      dismissCount: 0,
+      createdById: auth.account.id,
+      createdByLabel: auth.account.username,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    store.announcements.unshift(created);
+    saveStore();
+    return res.status(201).json(serializeAnnouncement(created));
+  });
+
+  app.get('/api/v1/admin/messages/:messageId/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'messages')) return;
+    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    if (!msg) {
+      return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
+    }
+    return res.json(serializeAnnouncement(msg));
+  });
+
+  const updateAdminMessageHandler = (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'messages')) return;
+    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    if (!msg) {
+      return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
+    }
+
+    const validated = validateAnnouncementPayload((req.body || {}) as Record<string, unknown>, true);
+    if (!validated.ok) {
+      return res.status(400).json({ detail: validated.detail });
+    }
+
+    const nextStarts = 'startsAt' in validated.data ? validated.data.startsAt : msg.startsAt;
+    const nextEnds = 'endsAt' in validated.data ? validated.data.endsAt : msg.endsAt;
+    if (nextStarts && nextEnds && Date.parse(nextEnds) <= Date.parse(nextStarts)) {
+      return res.status(400).json({ detail: 'تاریخ پایان انتشار باید بعد از تاریخ شروع انتشار باشد.' });
+    }
+
+    Object.assign(msg, validated.data);
+    msg.updatedAt = nowIso();
+    saveStore();
+    return res.json(serializeAnnouncement(msg));
+  };
+  app.patch('/api/v1/admin/messages/:messageId/', updateAdminMessageHandler);
+  app.put('/api/v1/admin/messages/:messageId/', updateAdminMessageHandler);
+
+  app.delete('/api/v1/admin/messages/:messageId/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'messages')) return;
+    const idx = store.announcements.findIndex((m) => m.id === req.params.messageId);
+    if (idx === -1) {
+      return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
+    }
+    const removed = store.announcements[idx];
+    store.announcements.splice(idx, 1);
+    store.announcementStates = store.announcementStates.filter((s) => s.messageId !== removed.id);
+    saveStore();
+    return res.json({ deleted: true, id: removed.id });
+  });
+
+  app.post('/api/v1/admin/messages/:messageId/republish/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'messages')) return;
+    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    if (!msg) {
+      return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
+    }
+    msg.version += 1;
+    msg.isActive = true;
+    if (msg.endsAt && Date.parse(msg.endsAt) <= Date.now()) {
+      msg.endsAt = null;
+    }
+    msg.updatedAt = nowIso();
+    saveStore();
+    return res.json(serializeAnnouncement(msg));
+  });
+
+  app.get('/api/v1/visibility/', (req: Request, res: Response) => {
+    store.uiVisibilityRules = ensureDefaultVisibilityRules(store.uiVisibilityRules, nowIso());
+    const viewer = resolveExpressViewerIdentity(req);
+    const byKey = resolveEffectiveVisibilityMap(store.uiVisibilityRules, viewer.isPrimaryAdmin);
+    return res.json({
+      rules: Object.values(byKey),
+      by_key: byKey,
+    });
+  });
+
+  app.get('/api/v1/admin/visibility/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'visibility')) return;
+    store.uiVisibilityRules = ensureDefaultVisibilityRules(store.uiVisibilityRules, nowIso());
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const category = String(req.query.category || '').trim();
+    const statusFilter = String(req.query.status || '').trim();
+
+    let rows = store.uiVisibilityRules.map((r) => serializeVisibilityRule(r));
+    if (search) {
+      rows = rows.filter(
+        (r) =>
+          r.title.toLowerCase().includes(search) ||
+          r.location_label.toLowerCase().includes(search) ||
+          r.section_key.toLowerCase().includes(search),
+      );
+    }
+    if (category) {
+      rows = rows.filter((r) => r.category === category);
+    }
+    if (statusFilter === 'hidden') {
+      rows = rows.filter((r) => !r.desktop_visible || !r.mobile_visible);
+    } else if (statusFilter === 'visible') {
+      rows = rows.filter((r) => r.desktop_visible && r.mobile_visible);
+    }
+
+    return res.json({
+      results: rows,
+      categories: VISIBILITY_CATEGORY_CHOICES,
+    });
+  });
+
+  app.patch('/api/v1/admin/visibility/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'visibility');
+    if (!auth) return;
+    store.uiVisibilityRules = ensureDefaultVisibilityRules(store.uiVisibilityRules, nowIso());
+
+    const updates = (req.body as { updates?: unknown })?.updates;
+    if (!Array.isArray(updates)) {
+      return res.status(400).json({ detail: 'فیلد updates باید فهرستی از تغییرات بخش ها باشد.' });
+    }
+
+    const ts = nowIso();
+    for (const item of updates) {
+      if (!item || typeof item !== 'object') continue;
+      const key = String((item as Record<string, unknown>).section_key ?? (item as Record<string, unknown>).sectionKey ?? '').trim();
+      if (!key) continue;
+      const rule = store.uiVisibilityRules.find((r) => r.sectionKey === key);
+      if (!rule || rule.isProtectedForPrimaryAdmin) continue;
+      const rec = item as Record<string, unknown>;
+      if ('desktop_visible' in rec || 'desktopVisible' in rec) {
+        rule.desktopVisible = Boolean(rec.desktop_visible ?? rec.desktopVisible);
+      }
+      if ('mobile_visible' in rec || 'mobileVisible' in rec) {
+        rule.mobileVisible = Boolean(rec.mobile_visible ?? rec.mobileVisible);
+      }
+      rule.updatedByLabel = auth.account.username;
+      rule.updatedAt = ts;
+    }
+
+    saveStore();
+    return res.json({
+      results: store.uiVisibilityRules.map((r) => serializeVisibilityRule(r)),
+    });
+  });
+
+  // IMPORTANT: /reset/ MUST stay registered before /:sectionKey/!
+  app.post('/api/v1/admin/visibility/reset/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'visibility');
+    if (!auth) return;
+    store.uiVisibilityRules = ensureDefaultVisibilityRules(store.uiVisibilityRules, nowIso());
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const targetKey = String(body.section_key ?? body.sectionKey ?? '').trim();
+    const ts = nowIso();
+
+    if (targetKey) {
+      const rule = store.uiVisibilityRules.find((r) => r.sectionKey === targetKey);
+      if (!rule) {
+        return res.status(404).json({ detail: 'بخش مورد نظر یافت نشد.' });
+      }
+      rule.desktopVisible = rule.defaultDesktopVisible;
+      rule.mobileVisible = rule.defaultMobileVisible;
+      rule.updatedByLabel = auth.account.username;
+      rule.updatedAt = ts;
+    } else {
+      for (const rule of store.uiVisibilityRules) {
+        rule.desktopVisible = rule.defaultDesktopVisible;
+        rule.mobileVisible = rule.defaultMobileVisible;
+        rule.updatedByLabel = auth.account.username;
+        rule.updatedAt = ts;
+      }
+    }
+
+    saveStore();
+    return res.json({
+      results: store.uiVisibilityRules.map((r) => serializeVisibilityRule(r)),
+    });
+  });
+
+  const updateVisibilityRuleHandler = (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'visibility');
+    if (!auth) return;
+    store.uiVisibilityRules = ensureDefaultVisibilityRules(store.uiVisibilityRules, nowIso());
+
+    const rule = store.uiVisibilityRules.find((r) => r.sectionKey === req.params.sectionKey);
+    if (!rule) {
+      return res.status(404).json({ detail: 'بخش مورد نظر یافت نشد.' });
+    }
+    if (rule.isProtectedForPrimaryAdmin) {
+      return res.status(400).json({
+        detail: 'این بخش برای جلوگیری از قفل شدن دسترسی مدیر اصلی همیشه فعال می ماند.',
+      });
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    if ('desktop_visible' in body || 'desktopVisible' in body) {
+      rule.desktopVisible = Boolean(body.desktop_visible ?? body.desktopVisible);
+    }
+    if ('mobile_visible' in body || 'mobileVisible' in body) {
+      rule.mobileVisible = Boolean(body.mobile_visible ?? body.mobileVisible);
+    }
+    rule.updatedByLabel = auth.account.username;
+    rule.updatedAt = nowIso();
+    saveStore();
+    return res.json(serializeVisibilityRule(rule));
+  };
+  app.patch('/api/v1/admin/visibility/:sectionKey/', updateVisibilityRuleHandler);
+  app.put('/api/v1/admin/visibility/:sectionKey/', updateVisibilityRuleHandler);
 
   // --- Frontend Serving: Vite Middleware in Dev, Static Dist in Production ---
   if (!IS_PROD) {

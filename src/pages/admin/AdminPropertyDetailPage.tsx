@@ -5,6 +5,7 @@ import {
   Calendar,
   Edit3,
   ExternalLink,
+  Eye,
   Lock,
   RotateCcw,
   Send,
@@ -16,6 +17,8 @@ import { StatusIndicator } from '../../components/property/StatusIndicator';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Dialog } from '../../components/ui/Dialog';
+import { Input, Select, Textarea } from '../../components/ui/FormControls';
 import { SafeImage } from '../../components/ui/SafeImage';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useAuth } from '../../contexts/AuthContext';
@@ -31,18 +34,37 @@ import {
   toPersianDigits,
 } from '../../lib/formatters';
 import { kashanehApi } from '../../services/kashanehApi';
-import type { Property, PropertyLocationAdmin, PublicationHistoryItem } from '../../types/kashaneh';
+import type {
+  AdTemplate,
+  BotPreviewResult,
+  Property,
+  PropertyLocationAdmin,
+  PublicationHistoryItem,
+} from '../../types/kashaneh';
 
 export function AdminPropertyDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showToast } = useToast();
+
+  const canPublishBot = hasPermission('bots') && hasPermission('properties');
 
   const [property, setProperty] = useState<Property | null>(null);
   const [adminLocation, setAdminLocation] = useState<PropertyLocationAdmin | null>(null);
   const [pubJobs, setPubJobs] = useState<PublicationHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Bot preview & publish dialog state
+  const [botModalOpen, setBotModalOpen] = useState(false);
+  const [adTemplates, setAdTemplates] = useState<AdTemplate[]>([]);
+  const [botPlatform, setBotPlatform] = useState<'telegram' | 'rubika'>('telegram');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [botDestination, setBotDestination] = useState<string>('');
+  const [botCaption, setBotCaption] = useState<string>('');
+  const [botPreviewMeta, setBotPreviewMeta] = useState<BotPreviewResult | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [publishingBot, setPublishingBot] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -97,6 +119,74 @@ export function AdminPropertyDetailPage() {
     showToast('حذف زمان بندی شده لغو شد', `${updated.code} به حالت فعال بازگشت.`, 'success');
   };
 
+  const loadBotPreview = async (
+    propId: string,
+    platform: 'telegram' | 'rubika',
+    templateId: string
+  ) => {
+    setLoadingPreview(true);
+    try {
+      const res = await kashanehApi.previewBotProperty(platform, {
+        propertyId: propId,
+        ...(templateId ? { templateId } : {}),
+      });
+      setBotPreviewMeta(res);
+      setBotCaption(res.caption);
+      setBotDestination((prev) => prev || res.destination);
+    } catch (err) {
+      showToast(
+        'خطا در پیش نمایش ربات',
+        err instanceof Error ? err.message : 'امکان دریافت پیش نمایش قالب آگهی وجود ندارد.',
+        'error'
+      );
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  const handleOpenBotModal = async () => {
+    if (!property) return;
+    setBotModalOpen(true);
+    setBotDestination('');
+    if (adTemplates.length === 0) {
+      try {
+        const res = await kashanehApi.listAdTemplates({ activeOnly: true });
+        setAdTemplates(res.results);
+      } catch {
+        // fallback cleanly to default resolution
+      }
+    }
+    await loadBotPreview(property.id, botPlatform, selectedTemplateId);
+  };
+
+  const handlePublishToBot = async () => {
+    if (!property) return;
+    setPublishingBot(true);
+    try {
+      const job = await kashanehApi.publishBotProperty(botPlatform, {
+        propertyId: property.id,
+        ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
+        ...(botCaption.trim() ? { captionOverride: botCaption.trim() } : {}),
+        ...(botDestination.trim() ? { destination: botDestination.trim() } : {}),
+      });
+      setPubJobs((prev) => [job, ...prev]);
+      setBotModalOpen(false);
+      showToast(
+        'درخواست انتشار ثبت شد',
+        `وضعیت انتشار در ${botPlatform === 'telegram' ? 'تلگرام' : 'روبیکا'}: ${publishStatusLabel(job.status)}`,
+        job.status === 'failed' ? 'error' : 'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در انتشار آگهی',
+        err instanceof Error ? err.message : 'انتشار آگهی در ربات انجام نشد.',
+        'error'
+      );
+    } finally {
+      setPublishingBot(false);
+    }
+  };
+
   return (
     <AdminLayout
       title={property ? `پرونده ملک ${property.code}` : 'مشاهده پرونده ملک'}
@@ -110,6 +200,12 @@ export function AdminPropertyDetailPage() {
                 مشاهده عمومی
               </Button>
             </Link>
+            {canPublishBot && (
+              <Button variant="gold" size="sm" onClick={() => void handleOpenBotModal()}>
+                <Send className="h-4 w-4" />
+                پیش نمایش و انتشار در ربات
+              </Button>
+            )}
             <Link to={`/admin/properties/${property.id}/edit`}>
               <Button size="sm">
                 <Edit3 className="h-4 w-4" />
@@ -438,6 +534,110 @@ export function AdminPropertyDetailPage() {
           </div>
         </div>
       )}
+      <Dialog
+        open={botModalOpen}
+        onClose={() => !publishingBot && setBotModalOpen(false)}
+        title="پیش نمایش و انتشار آگهی در ربات"
+        description={
+          property
+            ? `انتخاب قالب آگهی و بررسی متن نهایی برای ${property.code} پیش از ارسال به کانال.`
+            : undefined
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {property && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Select
+                label="بستر انتشار"
+                value={botPlatform}
+                onChange={(e) => {
+                  const nextPlat = e.target.value === 'rubika' ? 'rubika' : 'telegram';
+                  setBotPlatform(nextPlat);
+                  setBotDestination('');
+                  void loadBotPreview(property.id, nextPlat, selectedTemplateId);
+                }}
+              >
+                <option value="telegram">تلگرام</option>
+                <option value="rubika">روبیکا</option>
+              </Select>
+
+              <Select
+                label="قالب آگهی"
+                value={selectedTemplateId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedTemplateId(nextId);
+                  void loadBotPreview(property.id, botPlatform, nextId);
+                }}
+              >
+                <option value="">قالب پیش فرض متناسب با دسته و معامله</option>
+                {adTemplates.map((tmpl) => (
+                  <option key={tmpl.id} value={tmpl.id}>
+                    {tmpl.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                label="مقصد انتشار (اختیاری)"
+                dir="ltr"
+                value={botDestination}
+                onChange={(e) => setBotDestination(e.target.value)}
+                placeholder={botPreviewMeta?.destination || '@channel_or_chat_id'}
+              />
+              <div className="flex items-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  isLoading={loadingPreview}
+                  onClick={() => void loadBotPreview(property.id, botPlatform, selectedTemplateId)}
+                >
+                  <Eye className="h-4 w-4" />
+                  تولید مجدد از قالب
+                </Button>
+              </div>
+            </div>
+
+            {botPreviewMeta?.templateName && (
+              <p className="text-xs text-slate-500">
+                قالب اعمال شده: <strong>{botPreviewMeta.templateName}</strong>
+              </p>
+            )}
+
+            <Textarea
+              label="متن نهایی آگهی (قابل ویرایش پیش از انتشار)"
+              rows={10}
+              value={botCaption}
+              onChange={(e) => setBotCaption(e.target.value)}
+            />
+
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={publishingBot}
+                onClick={() => setBotModalOpen(false)}
+              >
+                انصراف
+              </Button>
+              <Button
+                variant="gold"
+                size="sm"
+                isLoading={publishingBot}
+                disabled={loadingPreview || !botCaption.trim()}
+                onClick={() => void handlePublishToBot()}
+              >
+                <Send className="h-4 w-4" />
+                تایید و انتشار در {botPlatform === 'telegram' ? 'تلگرام' : 'روبیکا'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </AdminLayout>
   );
 }

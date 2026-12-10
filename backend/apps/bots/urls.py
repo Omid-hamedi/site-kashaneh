@@ -10,6 +10,14 @@ from .views import (
     AdminBotJobListView,
     AdminBotPreviewView,
     AdminBotPublishView,
+    AdminExternalConnectionsOverviewView,
+    AdminTelegramProxyActivateView,
+    AdminTelegramProxyCollectionView,
+    AdminTelegramProxyConfigView,
+    AdminTelegramProxyDetailView,
+    AdminTelegramProxyDraftTestView,
+    AdminTelegramProxyHealthCheckView,
+    AdminTelegramProxyTestView,
     BotInternalCommandGatewayView,
 )
 
@@ -44,6 +52,46 @@ urlpatterns = [
         "admin/bots/<str:platform>/publish/",
         AdminBotPublishView.as_view(),
         name="admin-bots-publish",
+    ),
+    path(
+        "admin/external-connections/",
+        AdminExternalConnectionsOverviewView.as_view(),
+        name="admin-external-connections-overview",
+    ),
+    path(
+        "admin/external-connections/telegram/config/",
+        AdminTelegramProxyConfigView.as_view(),
+        name="admin-external-connections-telegram-config",
+    ),
+    path(
+        "admin/external-connections/telegram/proxies/",
+        AdminTelegramProxyCollectionView.as_view(),
+        name="admin-external-connections-telegram-proxies",
+    ),
+    path(
+        "admin/external-connections/telegram/proxies/test-draft/",
+        AdminTelegramProxyDraftTestView.as_view(),
+        name="admin-external-connections-telegram-proxy-test-draft",
+    ),
+    path(
+        "admin/external-connections/telegram/proxies/<uuid:proxy_id>/",
+        AdminTelegramProxyDetailView.as_view(),
+        name="admin-external-connections-telegram-proxy-detail",
+    ),
+    path(
+        "admin/external-connections/telegram/proxies/<uuid:proxy_id>/test/",
+        AdminTelegramProxyTestView.as_view(),
+        name="admin-external-connections-telegram-proxy-test",
+    ),
+    path(
+        "admin/external-connections/telegram/proxies/<uuid:proxy_id>/activate/",
+        AdminTelegramProxyActivateView.as_view(),
+        name="admin-external-connections-telegram-proxy-activate",
+    ),
+    path(
+        "admin/external-connections/telegram/health-check/",
+        AdminTelegramProxyHealthCheckView.as_view(),
+        name="admin-external-connections-telegram-health-check",
     ),
     path(
         "bots/internal/<str:platform>/command/",

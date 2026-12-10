@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Bot, Eye, RefreshCw, Save, Send, Wifi } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Activity, Bot, Globe, RefreshCw, Save, Send, Wifi } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
@@ -10,14 +11,11 @@ import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useToast } from '../../contexts/ToastContext';
 import {
   formatDateTimeFa,
-  formatNumberFa,
-  formatToman,
   publishStatusLabel,
   toPersianDigits,
 } from '../../lib/formatters';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
-  Property,
   PublicationHistoryItem,
   PublishJobStatus,
   SocialChannelConfig,
@@ -62,7 +60,6 @@ export function AdminCommunicationsPage() {
   const { showToast } = useToast();
   const [channels, setChannels] = useState<SocialChannelConfig[]>([]);
   const [history, setHistory] = useState<PublicationHistoryItem[]>([]);
-  const [sampleProp, setSampleProp] = useState<Property | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -73,14 +70,12 @@ export function AdminCommunicationsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [ch, hist, props] = await Promise.all([
+      const [ch, hist] = await Promise.all([
         kashanehApi.listSocialChannels(),
         kashanehApi.listPublicationHistory(),
-        kashanehApi.listProperties({ pageSize: 1 }),
       ]);
       setChannels(ch);
       setHistory(hist);
-      setSampleProp(props.results[0] ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در بارگذاری تنظیمات شبکه ها و ربات ها');
     } finally {
@@ -200,6 +195,21 @@ export function AdminCommunicationsPage() {
     <AdminLayout
       title="ارتباطات، شبکه های اجتماعی و ربات ها"
       breadcrumb="ارتباطات، شبکه ها و ربات ها"
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/admin/ads">
+            <Button size="sm" variant="gold">
+              قالب های آگهی
+            </Button>
+          </Link>
+          <Link to="/admin/external-connections">
+            <Button size="sm" variant="outline">
+              <Globe className="h-3.5 w-3.5" />
+              مدیریت پروکسی و ارتباطات خارجی
+            </Button>
+          </Link>
+        </div>
+      }
     >
       <SeoHead
         title="ارتباطات، شبکه ها و ربات ها | پنل کاشانه"
@@ -405,29 +415,6 @@ export function AdminCommunicationsPage() {
               );
             })}
           </div>
-
-          {/* Visual Publication Preview */}
-          {sampleProp && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2 text-base font-bold text-[#0B1F3A] dark:text-white">
-                <Eye className="h-4 w-4 text-[#C59B27]" />
-                <h2>پیش نمایش قالب انتشار پیام در کانال ها</h2>
-              </div>
-              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-7 text-slate-700 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-200">
-                <p className="font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
-                  کد فایل: {toPersianDigits(sampleProp.code)} | {sampleProp.title}
-                </p>
-                <p>
-                  محدوده عمومی: {sampleProp.city}، {sampleProp.district}
-                </p>
-                {(sampleProp.area ?? sampleProp.landArea) && (
-                  <p>متراژ: {formatNumberFa(sampleProp.area ?? sampleProp.landArea ?? 0)} متر مربع</p>
-                )}
-                {sampleProp.price > 0 && <p>قیمت کل: {formatToman(sampleProp.price)}</p>}
-                <p className="mt-1 text-slate-500">املاک کاشانه — تماس با دفتر فروش</p>
-              </div>
-            </div>
-          )}
 
           {/* Publication Jobs Status & Retry Table */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">

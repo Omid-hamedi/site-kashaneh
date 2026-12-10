@@ -315,6 +315,9 @@ export const ADMIN_PERMISSION_KEYS = [
   'coding',
   'reports',
   'content',
+  'messages',
+  'visibility',
+  'ad_templates',
   'bots',
   'chatbot',
   'requests',
@@ -384,6 +387,24 @@ export const ADMIN_PERMISSION_DEFINITIONS: AdminPermissionDefinition[] = [
     key: 'content',
     label: 'محتوای سایت، درباره ما و رسانه ها',
     description: 'ویرایش صفحه اصلی، درباره ما و تماس با ما، سئو و کتابخانه رسانه',
+    group: 'محتوا، ربات ها و تنظیمات',
+  },
+  {
+    key: 'messages',
+    label: 'مدیریت پیام ها، اطلاعیه ها و آموزش ها',
+    description: 'ایجاد، زمان بندی، انتشار نسخه جدید و مدیریت اطلاعیه های سایت و پنل',
+    group: 'محتوا، ربات ها و تنظیمات',
+  },
+  {
+    key: 'visibility',
+    label: 'مدیریت نمایش و پنهان کردن بخش ها',
+    description: 'کنترل نمایش دسکتاپ و موبایل منوها، کارت ها و بخش های سایت و پنل',
+    group: 'محتوا، ربات ها و تنظیمات',
+  },
+  {
+    key: 'ad_templates',
+    label: 'مدیریت آگهی ها و قالب های انتشار',
+    description: 'ساخت، ویرایش، ترتیب بندی فیلدها، پیش نمایش زنده و مدیریت قالب های رسمی آگهی',
     group: 'محتوا، ربات ها و تنظیمات',
   },
   {
@@ -721,6 +742,7 @@ export interface ChatbotMessageItem {
   content: string;
   modelName?: string;
   tokensUsed?: number;
+  adDraft?: ChatbotAdDraft | null;
   createdAt: string;
 }
 
@@ -885,3 +907,370 @@ export interface AboutContactConfig {
   officeLongitude: number | null;
   updatedAt?: string;
 }
+
+export type TelegramProxyProtocol = 'socks5' | 'socks5h' | 'http' | 'https' | 'mtproto';
+export type TelegramProxyHealthStatus = 'healthy' | 'unhealthy' | 'unknown' | 'disabled';
+
+export interface ExternalServiceProfile {
+  id: string;
+  serviceKey: string;
+  displayName: string;
+  category: 'messaging' | 'ai_providers' | 'maps' | 'other_messengers' | 'external_apis' | string;
+  isManaged: boolean;
+  proxyEnabled: boolean;
+  autoFailoverEnabled: boolean;
+  fallbackToDirect: boolean;
+  maxFailoverAttempts: number;
+  cooldownSeconds: number;
+  activeProxyId: string | null;
+  activeProxyName: string | null;
+  lastFailoverAt: string | null;
+  lastHealthCheckAt: string | null;
+  lastErrorMessage: string;
+  extraConfig?: Record<string, unknown>;
+  updatedAt?: string;
+}
+
+export interface TelegramProxyEndpoint {
+  id: string;
+  name: string;
+  protocol: TelegramProxyProtocol | string;
+  host: string;
+  port: number;
+  usernameMasked: string;
+  hasCredentials: boolean;
+  hasSecret?: boolean;
+  secretMasked?: string;
+  botApiSupported?: boolean;
+  priority: number;
+  isEnabled: boolean;
+  isDefault: boolean;
+  isActive: boolean;
+  healthStatus: TelegramProxyHealthStatus | string;
+  lastLatencyMs: number | null;
+  lastCheckedAt: string | null;
+  lastErrorMessage: string;
+  consecutiveFailures: number;
+  cooldownUntil: string | null;
+  inCooldown: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TelegramProxyConfig {
+  serviceKey: string;
+  proxyEnabled: boolean;
+  autoFailoverEnabled: boolean;
+  fallbackToDirect: boolean;
+  maxFailoverAttempts: number;
+  cooldownSeconds: number;
+  activeProxyId: string | null;
+  activeProxyName: string | null;
+  lastFailoverAt: string | null;
+  lastHealthCheckAt: string | null;
+  lastErrorMessage: string;
+  effectiveMode: 'direct' | 'proxy' | 'env_proxy' | 'proxy_unassigned' | string;
+  allowLocalhostEnv: boolean;
+  envProxyConfigured: boolean;
+  standbyEligibleCount: number;
+}
+
+export interface ProxyProtocolCapability {
+  id: string;
+  label: string;
+  supported: boolean;
+  defaultPort: number;
+  notes: string;
+}
+
+export interface MtprotoSupportInfo {
+  supported: boolean;
+  title: string;
+  explanation: string;
+  recommendedProtocols: string[];
+}
+
+export interface TelegramProxyProbeResult {
+  ok: boolean;
+  latencyMs: number | null;
+  checkedAt: string;
+  error: string;
+  botUsername?: string;
+  transportMode?: string;
+}
+
+export interface ExternalConnectionEvent {
+  id: string;
+  level: 'info' | 'warning' | 'error' | string;
+  actorLabel: string;
+  action: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface ExternalConnectionsOverview {
+  services: ExternalServiceProfile[];
+  telegramConfig: TelegramProxyConfig;
+  telegramProxies: TelegramProxyEndpoint[];
+  protocols: ProxyProtocolCapability[];
+  mtprotoSupport: MtprotoSupportInfo;
+  recentEvents: ExternalConnectionEvent[];
+}
+
+export interface TelegramProxyWritePayload {
+  name: string;
+  protocol: TelegramProxyProtocol;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  secret?: string;
+  clearCredentials?: boolean;
+  priority?: number;
+  isEnabled?: boolean;
+  isDefault?: boolean;
+  activateAfterTest?: boolean;
+}
+
+export type AnnouncementType = 'announcement' | 'tutorial' | 'warning' | 'site_update';
+export type AnnouncementDisplayMode = 'top_bar' | 'inline_card' | 'floating_modal' | 'tutorial_box';
+export type AnnouncementAppearanceTheme = 'auto' | 'navy' | 'gold' | 'emerald' | 'amber' | 'rose' | 'sky';
+export type AnnouncementAudience = 'all' | 'authenticated' | 'guests' | 'admins';
+export type AnnouncementBehaviorMode = 'dismiss_forever' | 'reshow_next_visit';
+export type AnnouncementPublishStatus = 'active' | 'scheduled' | 'expired' | 'inactive';
+
+export interface TargetPageOption {
+  key: string;
+  label: string;
+  scope: 'public' | 'admin';
+}
+
+export interface AnnouncementCatalogOption {
+  key: string;
+  label: string;
+}
+
+export interface AnnouncementCatalog {
+  messageTypes: AnnouncementCatalogOption[];
+  displayModes: AnnouncementCatalogOption[];
+  appearanceThemes: AnnouncementCatalogOption[];
+  audiences: AnnouncementCatalogOption[];
+  behaviors: AnnouncementCatalogOption[];
+  targetPages: TargetPageOption[];
+}
+
+export interface AnnouncementMessage {
+  id: string;
+  title: string;
+  body: string;
+  messageType: AnnouncementType;
+  displayMode: AnnouncementDisplayMode;
+  appearanceTheme: AnnouncementAppearanceTheme;
+  ctaLabel: string;
+  ctaUrl: string;
+  isActive: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+  priority: number;
+  targetPages: string[];
+  audience: AnnouncementAudience;
+  behaviorMode: AnnouncementBehaviorMode;
+  dismissible: boolean;
+  version: number;
+  viewCount: number;
+  dismissCount: number;
+  publishStatus: AnnouncementPublishStatus;
+  createdByLabel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnnouncementWritePayload {
+  title: string;
+  body: string;
+  messageType: AnnouncementType;
+  displayMode: AnnouncementDisplayMode;
+  appearanceTheme: AnnouncementAppearanceTheme;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  isActive: boolean;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  priority: number;
+  targetPages: string[];
+  audience: AnnouncementAudience;
+  behaviorMode: AnnouncementBehaviorMode;
+  dismissible: boolean;
+}
+
+export type UiVisibilityCategory =
+  | 'nav_menu'
+  | 'nav_submenu'
+  | 'homepage_section'
+  | 'action_button'
+  | 'ui_icon'
+  | 'optional_feature'
+  | 'admin_section';
+
+export interface UiVisibilityRule {
+  id: string;
+  sectionKey: string;
+  title: string;
+  category: UiVisibilityCategory;
+  locationLabel: string;
+  parentKey: string;
+  routePath: string;
+  description: string;
+  desktopVisible: boolean;
+  mobileVisible: boolean;
+  defaultDesktopVisible: boolean;
+  defaultMobileVisible: boolean;
+  effectiveDesktopVisible: boolean;
+  effectiveMobileVisible: boolean;
+  isProtectedForPrimaryAdmin: boolean;
+  sortOrder: number;
+  updatedByLabel: string;
+  updatedAt: string;
+}
+
+export interface UiVisibilityCategoryOption {
+  key: UiVisibilityCategory;
+  label: string;
+}
+
+export interface UiVisibilityUpdateItem {
+  sectionKey: string;
+  desktopVisible?: boolean;
+  mobileVisible?: boolean;
+}
+
+export type AdTemplateDealScope = 'all' | 'sale_only' | 'rent_only' | 'mortgage_only';
+export type AdTemplateDealType =
+  | 'all'
+  | 'sale_presale'
+  | 'sale'
+  | 'presale'
+  | 'rent_mortgage'
+  | 'rent'
+  | 'mortgage';
+
+export interface AdTemplateFieldConfig {
+  id: string;
+  fieldKey: string;
+  label: string;
+  enabled: boolean;
+  showLabel: boolean;
+  prefixText: string;
+  suffixText: string;
+  staticValue: string;
+  dealScope: AdTemplateDealScope;
+  booleanTrueText: string;
+  booleanFalseText: string;
+  sourceType: string;
+}
+
+export interface AdTemplateFieldCatalogItem {
+  fieldKey: string;
+  defaultLabel: string;
+  kind: string;
+  dealScope?: AdTemplateDealScope;
+  defaultSuffix?: string;
+}
+
+export interface AdTemplate {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  categorySlug: string;
+  dealType: AdTemplateDealType;
+  isActive: boolean;
+  isDefault: boolean;
+  isSystemCore: boolean;
+  headerText: string;
+  footerText: string;
+  dividerText: string;
+  includeContactInfo: boolean;
+  includeSocialLinks: boolean;
+  includeSiteUrl: boolean;
+  fieldsConfig: AdTemplateFieldConfig[];
+  sortOrder: number;
+  createdByLabel: string;
+  updatedByLabel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdTemplateWritePayload {
+  key?: string;
+  name: string;
+  description?: string;
+  categorySlug?: string;
+  dealType: AdTemplateDealType;
+  isActive?: boolean;
+  isDefault?: boolean;
+  headerText?: string;
+  footerText?: string;
+  dividerText?: string;
+  includeContactInfo?: boolean;
+  includeSocialLinks?: boolean;
+  includeSiteUrl?: boolean;
+  fieldsConfig: AdTemplateFieldConfig[];
+  sortOrder?: number;
+}
+
+export interface AdTemplatePreviewResult {
+  renderedText: string;
+  templateId: string;
+  templateKey: string;
+  templateName: string;
+  dealMode: 'sale' | 'rent' | 'mortgage' | string;
+  usedFields: string[];
+  skippedFields: string[];
+  propertyCode: string;
+  propertyTitle: string;
+}
+
+export interface AdTemplateAuditLogItem {
+  id: string;
+  templateId: string | null;
+  templateKey: string;
+  templateName: string;
+  action: string;
+  source: string;
+  actorType: string;
+  actorLabel: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface ChatbotAdDraft {
+  id: string;
+  conversationId: string | null;
+  templateId: string | null;
+  templateKey: string;
+  templateName: string;
+  propertyId: string | null;
+  propertyCode: string;
+  categorySlug: string;
+  dealType: string;
+  renderedText: string;
+  editedText: string;
+  effectiveText: string;
+  status: 'draft' | 'published' | string;
+  publishedPlatforms: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BotPreviewResult {
+  platform: 'telegram' | 'rubika';
+  destination: string;
+  caption: string;
+  templateId: string;
+  templateKey: string;
+  templateName: string;
+  usedFields: string[];
+  skippedFields: string[];
+}
+

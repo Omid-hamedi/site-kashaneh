@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCompare } from '../../contexts/CompareContext';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   categoryLabel,
@@ -52,6 +53,7 @@ function PriceReadout({ label, amount }: { label?: string; amount: number }) {
 export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) {
   const { isAuthenticated, favorites, toggleFavorite } = useAuth();
   const { isInCompare, toggleCompare } = useCompare();
+  const { isVisibleAnyDevice, getResponsiveVisibilityClass } = useSiteExperience();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -133,37 +135,46 @@ export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#060F1D]/80 via-[#060F1D]/25 to-transparent" />
 
         {/* Compare & Favorite buttons */}
-        <div className="absolute left-3 top-3 flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleToggleCompare}
-            aria-label={inCompare ? 'حذف از مقایسه' : 'افزودن به مقایسه'}
-            title={inCompare ? 'حذف از مقایسه' : 'مقایسه ملک'}
-            className={cn(
-              'flex h-9 w-9 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer',
-              inCompare
-                ? 'border-[#C59B27] bg-[#C59B27] text-[#060F1D]'
-                : 'border-white/30 bg-[#0B1F3A]/70 text-white hover:bg-[#0B1F3A]'
+        {(isVisibleAnyDevice('feature_compare_button') ||
+          isVisibleAnyDevice('feature_favorites_button')) && (
+          <div className="absolute left-3 top-3 flex items-center gap-1.5">
+            {isVisibleAnyDevice('feature_compare_button') && (
+              <button
+                type="button"
+                onClick={handleToggleCompare}
+                aria-label={inCompare ? 'حذف از مقایسه' : 'افزودن به مقایسه'}
+                title={inCompare ? 'حذف از مقایسه' : 'مقایسه ملک'}
+                className={cn(
+                  'flex h-9 w-9 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer',
+                  inCompare
+                    ? 'border-[#C59B27] bg-[#C59B27] text-[#060F1D]'
+                    : 'border-white/30 bg-[#0B1F3A]/70 text-white hover:bg-[#0B1F3A]',
+                  getResponsiveVisibilityClass('feature_compare_button')
+                )}
+              >
+                <GitCompareArrows className="h-4 w-4" />
+              </button>
             )}
-          >
-            <GitCompareArrows className="h-4 w-4" />
-          </button>
 
-          <button
-            type="button"
-            onClick={handleToggleFavorite}
-            aria-label={isFav ? 'حذف از علاقه مندی ها' : 'افزودن به علاقه مندی ها'}
-            title={isFav ? 'حذف از علاقه مندی ها' : 'نشان کردن ملک'}
-            className={cn(
-              'flex h-9 w-9 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer',
-              isFav
-                ? 'border-rose-500 bg-rose-600 text-white'
-                : 'border-white/30 bg-[#0B1F3A]/70 text-white hover:bg-[#0B1F3A]'
+            {isVisibleAnyDevice('feature_favorites_button') && (
+              <button
+                type="button"
+                onClick={handleToggleFavorite}
+                aria-label={isFav ? 'حذف از علاقه مندی ها' : 'افزودن به علاقه مندی ها'}
+                title={isFav ? 'حذف از علاقه مندی ها' : 'نشان کردن ملک'}
+                className={cn(
+                  'flex h-9 w-9 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer',
+                  isFav
+                    ? 'border-rose-500 bg-rose-600 text-white'
+                    : 'border-white/30 bg-[#0B1F3A]/70 text-white hover:bg-[#0B1F3A]',
+                  getResponsiveVisibilityClass('feature_favorites_button')
+                )}
+              >
+                <Heart className={cn('h-4 w-4', isFav && 'fill-current')} />
+              </button>
             )}
-          >
-            <Heart className={cn('h-4 w-4', isFav && 'fill-current')} />
-          </button>
-        </div>
+          </div>
+        )}
 
         {/* Subtle visual Special badge */}
         {property.isFeatured && (

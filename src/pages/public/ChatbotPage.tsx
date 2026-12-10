@@ -3,16 +3,22 @@ import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   Bot,
+  Check,
+  Copy,
+  Edit3,
   History,
   Lock,
   MessageSquarePlus,
   RotateCcw,
+  Save,
   Send,
   Sparkles,
   Trash2,
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { Badge } from '../../components/ui/Badge';
+import { Dialog } from '../../components/ui/Dialog';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
@@ -22,6 +28,7 @@ import { formatDateTimeFa, formatNumberFa } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
+  ChatbotAdDraft,
   ChatbotConversationItem,
   ChatbotMessageItem,
   ChatbotPublicConfig,
@@ -58,8 +65,13 @@ function renderAssistantContent(content: string) {
 }
 
 export function ChatbotPage() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, canAccessAdmin, hasPermission } = useAuth();
   const { showToast } = useToast();
+
+  const canEditDraft =
+    canAccessAdmin &&
+    (hasPermission('ad_templates') || hasPermission('properties') || hasPermission('bots'));
+  const canPublishDraft = canAccessAdmin && hasPermission('bots') && hasPermission('properties');
 
   const [config, setConfig] = useState<ChatbotPublicConfig | null>(null);
   const [suggestedQuestions, setSuggestedQuestions] = useState<ChatbotSuggestedQuestion[]>([]);
@@ -74,6 +86,17 @@ export function ChatbotPage() {
   const [sending, setSending] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [historyOpenMobile, setHistoryOpenMobile] = useState(false);
+
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [draftEditBuffer, setDraftEditBuffer] = useState<string>('');
+  const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
+  const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
+  const [publishConfirmState, setPublishConfirmState] = useState<{
+    messageId: string;
+    draft: ChatbotAdDraft;
+    platform: 'telegram' | 'rubika';
+  } | null>(null);
+  const [publishingDraft, setPublishingDraft] = useState(false);
 
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -224,6 +247,78 @@ export function ChatbotPage() {
       setApiError(msg);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleCopyDraft = async (draft: ChatbotAdDraft) => {
+    const text = draft.effectiveText || draft.editedText || draft.renderedText;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedDraftId(draft.id);
+      showToast('کپی شد', 'متن پیش نویس آگهی در کلیپ بورد کپی شد.', 'success');
+      window.setTimeout(() => setCopiedDraftId((curr) => (curr === draft.id ? null : curr)), 2000);
+    } catch {
+      showToast('خطا در کپی', 'دسترسی به کلیپ بورد در مرورگر مجاز نیست.', 'error');
+    }
+  };
+
+  const handleSaveDraftEdit = async (messageId: string, draft: ChatbotAdDraft) => {
+    const clean = draftEditBuffer.trim();
+    if (!clean) {
+      showToast('متن خالی است', 'متن آگهی نمی تواند خالی باشد.', 'error');
+      return;
+    }
+    setSavingDraftId(draft.id);
+    try {
+      const updated = await kashanehApi.updateChatbotAdDraft(draft.id, clean);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, adDraft: updated } : m))
+      );
+      setEditingDraftId(null);
+      showToast('پیش نویس ذخیره شد', 'تغییرات متن آگهی با موفقیت اعمال گردید.', 'success');
+    } catch (err) {
+      showToast(
+        'خطا در ذخیره پیش نویس',
+        err instanceof Error ? err.message : 'ذخیره تغییرات انجام نشد.',
+        'error'
+      );
+    } finally {
+      setSavingDraftId(null);
+    }
+  };
+
+  const handleConfirmPublishDraft = async () => {
+    if (!publishConfirmState) return;
+    const { messageId, draft, platform } = publishConfirmState;
+    setPublishingDraft(true);
+    try {
+      const currentText =
+        editingDraftId === draft.id && draftEditBuffer.trim()
+          ? draftEditBuffer.trim()
+          : draft.effectiveText || draft.editedText || draft.renderedText;
+      const res = await kashanehApi.publishChatbotAdDraft(draft.id, {
+        platform,
+        confirm: true,
+        editedText: currentText,
+      });
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, adDraft: res.draft } : m))
+      );
+      setPublishConfirmState(null);
+      showToast(
+        'آگهی منتشر شد',
+        `پیش نویس آگهی با موفقیت در ${platform === 'telegram' ? 'تلگرام' : 'روبیکا'} (${res.destination || '-'}) منتشر گردید.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در انتشار آگهی',
+        err instanceof Error ? err.message : 'انتشار در بستر انتخابی انجام نشد.',
+        'error'
+      );
+    } finally {
+      setPublishingDraft(false);
     }
   };
 
@@ -531,6 +626,135 @@ export function ChatbotPage() {
                             <div className="whitespace-pre-wrap">
                               {isUser ? msg.content : renderAssistantContent(msg.content)}
                             </div>
+                            {!isUser && msg.adDraft && (
+                              <div className="mt-3 rounded-xl border border-[#C59B27]/40 bg-slate-50/90 p-3.5 text-xs dark:border-[#D4AF37]/30 dark:bg-[#060F1D]">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge variant="gold">
+                                      {msg.adDraft.templateName || 'پیش نویس آگهی'}
+                                    </Badge>
+                                    {msg.adDraft.propertyCode && (
+                                      <Badge variant="navy">{msg.adDraft.propertyCode}</Badge>
+                                    )}
+                                    <Badge
+                                      variant={
+                                        msg.adDraft.status === 'published' ? 'success' : 'neutral'
+                                      }
+                                    >
+                                      {msg.adDraft.status === 'published' ? 'منتشر شده' : 'پیش نویس'}
+                                    </Badge>
+                                    {msg.adDraft.publishedPlatforms.map((pl) => (
+                                      <Badge key={pl} variant="success">
+                                        {pl === 'telegram' ? 'تلگرام' : pl === 'rubika' ? 'روبیکا' : pl}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                {editingDraftId === msg.adDraft.id ? (
+                                  <div className="mt-2.5 space-y-2">
+                                    <textarea
+                                      rows={8}
+                                      value={draftEditBuffer}
+                                      onChange={(e) => setDraftEditBuffer(e.target.value)}
+                                      className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs leading-6 text-slate-900 focus:border-[#C59B27] focus:outline-none dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-100"
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <Button
+                                        size="sm"
+                                        variant="gold"
+                                        isLoading={savingDraftId === msg.adDraft.id}
+                                        onClick={() =>
+                                          void handleSaveDraftEdit(msg.id, msg.adDraft!)
+                                        }
+                                      >
+                                        <Save className="h-3.5 w-3.5" />
+                                        ذخیره ویرایش
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => setEditingDraftId(null)}
+                                      >
+                                        انصراف
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <pre className="mt-2.5 whitespace-pre-wrap font-sans text-xs leading-6 text-slate-800 dark:text-slate-100">
+                                    {msg.adDraft.effectiveText ||
+                                      msg.adDraft.editedText ||
+                                      msg.adDraft.renderedText}
+                                  </pre>
+                                )}
+
+                                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handleCopyDraft(msg.adDraft!)}
+                                  >
+                                    {copiedDraftId === msg.adDraft.id ? (
+                                      <Check className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                    {copiedDraftId === msg.adDraft.id ? 'کپی شد' : 'کپی متن آگهی'}
+                                  </Button>
+
+                                  {canEditDraft && editingDraftId !== msg.adDraft.id && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setEditingDraftId(msg.adDraft!.id);
+                                        setDraftEditBuffer(
+                                          msg.adDraft!.effectiveText ||
+                                            msg.adDraft!.editedText ||
+                                            msg.adDraft!.renderedText
+                                        );
+                                      }}
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                      ویرایش متن
+                                    </Button>
+                                  )}
+
+                                  {canPublishDraft && (
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        variant="primary"
+                                        onClick={() =>
+                                          setPublishConfirmState({
+                                            messageId: msg.id,
+                                            draft: msg.adDraft!,
+                                            platform: 'telegram',
+                                          })
+                                        }
+                                      >
+                                        <Send className="h-3.5 w-3.5" />
+                                        انتشار در تلگرام
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="gold"
+                                        onClick={() =>
+                                          setPublishConfirmState({
+                                            messageId: msg.id,
+                                            draft: msg.adDraft!,
+                                            platform: 'rubika',
+                                          })
+                                        }
+                                      >
+                                        <Send className="h-3.5 w-3.5" />
+                                        انتشار در روبیکا
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                             <div
                               className={cn(
                                 'mt-1.5 flex items-center gap-2 text-[10px] tabular-nums',
@@ -624,6 +848,51 @@ export function ChatbotPage() {
           </div>
         )}
       </div>
+
+      <Dialog
+        open={Boolean(publishConfirmState)}
+        onClose={() => !publishingDraft && setPublishConfirmState(null)}
+        title={
+          publishConfirmState
+            ? `تایید انتشار آگهی در ${
+                publishConfirmState.platform === 'telegram' ? 'تلگرام' : 'روبیکا'
+              }`
+            : undefined
+        }
+        description="پیش از ارسال نهایی در کانال یا ربات، متن آگهی را بررسی و تایید کنید."
+        maxWidthClass="max-w-xl"
+      >
+        {publishConfirmState && (
+          <div className="space-y-4">
+            <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-[#060F1D]">
+              <pre className="whitespace-pre-wrap font-sans text-xs leading-6 text-slate-800 dark:text-slate-100">
+                {publishConfirmState.draft.effectiveText ||
+                  publishConfirmState.draft.editedText ||
+                  publishConfirmState.draft.renderedText}
+              </pre>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={publishingDraft}
+                onClick={() => setPublishConfirmState(null)}
+              >
+                انصراف
+              </Button>
+              <Button
+                variant="gold"
+                size="sm"
+                isLoading={publishingDraft}
+                onClick={() => void handleConfirmPublishDraft()}
+              >
+                <Send className="h-3.5 w-3.5" />
+                تایید و انتشار نهایی
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </PublicLayout>
   );
 }

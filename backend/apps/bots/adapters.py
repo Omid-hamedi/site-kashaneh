@@ -1,11 +1,21 @@
 """Platform adapters for Telegram (pyTelegramBotAPI) and Rubika (Bot API v3 / rubiko)."""
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass
 from typing import Any
 
 from config.central_config import BotPlatformConfig, load_central_config
 from config.env import is_placeholder_value
+
+from .proxy_manager import (
+    ProxyFailoverExhaustedError,
+    TelegramProxyManager,
+    _install_telebot_custom_sender_once,
+    sanitize_proxy_error,
+)
+
+logger = logging.getLogger(__name__)
 
 RUBIKA_API_BASE = "https://botapi.rubika.ir/v3"
 
@@ -56,32 +66,136 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
 
 
 class BotAdapterError(RuntimeError):
-    """Base error for bot configuration or network failures."""
+    """Base error for bot configuration, API, or network failures."""
+
+    error_kind: str = "adapter"
 
 
 class BotConfigurationError(BotAdapterError):
     """Raised when bot token, destination, or SDK package is not configured."""
 
+    error_kind = "config"
+
 
 class BotAuthenticationError(BotAdapterError):
     """Raised when the platform API rejects the configured bot token."""
+
+    error_kind = "auth"
 
 
 class BotConflictError(BotAdapterError):
     """Raised when another poller or active webhook conflicts with getUpdates."""
 
+    error_kind = "conflict"
+
+
+class BotNetworkError(BotAdapterError):
+    """Raised when a transport, DNS, connection, or timeout error occurs."""
+
+    error_kind = "network"
+
+    def __init__(self, message: str, *, is_timeout: bool = False) -> None:
+        super().__init__(message)
+        self.is_timeout = is_timeout
+        self.error_kind = "timeout" if is_timeout else "network"
+
+
+class BotApiError(BotAdapterError):
+    """Raised when the messaging platform API rejects a request or returns non-OK status."""
+
+    error_kind = "api"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        api_status: str = "",
+        detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.api_status = api_status
+        self.detail = detail or message
+
 
 class BotUnsupportedOperationError(BotAdapterError):
     """Raised honestly when the messaging platform does not support edit/delete."""
 
+    error_kind = "unsupported"
+
 
 def sanitize_bot_error_message(raw_message: str, token: str = "") -> str:
-    """Remove bot token substrings from error messages before logging or persisting."""
-    text = str(raw_message or "").strip()
-    cleaned_token = (token or "").strip()
-    if cleaned_token and cleaned_token in text:
-        text = text.replace(cleaned_token, "***BOT_TOKEN***")
+    """Remove bot token and proxy credential substrings from error messages before logging or persisting."""
+    text = sanitize_proxy_error(str(raw_message or ""), bot_token=token)
     return text[:500]
+
+
+def _extract_button_id_from_dict(container: Any) -> str:
+    if not isinstance(container, dict):
+        return ""
+    aux = container.get("aux_data")
+    if isinstance(aux, dict):
+        for key in ("button_id", "buttonId", "callback_data", "callbackData"):
+            val = aux.get(key)
+            if val is not None and str(val).strip():
+                return str(val).strip()
+    for key in ("button_id", "buttonId", "callback_data", "callbackData"):
+        val = container.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return ""
+
+
+def build_rubika_inline_keypad(buttons: list[list[dict[str, Any]]] | None) -> dict[str, Any] | None:
+    """
+    Build and strictly validate a Rubika Bot API v3 inline_keypad payload.
+    Guarantees unique button ids across the entire keypad and valid Simple button objects.
+    """
+    if not buttons:
+        return None
+    rows: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for row in buttons:
+        if not isinstance(row, list):
+            continue
+        btn_row: list[dict[str, str]] = []
+        for b in row:
+            if not isinstance(b, dict):
+                continue
+            btn_id = str(b.get("id") or b.get("callback_data") or "").strip()
+            btn_text = str(b.get("text") or b.get("button_text") or "").strip()
+            if not btn_id or not btn_text:
+                continue
+            if btn_id in seen_ids:
+                raise BotApiError(
+                    f"شناسه دکمه تکراری در ساخت منوی روبیکا یافت شد: {btn_id}",
+                    detail=f"duplicate_button_id:{btn_id}",
+                )
+            seen_ids.add(btn_id)
+            btn_row.append(
+                {
+                    "id": btn_id,
+                    "type": "Simple",
+                    "button_text": btn_text,
+                }
+            )
+        if btn_row:
+            rows.append({"buttons": btn_row})
+    return {"rows": rows} if rows else None
+
+
+def _is_direct_command_text(text: str) -> bool:
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return False
+    lowered = cleaned.lower()
+    return (
+        cleaned.startswith("/")
+        or lowered.startswith("menu:")
+        or lowered.startswith("cmd:")
+        or lowered.startswith("nav:")
+    )
 
 
 class BaseBotAdapter:
@@ -146,6 +260,7 @@ class TelegramAdapter(BaseBotAdapter):
 
     def _client(self):
         self._require_token()
+        _install_telebot_custom_sender_once()
         try:
             import telebot
         except ImportError as exc:
@@ -153,7 +268,11 @@ class TelegramAdapter(BaseBotAdapter):
         return telebot.TeleBot(self.cfg.token_or_secret, parse_mode=None, threaded=False)
 
     def _wrap_telegram_error(self, exc: Exception) -> BotAdapterError:
+        if isinstance(exc, BotAdapterError):
+            return exc
         msg = sanitize_bot_error_message(str(exc), self.cfg.token_or_secret)
+        if isinstance(exc, ProxyFailoverExhaustedError):
+            return BotAdapterError(msg or "تمام پروکسی های تلگرام در دسترس نیستند.")
         lowered = msg.lower()
         if "401" in lowered or "unauthorized" in lowered or "not found" in lowered:
             return BotAuthenticationError(f"توکن ربات تلگرام نامعتبر است یا منقضی شده است: {msg}")
@@ -165,7 +284,8 @@ class TelegramAdapter(BaseBotAdapter):
 
     def check_connection(self) -> dict[str, Any]:
         bot = self._client()
-        try:
+
+        def _op() -> dict[str, Any]:
             me = bot.get_me()
             webhook_url = ""
             try:
@@ -181,14 +301,24 @@ class TelegramAdapter(BaseBotAdapter):
                 "first_name": str(getattr(me, "first_name", "") or ""),
                 "webhook_url": webhook_url,
             }
+
+        try:
+            return TelegramProxyManager.execute_telegram_call(
+                "check_connection", _op, idempotent=True
+            )
         except Exception as exc:
             raise self._wrap_telegram_error(exc) from exc
 
     def clear_webhook(self, *, drop_pending_updates: bool = False) -> bool:
         bot = self._client()
+
+        def _op() -> bool:
+            return bool(bot.delete_webhook(drop_pending_updates=drop_pending_updates))
+
         try:
-            result = bot.delete_webhook(drop_pending_updates=drop_pending_updates)
-            return bool(result)
+            return TelegramProxyManager.execute_telegram_call(
+                "clear_webhook", _op, idempotent=True
+            )
         except Exception as exc:
             raise self._wrap_telegram_error(exc) from exc
 
@@ -203,7 +333,9 @@ class TelegramAdapter(BaseBotAdapter):
                 if cmd.get("command") and cmd.get("description")
             ]
             if tg_commands:
-                bot.set_my_commands(tg_commands)
+                TelegramProxyManager.execute_telegram_call(
+                    "set_commands", lambda: bot.set_my_commands(tg_commands), idempotent=True
+                )
         except Exception:
             # Command menu registration failure should not prevent polling
             return None
@@ -218,13 +350,17 @@ class TelegramAdapter(BaseBotAdapter):
                 numeric_offset = int(str(offset).strip())
             except ValueError:
                 numeric_offset = None
-        try:
-            updates = bot.get_updates(
+
+        def _op():
+            return bot.get_updates(
                 offset=numeric_offset,
                 limit=limit,
                 timeout=timeout,
                 allowed_updates=["message", "callback_query"],
             )
+
+        try:
+            updates = TelegramProxyManager.execute_telegram_call("get_updates", _op, idempotent=True)
             max_update_id: int | None = None
             normalized: list[dict[str, Any]] = []
             for upd in updates or []:
@@ -273,7 +409,11 @@ class TelegramAdapter(BaseBotAdapter):
             return
         try:
             bot = self._client()
-            bot.answer_callback_query(callback_query_id, text=text[:200] if text else None)
+            TelegramProxyManager.execute_telegram_call(
+                "answer_callback_query",
+                lambda: bot.answer_callback_query(callback_query_id, text=text[:200] if text else None),
+                idempotent=True,
+            )
         except Exception:
             return
 
@@ -302,7 +442,8 @@ class TelegramAdapter(BaseBotAdapter):
         reply_id: int | None = None
         if reply_to_message_id is not None and str(reply_to_message_id).isdigit():
             reply_id = int(str(reply_to_message_id))
-        try:
+
+        def _op() -> str:
             msg = bot.send_message(
                 chat_id,
                 text[:4096],
@@ -310,6 +451,10 @@ class TelegramAdapter(BaseBotAdapter):
                 reply_to_message_id=reply_id,
             )
             return str(getattr(msg, "message_id", "") or "")
+
+        try:
+            # Non-idempotent send: only retries on pure pre-connect/proxy failure
+            return TelegramProxyManager.execute_telegram_call("send_reply", _op, idempotent=False)
         except Exception as exc:
             raise self._wrap_telegram_error(exc) from exc
 
@@ -322,7 +467,7 @@ class TelegramAdapter(BaseBotAdapter):
         first_image = next((m for m in media_list if m.get("media_type") == "image"), None)
         first_video = next((m for m in media_list if m.get("media_type") == "video"), None)
 
-        try:
+        def _op() -> str:
             if first_image and first_image.get("path"):
                 with open(first_image["path"], "rb") as fh:
                     msg = bot.send_photo(destination, fh, caption=caption[:1024])
@@ -333,29 +478,45 @@ class TelegramAdapter(BaseBotAdapter):
                 return str(msg.message_id)
             msg = bot.send_message(destination, caption[:4096])
             return str(msg.message_id)
+
+        try:
+            return TelegramProxyManager.execute_telegram_call("send_post", _op, idempotent=False)
         except Exception as exc:
             raise self._wrap_telegram_error(exc) from exc
 
     def edit_post(self, *, destination: str, external_message_id: str, caption: str) -> None:
         self._require_configured(destination)
         bot = self._client()
-        try:
-            bot.edit_message_caption(
-                chat_id=destination, message_id=int(external_message_id), caption=caption[:1024]
-            )
-        except Exception:
+
+        def _op() -> None:
             try:
-                bot.edit_message_text(
-                    text=caption[:4096], chat_id=destination, message_id=int(external_message_id)
+                bot.edit_message_caption(
+                    chat_id=destination, message_id=int(external_message_id), caption=caption[:1024]
                 )
-            except Exception as exc:
-                raise self._wrap_telegram_error(exc) from exc
+            except Exception as inner_exc:
+                # Only fall back to edit_message_text if the message wasn't a caption post
+                inner_msg = str(inner_exc).lower()
+                if "there is no caption" in inner_msg or "message has no caption" in inner_msg:
+                    bot.edit_message_text(
+                        text=caption[:4096], chat_id=destination, message_id=int(external_message_id)
+                    )
+                    return
+                raise
+
+        try:
+            TelegramProxyManager.execute_telegram_call("edit_post", _op, idempotent=True)
+        except Exception as exc:
+            raise self._wrap_telegram_error(exc) from exc
 
     def delete_post(self, *, destination: str, external_message_id: str) -> None:
         self._require_configured(destination)
         bot = self._client()
         try:
-            bot.delete_message(chat_id=destination, message_id=int(external_message_id))
+            TelegramProxyManager.execute_telegram_call(
+                "delete_post",
+                lambda: bot.delete_message(chat_id=destination, message_id=int(external_message_id)),
+                idempotent=True,
+            )
         except Exception as exc:
             raise self._wrap_telegram_error(exc) from exc
 
@@ -391,18 +552,34 @@ class RubikaAdapter(BaseBotAdapter):
             resp = session.post(url, json=payload, timeout=self.timeout)
         except Exception as exc:
             msg = sanitize_bot_error_message(str(exc), self.cfg.token_or_secret)
-            raise BotAdapterError(f"خطای شبکه در ارتباط با روبیکا ({method}): {msg}") from exc
+            exc_name = exc.__class__.__name__.lower()
+            is_timeout = "timeout" in exc_name or "timed out" in msg.lower()
+            kind_label = "Timeout" if is_timeout else "شبکه"
+            logger.error("Rubika %s error during %s: %s", kind_label, method, msg)
+            raise BotNetworkError(
+                f"خطای {kind_label} در ارتباط با روبیکا ({method}): {msg}",
+                is_timeout=is_timeout,
+            ) from exc
 
         if resp.status_code in (401, 403):
             raise BotAuthenticationError("توکن ربات روبیکا نامعتبر یا فاقد مجوز است.")
         if not resp.ok:
             msg = sanitize_bot_error_message(resp.text, self.cfg.token_or_secret)
-            raise BotAdapterError(f"پاسخ ناموفق روبیکا ({resp.status_code}): {msg}")
+            logger.error("Rubika HTTP API error (%s) during %s: %s", resp.status_code, method, msg)
+            raise BotApiError(
+                f"پاسخ ناموفق API روبیکا ({resp.status_code}): {msg}",
+                status_code=resp.status_code,
+                detail=msg,
+            )
 
         try:
             data = resp.json()
         except ValueError as exc:
-            raise BotAdapterError("پاسخ روبیکا در قالب JSON معتبر نبود.") from exc
+            raise BotApiError(
+                "پاسخ API روبیکا در قالب JSON معتبر نبود.",
+                status_code=resp.status_code,
+                detail="invalid_json",
+            ) from exc
 
         status_val = str(data.get("status") or "").upper()
         if status_val and status_val != "OK":
@@ -412,7 +589,13 @@ class RubikaAdapter(BaseBotAdapter):
             )
             if "INVALID" in detail.upper() or "TOKEN" in detail.upper() or "UNAUTH" in detail.upper():
                 raise BotAuthenticationError(f"توکن ربات روبیکا تایید نشد: {detail}")
-            raise BotAdapterError(f"خطای سرویس روبیکا: {detail}")
+            logger.error("Rubika Bot API rejected %s (status=%s): %s", method, status_val, detail)
+            raise BotApiError(
+                f"خطای API روبیکا ({status_val}): {detail}",
+                status_code=resp.status_code,
+                api_status=status_val,
+                detail=detail,
+            )
         return data
 
     def check_connection(self) -> dict[str, Any]:
@@ -436,8 +619,183 @@ class RubikaAdapter(BaseBotAdapter):
             return
         try:
             self._post("setCommands", {"bot_commands": bot_commands})
-        except BotAdapterError:
+        except BotAdapterError as exc:
+            logger.warning("Rubika setCommands non-fatal failure: %s", exc)
             return
+
+    @staticmethod
+    def parse_update_event(upd: dict[str, Any], idx: int = 0) -> dict[str, Any] | None:
+        """
+        Normalize a single raw Rubika Bot API v3 update object across ReceiveQuery,
+        NewMessage, UpdatedMessage, StartedBot, and wrapped envelopes.
+        """
+        if not isinstance(upd, dict):
+            logger.warning("Ignoring non-dict Rubika update item at index=%s", idx)
+            return None
+
+        if isinstance(upd.get("update"), dict):
+            upd = upd["update"]
+
+        upd_type = str(upd.get("type") or "").strip()
+        upd_type_lower = upd_type.lower()
+        chat_id = str(upd.get("chat_id") or "").strip()
+        raw_uid = str(upd.get("update_id") or "").strip()
+
+        if upd_type_lower == "stoppedbot":
+            return None
+
+        if upd_type_lower == "startedbot":
+            started_msg = (
+                upd.get("new_message")
+                if isinstance(upd.get("new_message"), dict)
+                else upd.get("message")
+                if isinstance(upd.get("message"), dict)
+                else {}
+            )
+            resolved_chat = str(chat_id or started_msg.get("chat_id") or "").strip()
+            resolved_sender = str(
+                upd.get("sender_id") or started_msg.get("sender_id") or resolved_chat
+            ).strip()
+            ev_id = raw_uid or str(started_msg.get("message_id") or f"start:{resolved_chat}:{idx}")
+            return {
+                "update_id": ev_id,
+                "kind": "message",
+                "is_callback": False,
+                "button_id": "",
+                "callback_query_id": "",
+                "chat_id": resolved_chat,
+                "sender_id": resolved_sender,
+                "message_id": str(started_msg.get("message_id") or ""),
+                "event_time": str(started_msg.get("time") or upd.get("time") or ""),
+                "text": "/start",
+                "malformed_callback": False,
+            }
+
+        is_receive_query = upd_type_lower in {"receivequery", "callbackquery", "callback_query"} or (
+            isinstance(upd.get("inline_message"), dict) and not upd.get("new_message")
+        )
+        if is_receive_query:
+            inline_msg = (
+                upd.get("inline_message") if isinstance(upd.get("inline_message"), dict) else {}
+            )
+            query_obj = upd.get("query") if isinstance(upd.get("query"), dict) else {}
+            data_obj = upd.get("data") if isinstance(upd.get("data"), dict) else {}
+            new_msg = upd.get("new_message") if isinstance(upd.get("new_message"), dict) else {}
+
+            btn_id = (
+                _extract_button_id_from_dict(inline_msg)
+                or _extract_button_id_from_dict(query_obj)
+                or _extract_button_id_from_dict(data_obj)
+                or _extract_button_id_from_dict(new_msg)
+                or _extract_button_id_from_dict(upd)
+            )
+            msg_id = str(
+                inline_msg.get("message_id")
+                or query_obj.get("message_id")
+                or upd.get("message_id")
+                or ""
+            ).strip()
+            resolved_chat = str(
+                inline_msg.get("chat_id")
+                or query_obj.get("chat_id")
+                or new_msg.get("chat_id")
+                or chat_id
+            ).strip()
+            resolved_sender = str(
+                inline_msg.get("sender_id")
+                or query_obj.get("sender_id")
+                or upd.get("sender_id")
+                or new_msg.get("sender_id")
+                or resolved_chat
+            ).strip()
+            event_time = str(
+                inline_msg.get("time")
+                or query_obj.get("time")
+                or upd.get("time")
+                or upd.get("timestamp")
+                or ""
+            ).strip()
+
+            raw_inline_text = str(
+                inline_msg.get("text") or query_obj.get("text") or upd.get("text") or ""
+            ).strip()
+            malformed_callback = False
+            if btn_id:
+                btn_payload = btn_id
+            elif _is_direct_command_text(raw_inline_text):
+                btn_payload = raw_inline_text
+            else:
+                malformed_callback = True
+                btn_payload = "__invalid_callback__"
+                logger.warning(
+                    "Rubika ReceiveQuery callback missing aux_data.button_id (chat=%s, msg_id=%s, keys=%s)",
+                    resolved_chat or "-",
+                    msg_id or "-",
+                    sorted(upd.keys()),
+                )
+
+            # ReceiveQuery reuses the bot's original inline_message.message_id across multiple clicks;
+            # include update_id / event_time / button_id so sequential taps are never dropped as duplicates.
+            if raw_uid:
+                cb_uid = f"rbk_cb:{raw_uid}:{msg_id}:{resolved_sender}:{btn_payload}:{idx}"
+            else:
+                cb_uid = f"rbk_cb:{msg_id}:{resolved_sender}:{btn_payload}:{event_time}:{idx}"
+
+            return {
+                "update_id": cb_uid,
+                "kind": "callback_query",
+                "is_callback": True,
+                "button_id": btn_id,
+                "callback_query_id": "",
+                "chat_id": resolved_chat,
+                "sender_id": resolved_sender,
+                "message_id": msg_id,
+                "event_time": event_time,
+                "text": btn_payload,
+                "malformed_callback": malformed_callback,
+            }
+
+        if upd_type_lower in {"newmessage", "updatedmessage", "message"} or any(
+            k in upd for k in ("new_message", "updated_message", "message", "text")
+        ):
+            msg_obj = (
+                upd.get("new_message")
+                if isinstance(upd.get("new_message"), dict)
+                else upd.get("updated_message")
+                if isinstance(upd.get("updated_message"), dict)
+                else upd.get("message")
+                if isinstance(upd.get("message"), dict)
+                else {}
+            )
+            btn_id = _extract_button_id_from_dict(msg_obj) or _extract_button_id_from_dict(upd)
+            text = str(msg_obj.get("text") or upd.get("text") or "").strip()
+            msg_id = str(msg_obj.get("message_id") or upd.get("message_id") or "").strip()
+            resolved_chat = str(chat_id or msg_obj.get("chat_id") or "").strip()
+            resolved_sender = str(
+                msg_obj.get("sender_id") or upd.get("sender_id") or resolved_chat
+            ).strip()
+            event_time = str(msg_obj.get("time") or upd.get("time") or "").strip()
+            base_uid = raw_uid or msg_id or f"msg:{resolved_chat}:{event_time}:{idx}"
+            return {
+                "update_id": f"rbk_cb:{base_uid}:{btn_id}:{idx}" if btn_id else base_uid,
+                "kind": "callback_query" if btn_id else "message",
+                "is_callback": bool(btn_id),
+                "button_id": btn_id,
+                "callback_query_id": "",
+                "chat_id": resolved_chat,
+                "sender_id": resolved_sender,
+                "message_id": msg_id,
+                "event_time": event_time,
+                "text": btn_id or text,
+                "malformed_callback": False,
+            }
+
+        logger.warning(
+            "Unsupported Rubika update type=%r keys=%s",
+            upd_type,
+            sorted(upd.keys()),
+        )
+        return None
 
     def get_updates(
         self, *, offset: str | int | None = None, timeout: int = 25, limit: int = 50
@@ -456,77 +814,25 @@ class RubikaAdapter(BaseBotAdapter):
         raw_updates = data.get("updates") or []
         normalized: list[dict[str, Any]] = []
         for idx, upd in enumerate(raw_updates):
-            if not isinstance(upd, dict):
-                continue
-            upd_type = str(upd.get("type") or "")
-            chat_id = str(upd.get("chat_id") or "")
-            root_aux = upd.get("aux_data") if isinstance(upd.get("aux_data"), dict) else {}
-
-            if upd_type == "StartedBot":
-                started_msg = upd.get("new_message") or upd.get("message") or {}
-                resolved_chat = str(chat_id or started_msg.get("chat_id") or "")
-                resolved_sender = str(upd.get("sender_id") or started_msg.get("sender_id") or resolved_chat)
-                ev_id = str(upd.get("update_id") or started_msg.get("message_id") or f"start:{resolved_chat}:{idx}")
-                normalized.append(
-                    {
-                        "update_id": ev_id,
-                        "kind": "message",
-                        "callback_query_id": "",
-                        "chat_id": resolved_chat,
-                        "sender_id": resolved_sender,
-                        "message_id": str(started_msg.get("message_id") or ""),
-                        "text": "/start",
-                    }
-                )
-            elif upd_type == "ReceiveQuery":
-                inline_msg = upd.get("inline_message") or {}
-                inline_aux = inline_msg.get("aux_data") if isinstance(inline_msg.get("aux_data"), dict) else {}
-                btn_id = str(inline_aux.get("button_id") or root_aux.get("button_id") or "").strip()
-                msg_id = str(inline_msg.get("message_id") or upd.get("message_id") or "")
-                resolved_chat = str(inline_msg.get("chat_id") or chat_id)
-                resolved_sender = str(inline_msg.get("sender_id") or upd.get("sender_id") or resolved_chat)
-                btn_payload = btn_id or str(inline_msg.get("text") or upd.get("text") or "").strip()
-                # ReceiveQuery reuses the bot's original inline_message.message_id across multiple clicks;
-                # build a distinct composite event key so subsequent button clicks are never dropped.
-                raw_uid = str(upd.get("update_id") or "").strip()
-                cb_uid = (
-                    f"rbk_cb:{raw_uid}:{msg_id}:{resolved_sender}:{btn_payload}:{idx}"
-                    if raw_uid
-                    else f"rbk_cb:{msg_id}:{resolved_sender}:{btn_payload}:{idx}"
-                )
-                normalized.append(
-                    {
-                        "update_id": cb_uid,
-                        "kind": "callback_query",
-                        "callback_query_id": "",
-                        "chat_id": resolved_chat,
-                        "sender_id": resolved_sender,
-                        "message_id": msg_id,
-                        "text": btn_payload,
-                    }
-                )
-            elif upd_type in {"NewMessage", "UpdatedMessage"} or "new_message" in upd or "message" in upd:
-                msg_obj = upd.get("new_message") or upd.get("updated_message") or upd.get("message") or {}
-                msg_aux = msg_obj.get("aux_data") if isinstance(msg_obj.get("aux_data"), dict) else {}
-                btn_id = str(msg_aux.get("button_id") or root_aux.get("button_id") or "").strip()
-                text = str(msg_obj.get("text") or upd.get("text") or "").strip()
-                msg_id = str(msg_obj.get("message_id") or upd.get("message_id") or "")
-                resolved_chat = str(chat_id or msg_obj.get("chat_id") or "")
-                resolved_sender = str(msg_obj.get("sender_id") or upd.get("sender_id") or resolved_chat)
-                raw_uid = str(upd.get("update_id") or msg_id or f"msg:{resolved_chat}:{idx}")
-                normalized.append(
-                    {
-                        "update_id": f"rbk_cb:{raw_uid}:{btn_id}:{idx}" if btn_id else raw_uid,
-                        "kind": "callback_query" if btn_id else "message",
-                        "callback_query_id": "",
-                        "chat_id": resolved_chat,
-                        "sender_id": resolved_sender,
-                        "message_id": msg_id,
-                        "text": btn_id or text,
-                    }
-                )
+            parsed = self.parse_update_event(upd, idx=idx)
+            if parsed is not None:
+                normalized.append(parsed)
         next_offset = str(data.get("next_offset_id") or (offset or ""))
         return {"updates": normalized, "next_offset": next_offset}
+
+    @staticmethod
+    def build_chat_keypad_payload(buttons: list[list[dict[str, Any]]] | None) -> dict[str, Any] | None:
+        keypad = build_rubika_inline_keypad(buttons)
+        if not keypad:
+            return None
+        return {
+            "chat_keypad_type": "New",
+            "chat_keypad": {
+                "rows": keypad["rows"],
+                "resize_keyboard": True,
+                "on_time_keyboard": False,
+            },
+        }
 
     def send_reply(
         self,
@@ -535,6 +841,7 @@ class RubikaAdapter(BaseBotAdapter):
         text: str,
         buttons: list[list[dict[str, str]]] | None = None,
         reply_to_message_id: str | int | None = None,
+        allow_degraded_fallback: bool = False,
     ) -> str:
         base_payload: dict[str, Any] = {
             "chat_id": str(chat_id),
@@ -544,40 +851,39 @@ class RubikaAdapter(BaseBotAdapter):
         if reply_to_message_id:
             base_payload["reply_to_message_id"] = str(reply_to_message_id)
 
-        rows: list[dict[str, Any]] = []
-        if buttons:
-            for row in buttons:
-                btn_row = [
-                    {"id": b["id"], "type": "Simple", "button_text": b["text"]}
-                    for b in row
-                    if b.get("id") and b.get("text")
-                ]
-                if btn_row:
-                    rows.append({"buttons": btn_row})
+        inline_keypad = build_rubika_inline_keypad(buttons)
 
-        if rows:
-            inline_payload = {**base_payload, "inline_keypad": {"rows": rows}}
+        if inline_keypad:
+            inline_payload = {**base_payload, "inline_keypad": inline_keypad}
             try:
                 res = self._post("sendMessage", inline_payload)
-            except BotAuthenticationError:
+            except (BotAuthenticationError, BotNetworkError) as exc:
+                logger.error(
+                    "Rubika sendMessage with inline_keypad aborted (%s) for chat=%s: %s",
+                    exc.error_kind,
+                    chat_id,
+                    exc,
+                )
                 raise
-            except BotAdapterError:
-                # Fallback to Rubika persistent chat_keypad if inline_keypad is rejected
-                chat_keypad_payload = {
-                    **base_payload,
-                    "chat_keypad_type": "New",
-                    "chat_keypad": {
-                        "rows": rows,
-                        "resize_keyboard": True,
-                        "on_time_keyboard": False,
-                    },
-                }
-                try:
-                    res = self._post("sendMessage", chat_keypad_payload)
-                except BotAuthenticationError:
+            except BotApiError as inline_exc:
+                logger.error(
+                    "Rubika API rejected inline_keypad for chat=%s (status=%s, api_status=%s): %s",
+                    chat_id,
+                    inline_exc.status_code,
+                    inline_exc.api_status,
+                    inline_exc.detail,
+                )
+                if not allow_degraded_fallback:
                     raise
-                except BotAdapterError:
-                    res = self._post("sendMessage", base_payload)
+                chat_keypad_extra = self.build_chat_keypad_payload(buttons)
+                if not chat_keypad_extra:
+                    raise
+                logger.warning(
+                    "Attempting explicit degraded chat_keypad fallback for chat=%s after logged inline_keypad error: %s",
+                    chat_id,
+                    inline_exc.detail,
+                )
+                res = self._post("sendMessage", {**base_payload, **chat_keypad_extra})
         else:
             res = self._post("sendMessage", base_payload)
 

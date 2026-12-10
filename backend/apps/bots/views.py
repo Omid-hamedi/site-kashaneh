@@ -90,11 +90,14 @@ class AdminBotPreviewView(APIView):
         serializer = BotPropertyActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         prop = get_object_or_404(Property, id=serializer.validated_data["property_id"])
+        raw = request.data if isinstance(request.data, dict) else {}
         return Response(
             preview_property_for_platform(
                 prop=prop,
                 platform=platform,
                 include_price=serializer.validated_data["include_price"],
+                template_id=str(raw.get("template_id") or "").strip() or None,
+                template_key=str(raw.get("template_key") or "").strip() or None,
             )
         )
 
@@ -107,11 +110,15 @@ class AdminBotPublishView(APIView):
         serializer = BotPropertyActionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         prop = get_object_or_404(Property, id=serializer.validated_data["property_id"])
+        raw = request.data if isinstance(request.data, dict) else {}
         job = publish_property_to_platform(
             prop=prop,
             platform=platform,
             actor_label=request.user.account.username,
             destination_override=serializer.validated_data.get("destination"),
+            template_id=str(raw.get("template_id") or "").strip() or None,
+            template_key=str(raw.get("template_key") or "").strip() or None,
+            caption_override=str(raw.get("caption_override") or "").strip() or None,
         )
         return Response(PublicationJobSerializer(job).data)
 
@@ -158,3 +165,610 @@ class BotInternalCommandGatewayView(APIView):
                 query_text=d.get("query_text", ""),
             )
         )
+
+
+def _build_external_connections_overview_payload() -> dict:
+    from config.central_config import load_central_config
+
+    from .models import ExternalServiceProfile, TelegramProxyEndpoint
+    from .proxy_manager import (
+        MTPROTO_COMPATIBILITY_INFO,
+        PROTOCOL_CAPABILITIES,
+        TelegramProxyManager,
+        select_failover_candidates,
+    )
+    from .serializers import ExternalServiceProfileSerializer, TelegramProxyEndpointSerializer
+
+    profile = TelegramProxyManager.ensure_service_registry()
+    services = ExternalServiceProfile.objects.select_related("active_proxy").order_by("-is_managed", "service_key")
+    proxies = TelegramProxyEndpoint.objects.filter(service=profile).order_by("priority", "created_at")
+    central = load_central_config()
+
+    effective_mode = "direct"
+    if profile.proxy_enabled:
+        if profile.active_proxy and profile.active_proxy.is_enabled:
+            effective_mode = "proxy"
+        elif central.telegram_proxy.proxy_url:
+            effective_mode = "env_proxy"
+        else:
+            effective_mode = "proxy_unassigned"
+
+    recent_logs = AuditLog.objects.filter(module="bots").order_by("-created_at")[:20]
+    recent_events = [
+        {
+            "id": str(log.id),
+            "level": log.level,
+            "actor_label": log.actor_label,
+            "action": log.action,
+            "details": log.details,
+            "created_at": log.created_at.isoformat(),
+        }
+        for log in recent_logs
+    ]
+
+    standby_count = len(
+        select_failover_candidates(
+            list(proxies),
+            exclude_ids={str(profile.active_proxy_id)} if profile.active_proxy_id else set(),
+        )
+    )
+
+    return {
+        "services": ExternalServiceProfileSerializer(services, many=True).data,
+        "telegram_config": {
+            "service_key": profile.service_key,
+            "proxy_enabled": profile.proxy_enabled,
+            "auto_failover_enabled": profile.auto_failover_enabled,
+            "fallback_to_direct": profile.fallback_to_direct,
+            "max_failover_attempts": profile.max_failover_attempts,
+            "cooldown_seconds": profile.cooldown_seconds,
+            "active_proxy_id": str(profile.active_proxy_id) if profile.active_proxy_id else None,
+            "active_proxy_name": profile.active_proxy.name if profile.active_proxy else None,
+            "last_failover_at": profile.last_failover_at.isoformat() if profile.last_failover_at else None,
+            "last_health_check_at": (
+                profile.last_health_check_at.isoformat() if profile.last_health_check_at else None
+            ),
+            "last_error_message": profile.last_error_message,
+            "effective_mode": effective_mode,
+            "allow_localhost_env": central.telegram_proxy.allow_localhost,
+            "env_proxy_configured": bool(central.telegram_proxy.proxy_url),
+            "standby_eligible_count": standby_count,
+        },
+        "telegram_proxies": TelegramProxyEndpointSerializer(proxies, many=True).data,
+        "protocols": PROTOCOL_CAPABILITIES,
+        "mtproto_support": MTPROTO_COMPATIBILITY_INFO,
+        "recent_events": recent_events,
+    }
+
+
+class AdminExternalConnectionsOverviewView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def get(self, request):
+        return Response(_build_external_connections_overview_payload())
+
+
+class AdminTelegramProxyConfigView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def patch(self, request):
+        from config.central_config import load_central_config
+
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import ProxyValidationError, TelegramProxyManager, select_failover_candidates
+        from .serializers import TelegramProxyConfigUpdateSerializer
+
+        serializer = TelegramProxyConfigUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+
+        profile = TelegramProxyManager.ensure_service_registry()
+        actor = request.user.account.username
+
+        if "auto_failover_enabled" in d:
+            profile.auto_failover_enabled = d["auto_failover_enabled"]
+        if "fallback_to_direct" in d:
+            profile.fallback_to_direct = d["fallback_to_direct"]
+        if "max_failover_attempts" in d:
+            profile.max_failover_attempts = d["max_failover_attempts"]
+        if "cooldown_seconds" in d:
+            profile.cooldown_seconds = d["cooldown_seconds"]
+
+        requested_proxy_id = d.get("active_proxy_id", "__UNSET__")
+        if requested_proxy_id != "__UNSET__":
+            if requested_proxy_id is None:
+                TelegramProxyManager._assign_active_proxy_row(profile, None)
+            else:
+                target = get_object_or_404(TelegramProxyEndpoint, id=requested_proxy_id, service=profile)
+                try:
+                    TelegramProxyManager.activate_proxy(target, actor_label=actor)
+                except ProxyValidationError as exc:
+                    return Response({"detail": exc.message, "field": exc.field}, status=400)
+                profile.refresh_from_db()
+
+        if "proxy_enabled" in d:
+            want_enable = bool(d["proxy_enabled"])
+            if want_enable:
+                has_env_proxy = bool(load_central_config().telegram_proxy.proxy_url)
+                if profile.active_proxy and profile.active_proxy.is_enabled:
+                    try:
+                        TelegramProxyManager.activate_proxy(profile.active_proxy, actor_label=actor)
+                    except ProxyValidationError as exc:
+                        # Attempt healthy standby if active failed during enablement
+                        candidates = select_failover_candidates(
+                            list(TelegramProxyEndpoint.objects.filter(service=profile, is_enabled=True)),
+                            exclude_ids={str(profile.active_proxy_id)},
+                        )
+                        activated = False
+                        for cand in candidates:
+                            try:
+                                TelegramProxyManager.activate_proxy(cand, actor_label=actor)
+                                activated = True
+                                break
+                            except ProxyValidationError:
+                                continue
+                        if not activated and not has_env_proxy:
+                            return Response({"detail": exc.message, "field": "proxy_enabled"}, status=400)
+                else:
+                    candidates = select_failover_candidates(
+                        list(TelegramProxyEndpoint.objects.filter(service=profile, is_enabled=True))
+                    )
+                    activated = False
+                    last_err = (
+                        "پیش از فعال سازی حالت پروکسی، حداقل یک پروکسی سالم باید ثبت و تست اتصال آن موفق باشد."
+                    )
+                    for cand in candidates:
+                        try:
+                            TelegramProxyManager.activate_proxy(cand, actor_label=actor)
+                            activated = True
+                            break
+                        except ProxyValidationError as exc:
+                            last_err = exc.message
+                    if not activated and not has_env_proxy:
+                        return Response({"detail": last_err, "field": "proxy_enabled"}, status=400)
+                profile.refresh_from_db()
+            profile.proxy_enabled = want_enable
+
+        profile.save()
+        AuditLog.objects.create(
+            level=AuditLog.Level.INFO,
+            module="bots",
+            actor_type="admin",
+            actor_label=actor,
+            action="بروزرسانی تنظیمات مسیریابی پروکسی تلگرام",
+            details=(
+                f"proxy_enabled={profile.proxy_enabled}; "
+                f"auto_failover={profile.auto_failover_enabled}; "
+                f"fallback_to_direct={profile.fallback_to_direct}"
+            ),
+        )
+        return Response(_build_external_connections_overview_payload())
+
+    def put(self, request):
+        return self.patch(request)
+
+
+class AdminTelegramProxyCollectionView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def get(self, request):
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import TelegramProxyManager
+        from .serializers import TelegramProxyEndpointSerializer
+
+        profile = TelegramProxyManager.ensure_service_registry()
+        proxies = TelegramProxyEndpoint.objects.filter(service=profile).order_by("priority", "created_at")
+        return Response(TelegramProxyEndpointSerializer(proxies, many=True).data)
+
+    def post(self, request):
+        from django.db import transaction
+
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import (
+            ProxyValidationError,
+            TelegramProxyManager,
+            encrypt_proxy_password,
+            validate_proxy_inputs,
+            verify_proxy_host_ssrf,
+        )
+        from .serializers import TelegramProxyEndpointSerializer, TelegramProxyWriteSerializer
+
+        serializer = TelegramProxyWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+
+        try:
+            validated = validate_proxy_inputs(
+                name=d["name"],
+                protocol=d["protocol"],
+                host=d["host"],
+                port=d["port"],
+                username="" if str(d["protocol"]).strip().lower() == "mtproto" else d.get("username", ""),
+                allow_mtproto=True,
+            )
+            verify_proxy_host_ssrf(validated["host"], validated["port"])
+        except ProxyValidationError as exc:
+            return Response({"detail": exc.message, "field": exc.field}, status=400)
+
+        profile = TelegramProxyManager.ensure_service_registry()
+        actor = request.user.account.username
+        is_mtproto = validated["protocol"] == "mtproto"
+        raw_secret = (d.get("secret") or "").strip() if is_mtproto else ""
+        raw_password = raw_secret if is_mtproto else (d.get("password", "") or "")
+        activate_after_test = bool(d.get("activate_after_test"))
+
+        if is_mtproto:
+            if not raw_secret:
+                return Response(
+                    {"detail": "برای ثبت پروکسی MTProto وارد کردن کلید Secret الزامی است.", "field": "secret"},
+                    status=400,
+                )
+            if activate_after_test:
+                from .proxy_manager import MTPROTO_COMPATIBILITY_INFO
+
+                return Response({"detail": MTPROTO_COMPATIBILITY_INFO["reason"], "field": "protocol"}, status=400)
+
+        effective_enabled = False if is_mtproto else bool(d.get("is_enabled", True))
+        effective_default = False if is_mtproto else bool(d.get("is_default", False))
+
+        if activate_after_test and not effective_enabled:
+            return Response(
+                {"detail": "پروکسی غیرفعال قابل انتخاب به عنوان پروکسی فعال نیست.", "field": "is_enabled"},
+                status=400,
+            )
+
+        if activate_after_test:
+            probe = TelegramProxyManager.probe_proxy_endpoint(
+                protocol=validated["protocol"],
+                host=validated["host"],
+                port=validated["port"],
+                username=validated["username"],
+                password=raw_password,
+            )
+            if not probe["ok"]:
+                return Response(
+                    {
+                        "detail": f"تست اتصال پیش از فعال سازی ناموفق بود: {probe['error']}",
+                        "test_result": probe,
+                    },
+                    status=400,
+                )
+
+        with transaction.atomic():
+            if effective_default:
+                TelegramProxyEndpoint.objects.filter(service=profile, is_default=True).update(
+                    is_default=False
+                )
+            proxy_obj = TelegramProxyEndpoint.objects.create(
+                service=profile,
+                name=validated["name"],
+                protocol=validated["protocol"],
+                host=validated["host"],
+                port=validated["port"],
+                username=validated["username"],
+                password_encrypted=encrypt_proxy_password(raw_password),
+                priority=d.get("priority", 10),
+                is_enabled=effective_enabled,
+                is_default=effective_default,
+                health_status=(
+                    TelegramProxyEndpoint.HealthStatus.UNKNOWN
+                    if effective_enabled
+                    else TelegramProxyEndpoint.HealthStatus.DISABLED
+                ),
+            )
+
+        test_result = None
+        if activate_after_test:
+            test_result = TelegramProxyManager.activate_proxy(proxy_obj, actor_label=actor)
+            proxy_obj.refresh_from_db()
+
+        AuditLog.objects.create(
+            level=AuditLog.Level.INFO,
+            module="bots",
+            actor_type="admin",
+            actor_label=actor,
+            action=f"افزودن پروکسی تلگرام ({proxy_obj.name})",
+            details=f"protocol={proxy_obj.protocol}; endpoint={proxy_obj.host}:{proxy_obj.port}; bot_api_supported={not is_mtproto}",
+        )
+        return Response(
+            {
+                "proxy": TelegramProxyEndpointSerializer(proxy_obj).data,
+                "test_result": test_result,
+                "overview": _build_external_connections_overview_payload(),
+            },
+            status=201,
+        )
+
+
+class AdminTelegramProxyDraftTestView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def post(self, request):
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import (
+            ProxyValidationError,
+            TelegramProxyManager,
+            decrypt_proxy_password,
+        )
+        from .serializers import TelegramProxyDraftTestSerializer
+
+        serializer = TelegramProxyDraftTestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+
+        username = d.get("username", "") or ""
+        password = d.get("password", "") or ""
+        if d.get("proxy_id") and not password and not username:
+            existing = get_object_or_404(TelegramProxyEndpoint, id=d["proxy_id"])
+            username = existing.username
+            password = decrypt_proxy_password(existing.password_encrypted)
+        elif d.get("proxy_id") and not password:
+            existing = get_object_or_404(TelegramProxyEndpoint, id=d["proxy_id"])
+            password = decrypt_proxy_password(existing.password_encrypted)
+
+        try:
+            res = TelegramProxyManager.probe_proxy_endpoint(
+                protocol=d["protocol"],
+                host=d["host"],
+                port=d["port"],
+                username=username,
+                password=password,
+            )
+            return Response(res)
+        except ProxyValidationError as exc:
+            return Response({"ok": False, "error": exc.message, "field": exc.field}, status=400)
+
+
+class AdminTelegramProxyDetailView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def get(self, request, proxy_id):
+        from .models import TelegramProxyEndpoint
+        from .serializers import TelegramProxyEndpointSerializer
+
+        proxy_obj = get_object_or_404(TelegramProxyEndpoint, id=proxy_id)
+        return Response(TelegramProxyEndpointSerializer(proxy_obj).data)
+
+    def patch(self, request, proxy_id):
+        from django.db import transaction
+
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import (
+            ProxyValidationError,
+            TelegramProxyManager,
+            encrypt_proxy_password,
+            validate_proxy_inputs,
+            verify_proxy_host_ssrf,
+        )
+        from .serializers import TelegramProxyEndpointSerializer, TelegramProxyWriteSerializer
+
+        proxy_obj = get_object_or_404(TelegramProxyEndpoint, id=proxy_id)
+        merged_input = {
+            "name": request.data.get("name", proxy_obj.name),
+            "protocol": request.data.get("protocol", proxy_obj.protocol),
+            "host": request.data.get("host", proxy_obj.host),
+            "port": request.data.get("port", proxy_obj.port),
+            "username": request.data.get("username", proxy_obj.username),
+            "password": request.data.get("password", ""),
+            "secret": request.data.get("secret", ""),
+            "clear_credentials": request.data.get("clear_credentials", False),
+            "priority": request.data.get("priority", proxy_obj.priority),
+            "is_enabled": request.data.get("is_enabled", proxy_obj.is_enabled),
+            "is_default": request.data.get("is_default", proxy_obj.is_default),
+        }
+        serializer = TelegramProxyWriteSerializer(data=merged_input)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+
+        try:
+            validated = validate_proxy_inputs(
+                name=d["name"],
+                protocol=d["protocol"],
+                host=d["host"],
+                port=d["port"],
+                username=""
+                if str(d["protocol"]).strip().lower() == "mtproto" or d.get("clear_credentials")
+                else d.get("username", ""),
+                allow_mtproto=True,
+            )
+            verify_proxy_host_ssrf(validated["host"], validated["port"])
+        except ProxyValidationError as exc:
+            return Response({"detail": exc.message, "field": exc.field}, status=400)
+
+        is_mtproto = validated["protocol"] == "mtproto"
+        if is_mtproto and request.data.get("is_enabled") is True:
+            from .proxy_manager import MTPROTO_COMPATIBILITY_INFO
+
+            return Response({"detail": MTPROTO_COMPATIBILITY_INFO["reason"], "field": "is_enabled"}, status=400)
+
+        new_secret_or_pwd = (d.get("secret") or "").strip() if is_mtproto else (d.get("password") or "")
+        if is_mtproto and not new_secret_or_pwd and not proxy_obj.password_encrypted:
+            return Response(
+                {"detail": "برای نگهداری پروکسی MTProto وارد کردن کلید Secret الزامی است.", "field": "secret"},
+                status=400,
+            )
+
+        endpoint_changed = (
+            validated["protocol"] != proxy_obj.protocol
+            or validated["host"] != proxy_obj.host
+            or validated["port"] != proxy_obj.port
+            or validated["username"] != proxy_obj.username
+            or bool(new_secret_or_pwd)
+            or bool(d.get("clear_credentials"))
+        )
+
+        effective_enabled = False if is_mtproto else bool(d.get("is_enabled", proxy_obj.is_enabled))
+        effective_default = False if is_mtproto else bool(d.get("is_default", proxy_obj.is_default))
+
+        profile = proxy_obj.service
+        with transaction.atomic():
+            if effective_default:
+                TelegramProxyEndpoint.objects.filter(service=profile, is_default=True).exclude(
+                    id=proxy_obj.id
+                ).update(is_default=False)
+
+            proxy_obj.name = validated["name"]
+            proxy_obj.protocol = validated["protocol"]
+            proxy_obj.host = validated["host"]
+            proxy_obj.port = validated["port"]
+            proxy_obj.username = validated["username"]
+            if d.get("clear_credentials") and not is_mtproto:
+                proxy_obj.password_encrypted = ""
+            elif new_secret_or_pwd:
+                proxy_obj.password_encrypted = encrypt_proxy_password(new_secret_or_pwd)
+            proxy_obj.priority = d.get("priority", proxy_obj.priority)
+            proxy_obj.is_enabled = effective_enabled
+            proxy_obj.is_default = effective_default
+
+            if not proxy_obj.is_enabled:
+                proxy_obj.is_active = False
+                proxy_obj.health_status = TelegramProxyEndpoint.HealthStatus.DISABLED
+                if profile.active_proxy_id == proxy_obj.id:
+                    profile.active_proxy = None
+                    profile.save(update_fields=["active_proxy", "updated_at"])
+            elif endpoint_changed:
+                proxy_obj.health_status = TelegramProxyEndpoint.HealthStatus.UNKNOWN
+                proxy_obj.consecutive_failures = 0
+                proxy_obj.cooldown_until = None
+                proxy_obj.last_error_message = ""
+                if proxy_obj.is_active:
+                    proxy_obj.is_active = False
+                    if profile.active_proxy_id == proxy_obj.id:
+                        profile.active_proxy = None
+                        profile.save(update_fields=["active_proxy", "updated_at"])
+
+            proxy_obj.save()
+
+        AuditLog.objects.create(
+            level=AuditLog.Level.INFO,
+            module="bots",
+            actor_type="admin",
+            actor_label=request.user.account.username,
+            action=f"ویرایش پروکسی تلگرام ({proxy_obj.name})",
+            details=f"protocol={proxy_obj.protocol}; endpoint={proxy_obj.host}:{proxy_obj.port}; enabled={proxy_obj.is_enabled}",
+        )
+        return Response(
+            {
+                "proxy": TelegramProxyEndpointSerializer(proxy_obj).data,
+                "overview": _build_external_connections_overview_payload(),
+            }
+        )
+
+    def put(self, request, proxy_id):
+        return self.patch(request, proxy_id)
+
+    def delete(self, request, proxy_id):
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import TelegramProxyManager
+
+        proxy_obj = get_object_or_404(TelegramProxyEndpoint, id=proxy_id)
+        profile = proxy_obj.service
+        proxy_name = proxy_obj.name
+        endpoint = f"{proxy_obj.host}:{proxy_obj.port}"
+
+        if profile.active_proxy_id == proxy_obj.id:
+            TelegramProxyManager._assign_active_proxy_row(profile, None)
+            if not profile.fallback_to_direct:
+                profile.proxy_enabled = False
+                profile.save(update_fields=["proxy_enabled", "updated_at"])
+
+        proxy_obj.delete()
+        AuditLog.objects.create(
+            level=AuditLog.Level.WARNING,
+            module="bots",
+            actor_type="admin",
+            actor_label=request.user.account.username,
+            action=f"حذف پروکسی تلگرام ({proxy_name})",
+            details=f"endpoint={endpoint}",
+        )
+        return Response(_build_external_connections_overview_payload())
+
+
+class AdminTelegramProxyTestView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def post(self, request, proxy_id):
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import ProxyValidationError, TelegramProxyManager
+        from .serializers import TelegramProxyEndpointSerializer
+
+        proxy_obj = get_object_or_404(TelegramProxyEndpoint, id=proxy_id)
+        try:
+            test_result = TelegramProxyManager.test_saved_proxy(
+                proxy_obj, actor_label=request.user.account.username
+            )
+        except ProxyValidationError as exc:
+            return Response({"detail": exc.message, "field": exc.field}, status=400)
+        proxy_obj.refresh_from_db()
+        return Response(
+            {
+                "test_result": test_result,
+                "proxy": TelegramProxyEndpointSerializer(proxy_obj).data,
+                "overview": _build_external_connections_overview_payload(),
+            }
+        )
+
+
+class AdminTelegramProxyActivateView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def post(self, request, proxy_id):
+        from .models import TelegramProxyEndpoint
+        from .proxy_manager import ProxyValidationError, TelegramProxyManager
+        from .serializers import TelegramProxyEndpointSerializer
+
+        proxy_obj = get_object_or_404(TelegramProxyEndpoint, id=proxy_id)
+        actor = request.user.account.username
+        try:
+            test_result = TelegramProxyManager.activate_proxy(proxy_obj, actor_label=actor)
+        except ProxyValidationError as exc:
+            proxy_obj.refresh_from_db()
+            return Response(
+                {
+                    "detail": exc.message,
+                    "field": exc.field,
+                    "proxy": TelegramProxyEndpointSerializer(proxy_obj).data,
+                },
+                status=400,
+            )
+
+        if bool(request.data.get("enable_proxy_mode", True)):
+            profile = proxy_obj.service
+            if not profile.proxy_enabled:
+                profile.proxy_enabled = True
+                profile.save(update_fields=["proxy_enabled", "updated_at"])
+
+        proxy_obj.refresh_from_db()
+        return Response(
+            {
+                "test_result": test_result,
+                "proxy": TelegramProxyEndpointSerializer(proxy_obj).data,
+                "overview": _build_external_connections_overview_payload(),
+            }
+        )
+
+
+class AdminTelegramProxyHealthCheckView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots", "settings")]
+
+    def post(self, request):
+        from .proxy_manager import TelegramProxyManager
+
+        summary = TelegramProxyManager.run_health_check_and_failover(
+            actor_label=request.user.account.username
+        )
+        return Response(
+            {
+                "summary": summary,
+                "overview": _build_external_connections_overview_payload(),
+            }
+        )
+
