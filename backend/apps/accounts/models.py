@@ -1,4 +1,4 @@
-"""Independent customer and admin authentication models, OTP, TOTP, and sessions."""
+"""Independent customer and admin authentication models, RBAC roles, panel preferences, OTP, TOTP, and sessions."""
 from __future__ import annotations
 
 from django.contrib.auth.hashers import check_password, make_password
@@ -55,7 +55,62 @@ ADMIN_PERMISSION_KEYS: tuple[str, ...] = (
     "requests",
     "user_logins",
     "settings",
+    "panel_layout",
 )
+
+ADMIN_CRUD_ACTIONS: tuple[str, ...] = ("view", "create", "edit", "delete")
+
+ADMIN_ACTION_KEYS: tuple[str, ...] = (
+    "publish_bot",
+    "export_reports",
+    "batch_media_delete",
+    "manage_seo",
+    "manage_proxies",
+    "republish_messages",
+    "assign_roles",
+    "view_audit_logs",
+)
+
+ADMIN_SUBSECTION_CATALOG: dict[str, tuple[str, ...]] = {
+    "overview": ("summary", "recent_activity"),
+    "properties": ("list", "create", "edit", "location", "seo"),
+    "saved_locations": ("list", "manage"),
+    "confidential": ("owner_info", "negotiations"),
+    "coding": ("prefixes", "history"),
+    "ad_templates": ("preview", "editor", "history"),
+    "reports": ("analytics", "system_logs"),
+    "content": ("homepage", "media_archive", "about_contact"),
+    "messages": ("list", "publish", "stats"),
+    "visibility": ("public_sections", "admin_sections"),
+    "bots": ("channels", "proxies", "publish_queue"),
+    "chatbot": ("settings", "prompts", "logs"),
+    "requests": ("inbox", "convert"),
+    "user_logins": ("accounts", "roles", "sessions", "login_events"),
+    "settings": ("general", "seo_center", "android_app", "security"),
+    "panel_layout": ("pinning", "reorder", "groups"),
+}
+
+
+class AdminRole(UUIDTimeStampedModel):
+    """Reusable customizable RBAC role defining drawers, CRUD actions, sub-sections, and standalone actions."""
+
+    slug = models.SlugField(max_length=64, unique=True, db_index=True)
+    name = models.CharField(max_length=120, unique=True)
+    description = models.TextField(blank=True)
+    is_system = models.BooleanField(default=False)
+    drawer_permissions = models.JSONField(default=list, blank=True)
+    crud_permissions = models.JSONField(default=dict, blank=True)
+    action_permissions = models.JSONField(default=list, blank=True)
+    subsection_permissions = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_admin_roles"
+        ordering = ["-is_system", "name"]
+        verbose_name = "نقش مدیریتی"
+        verbose_name_plural = "نقش های مدیریتی"
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.slug})"
 
 
 class AdminUser(UUIDTimeStampedModel):
@@ -72,7 +127,15 @@ class AdminUser(UUIDTimeStampedModel):
     last_name = models.CharField(max_length=80)
     phone = models.CharField(max_length=15, blank=True)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.EDITOR)
+    custom_role = models.ForeignKey(
+        AdminRole,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="admin_users",
+    )
     permissions = models.JSONField(default=list, blank=True)
+    granular_permissions = models.JSONField(default=dict, blank=True)
     password = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
     failed_login_attempts = models.PositiveSmallIntegerField(default=0)
@@ -107,6 +170,24 @@ class AdminUser(UUIDTimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.username} ({self.get_role_display()})"
+
+
+class AdminPanelPreference(UUIDTimeStampedModel):
+    """Per-admin independent sidebar pinning, ordering, custom groups, and hidden drawers."""
+
+    admin_user = models.OneToOneField(
+        AdminUser, on_delete=models.CASCADE, related_name="panel_preference"
+    )
+    pinned_sections = models.JSONField(default=list, blank=True)
+    layout_config = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_admin_panel_preferences"
+        verbose_name = "چیدمان پنل مدیر"
+        verbose_name_plural = "چیدمان پنل مدیران"
+
+    def __str__(self) -> str:
+        return f"PanelPreference({self.admin_user.username})"
 
 
 class AdminTOTPConfig(UUIDTimeStampedModel):
@@ -224,4 +305,3 @@ class UserLoginEvent(UUIDTimeStampedModel):
             models.Index(fields=("phone", "-created_at")),
             models.Index(fields=("event_type", "-created_at")),
         ]
-

@@ -1,16 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckSquare,
+  Download,
   Film,
   Image as ImageIcon,
+  Link2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  Square,
+  Tags,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
 import { Input, Select } from '../../components/ui/FormControls';
@@ -19,7 +27,7 @@ import { EmptyState, ErrorState, TableSkeleton } from '../../components/ui/State
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateFa, formatNumberFa, toPersianDigits } from '../../lib/formatters';
 import { kashanehApi } from '../../services/kashanehApi';
-import type { MediaAsset } from '../../types/kashaneh';
+import type { MediaAsset, MediaDependencyInfo } from '../../types/kashaneh';
 
 const SCOPE_LABELS: Record<string, string> = {
   library: 'کتابخانه عمومی',
@@ -29,11 +37,25 @@ const SCOPE_LABELS: Record<string, string> = {
   request: 'درخواست مشتری',
 };
 
+const PROPERTY_STATUS_LABELS: Record<string, string> = {
+  active: 'فعال',
+  inactive: 'غیرفعال',
+  sold: 'فروخته شده',
+  rented: 'اجاره داده شده',
+  pending_deletion: 'در انتظار حذف',
+};
+
 interface QueuedFileItem {
   id: string;
   file: File;
   previewUrl: string;
   isVideo: boolean;
+}
+
+interface MediaDraft {
+  title: string;
+  alt: string;
+  propertyCode: string;
 }
 
 export function AdminMediaPage() {
@@ -42,7 +64,12 @@ export function AdminMediaPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Combined filters
   const [q, setQ] = useState('');
+  const [propertyCodeFilter, setPropertyCodeFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [dealTypeFilter, setDealTypeFilter] = useState('all');
+  const [propertyStatusFilter, setPropertyStatusFilter] = useState('all');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
   const [scopeFilter, setScopeFilter] = useState<string>('all');
 
@@ -56,38 +83,102 @@ export function AdminMediaPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
-  // Per-card editing & replacement state
-  const [draftEdits, setDraftEdits] = useState<Record<string, { title: string; alt: string }>>({});
+  // Per-card editing, download, replace & dependency-checked delete state
+  const [draftEdits, setDraftEdits] = useState<Record<string, MediaDraft>>({});
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
   const [deleteTarget, setDeleteTarget] = useState<MediaAsset | null>(null);
+  const [deleteDeps, setDeleteDeps] = useState<MediaDependencyInfo | null>(null);
+  const [loadingDeps, setLoadingDeps] = useState(false);
+  const [forceUnlinkSingle, setForceUnlinkSingle] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // Multi-select & batch operations
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchAltOpen, setBatchAltOpen] = useState(false);
+  const [batchAltValue, setBatchAltValue] = useState('');
+  const [batchLinkOpen, setBatchLinkOpen] = useState(false);
+  const [batchPropertyCode, setBatchPropertyCode] = useState('');
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchForceUnlink, setBatchForceUnlink] = useState(false);
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
+  const [batchDownloading, setBatchDownloading] = useState(false);
 
   const loadMedia = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const list = await kashanehApi.listMedia({
-        q: q || undefined,
+        q: q.trim() || undefined,
+        propertyCode: propertyCodeFilter.trim() || undefined,
+        category: categoryFilter !== 'all' ? categoryFilter : undefined,
+        dealType: dealTypeFilter !== 'all' ? dealTypeFilter : undefined,
+        propertyStatus: propertyStatusFilter !== 'all' ? propertyStatusFilter : undefined,
         mediaType: mediaTypeFilter,
         scope: scopeFilter,
       });
       setAssets(list);
-      const nextDrafts: Record<string, { title: string; alt: string }> = {};
+      const nextDrafts: Record<string, MediaDraft> = {};
       for (const item of list) {
-        nextDrafts[item.id] = { title: item.title, alt: item.alt };
+        nextDrafts[item.id] = {
+          title: item.title,
+          alt: item.alt,
+          propertyCode: item.propertyCode || '',
+        };
       }
       setDraftEdits(nextDrafts);
+      setSelectedIds((prev) => prev.filter((id) => list.some((a) => a.id === id)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'خطا در بارگذاری کتابخانه رسانه');
+      setError(err instanceof Error ? err.message : 'خطا در بارگذاری آرشیو رسانه');
     } finally {
       setLoading(false);
     }
-  }, [q, mediaTypeFilter, scopeFilter]);
+  }, [
+    q,
+    propertyCodeFilter,
+    categoryFilter,
+    dealTypeFilter,
+    propertyStatusFilter,
+    mediaTypeFilter,
+    scopeFilter,
+  ]);
 
   useEffect(() => {
     void loadMedia();
   }, [loadMedia]);
+
+  const hasActiveFilters =
+    Boolean(q.trim()) ||
+    Boolean(propertyCodeFilter.trim()) ||
+    categoryFilter !== 'all' ||
+    dealTypeFilter !== 'all' ||
+    propertyStatusFilter !== 'all' ||
+    mediaTypeFilter !== 'all' ||
+    scopeFilter !== 'all';
+
+  const resetFilters = () => {
+    setQ('');
+    setPropertyCodeFilter('');
+    setCategoryFilter('all');
+    setDealTypeFilter('all');
+    setPropertyStatusFilter('all');
+    setMediaTypeFilter('all');
+    setScopeFilter('all');
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAll = () => {
+    if (assets.length > 0 && selectedIds.length === assets.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(assets.map((a) => a.id));
+    }
+  };
 
   const clearQueuedPreviews = useCallback((items: QueuedFileItem[]) => {
     for (const item of items) {
@@ -183,7 +274,11 @@ export function AdminMediaPage() {
         setAssets((prev) => [created, ...prev]);
         setDraftEdits((prev) => ({
           ...prev,
-          [created.id]: { title: created.title, alt: created.alt },
+          [created.id]: {
+            title: created.title,
+            alt: created.alt,
+            propertyCode: created.propertyCode || '',
+          },
         }));
         successCount += 1;
       }
@@ -194,6 +289,7 @@ export function AdminMediaPage() {
         'success'
       );
       closeUploadModal();
+      void loadMedia();
     } catch (err) {
       showToast(
         'خطا در بارگذاری فایل',
@@ -217,11 +313,16 @@ export function AdminMediaPage() {
       const updated = await kashanehApi.updateMediaMetadata(asset.id, {
         title: draft.title.trim(),
         alt: draft.alt.trim(),
+        propertyCode: draft.propertyCode.trim(),
       });
       setAssets((prev) => prev.map((a) => (a.id === asset.id ? updated : a)));
       setDraftEdits((prev) => ({
         ...prev,
-        [asset.id]: { title: updated.title, alt: updated.alt },
+        [asset.id]: {
+          title: updated.title,
+          alt: updated.alt,
+          propertyCode: updated.propertyCode || '',
+        },
       }));
       showToast('مشخصات فایل ذخیره شد', updated.title, 'success');
     } catch (err) {
@@ -256,14 +357,66 @@ export function AdminMediaPage() {
     }
   };
 
+  const handleDownloadSingle = async (asset: MediaAsset) => {
+    setDownloadingId(asset.id);
+    try {
+      await kashanehApi.downloadMediaOriginal(asset);
+      showToast('دانلود فایل اصلی', asset.title, 'info');
+    } catch (err) {
+      showToast(
+        'خطا در دانلود فایل',
+        err instanceof Error ? err.message : 'امکان دریافت فایل از سرور وجود ندارد.',
+        'error'
+      );
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const openDeleteModal = async (asset: MediaAsset) => {
+    setDeleteTarget(asset);
+    setDeleteDeps(null);
+    setForceUnlinkSingle(false);
+    setLoadingDeps(true);
+    try {
+      const deps = await kashanehApi.getMediaDependencies(asset.id);
+      setDeleteDeps(deps);
+    } catch {
+      const fallbackActive = (asset.linkedProperties ?? []).filter((p) => p.status === 'active').length;
+      const cmsUsages = asset.cmsUsages ?? [];
+      setDeleteDeps({
+        id: asset.id,
+        title: asset.title,
+        url: asset.url,
+        linkedProperties: asset.linkedProperties ?? [],
+        cmsUsages,
+        usageCount: asset.usageCount ?? (asset.linkedProperties?.length ?? 0) + cmsUsages.length,
+        activeCount: fallbackActive,
+        hasBlockingDependencies: fallbackActive > 0 || cmsUsages.length > 0,
+      });
+    } finally {
+      setLoadingDeps(false);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!deleteTarget) return;
+    if (deleteDeps?.hasBlockingDependencies && !forceUnlinkSingle) {
+      showToast(
+        'تایید قطع ارتباط الزامی است',
+        'این فایل در آگهی فعال یا بخش سایت استفاده شده است. تیک تایید قطع ارتباط را بزنید.',
+        'error'
+      );
+      return;
+    }
     setDeleting(true);
     try {
-      await kashanehApi.deleteMedia(deleteTarget.id);
+      await kashanehApi.deleteMedia(deleteTarget.id, Boolean(deleteDeps?.hasBlockingDependencies && forceUnlinkSingle));
       setAssets((prev) => prev.filter((a) => a.id !== deleteTarget.id));
+      setSelectedIds((prev) => prev.filter((id) => id !== deleteTarget.id));
       showToast('فایل رسانه حذف شد', deleteTarget.title, 'info');
       setDeleteTarget(null);
+      setDeleteDeps(null);
     } catch (err) {
       showToast('خطا در حذف', err instanceof Error ? err.message : 'دوباره تلاش کنید.', 'error');
     } finally {
@@ -271,81 +424,363 @@ export function AdminMediaPage() {
     }
   };
 
+  const handleBatchDownload = async () => {
+    const selectedAssets = assets.filter((a) => selectedIds.includes(a.id));
+    if (selectedAssets.length === 0) return;
+    setBatchDownloading(true);
+    let ok = 0;
+    try {
+      for (const item of selectedAssets) {
+        await kashanehApi.downloadMediaOriginal(item);
+        ok += 1;
+      }
+      showToast('دانلود گروهی انجام شد', `${formatNumberFa(ok)} فایل اصلی دانلود شد.`, 'success');
+    } catch (err) {
+      showToast(
+        'خطا در دانلود گروهی',
+        err instanceof Error ? err.message : 'بخشی از فایل ها دانلود نشدند.',
+        'error'
+      );
+    } finally {
+      setBatchDownloading(false);
+    }
+  };
+
+  const handleBatchAltSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!batchAltValue.trim()) {
+      showToast('متن جایگزین خالی است', 'متن Alt مورد نظر را وارد کنید.', 'error');
+      return;
+    }
+    setBatchSubmitting(true);
+    try {
+      const res = await kashanehApi.batchMediaAction({
+        action: 'update_alt',
+        mediaIds: selectedIds,
+        alt: batchAltValue.trim(),
+      });
+      showToast(
+        'ویرایش گروهی Alt انجام شد',
+        `${formatNumberFa(res.updatedCount ?? selectedIds.length)} فایل بروزرسانی شد.`,
+        'success'
+      );
+      setBatchAltOpen(false);
+      setBatchAltValue('');
+      void loadMedia();
+    } catch (err) {
+      showToast('خطا در ویرایش گروهی', err instanceof Error ? err.message : 'دوباره تلاش کنید.', 'error');
+    } finally {
+      setBatchSubmitting(false);
+    }
+  };
+
+  const handleBatchLinkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!batchPropertyCode.trim()) {
+      showToast('کد ملک الزامی است', 'کد ملک مقصد را وارد کنید.', 'error');
+      return;
+    }
+    setBatchSubmitting(true);
+    try {
+      const res = await kashanehApi.batchMediaAction({
+        action: 'link_property',
+        mediaIds: selectedIds,
+        propertyCode: batchPropertyCode.trim(),
+      });
+      showToast(
+        'اتصال گروهی به ملک انجام شد',
+        `${formatNumberFa(res.updatedCount ?? selectedIds.length)} فایل به کد ملک ${toPersianDigits(batchPropertyCode.trim())} متصل شد.`,
+        'success'
+      );
+      setBatchLinkOpen(false);
+      setBatchPropertyCode('');
+      void loadMedia();
+    } catch (err) {
+      showToast('خطا در اتصال گروهی', err instanceof Error ? err.message : 'دوباره تلاش کنید.', 'error');
+    } finally {
+      setBatchSubmitting(false);
+    }
+  };
+
+  const selectedAssetsList = assets.filter((a) => selectedIds.includes(a.id));
+  const batchHasLinkedUsage = selectedAssetsList.some((a) => (a.usageCount ?? 0) > 0);
+
+  const handleBatchDeleteConfirm = async () => {
+    if (batchHasLinkedUsage && !batchForceUnlink) {
+      showToast(
+        'تایید قطع ارتباط الزامی است',
+        'برخی فایل های انتخاب شده به آگهی فعال یا بخش سایت متصل هستند. گزینه قطع ارتباط را فعال کنید.',
+        'error'
+      );
+      return;
+    }
+    setBatchSubmitting(true);
+    try {
+      const res = await kashanehApi.batchMediaAction({
+        action: 'delete',
+        mediaIds: selectedIds,
+        forceUnlink: batchForceUnlink,
+      });
+      showToast(
+        'حذف گروهی انجام شد',
+        `${formatNumberFa(res.deletedCount ?? selectedIds.length)} فایل حذف گردید.`,
+        'info'
+      );
+      setBatchDeleteOpen(false);
+      setBatchForceUnlink(false);
+      setSelectedIds([]);
+      void loadMedia();
+    } catch (err) {
+      showToast('خطا در حذف گروهی', err instanceof Error ? err.message : 'عملیات حذف گروهی ناموفق بود.', 'error');
+    } finally {
+      setBatchSubmitting(false);
+    }
+  };
+
   return (
     <AdminLayout
-      title="مدیریت رسانه و تصاویر"
-      breadcrumb="رسانه"
+      title="آرشیو عکس ها و ویدیوهای آگهی ها"
+      breadcrumb="آرشیو رسانه ها"
       actions={
-        <Button size="sm" onClick={() => setAddOpen(true)}>
-          <Plus className="h-4 w-4" />
-          بارگذاری فایل از سیستم
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {assets.length > 0 && (
+            <Button type="button" variant="outline" size="sm" onClick={toggleSelectAll}>
+              {selectedIds.length === assets.length ? (
+                <>
+                  <CheckSquare className="h-4 w-4 text-[#C59B27]" />
+                  لغو انتخاب همه
+                </>
+              ) : (
+                <>
+                  <Square className="h-4 w-4" />
+                  انتخاب همه ({formatNumberFa(assets.length)})
+                </>
+              )}
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-4 w-4" />
+            بارگذاری فایل از سیستم
+          </Button>
+        </div>
       }
     >
       <SeoHead
-        title="مدیریت رسانه | پنل کاشانه"
-        description="بارگذاری واقعی تصویر و ویدئو، ویرایش نام نمایشی، جایگزینی فایل و مدیریت رسانه های املاک کاشانه."
+        title="آرشیو عکس ها و ویدیوها | پنل کاشانه"
+        description="جستجو و فیلتر ترکیبی رسانه ها، دانلود فایل اصلی، ویرایش کد ملک، جایگزینی و مدیریت وابستگی آگهی ها."
       />
 
-      {/* Filter Bar */}
-      <div className="mb-6 grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-12 dark:border-slate-800 dark:bg-[#0B172A]">
-        <div className="relative md:col-span-6">
-          <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="جستجو بر اساس عنوان، متن جایگزین یا کد ملک..."
-            className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
-          />
+      {/* Combined Filters Bar */}
+      <div className="mb-5 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0B172A]">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <div className="relative md:col-span-4">
+            <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="جستجو در عنوان، Alt، نام فایل یا نام ملک..."
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <input
+              type="text"
+              dir="ltr"
+              value={propertyCodeFilter}
+              onChange={(e) => setPropertyCodeFilter(e.target.value)}
+              placeholder="کد ملک (مثلا APT-1042)"
+              aria-label="فیلتر کد ملک"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <Select
+              aria-label="فیلتر نوع فایل"
+              value={mediaTypeFilter}
+              onChange={(e) => setMediaTypeFilter(e.target.value as 'all' | 'image' | 'video')}
+            >
+              <option value="all">همه فایل ها (تصویر و ویدئو)</option>
+              <option value="image">فقط تصاویر</option>
+              <option value="video">فقط ویدئوها</option>
+            </Select>
+          </div>
+          <div className="md:col-span-3">
+            <Select
+              aria-label="فیلتر بخش مرتبط"
+              value={scopeFilter}
+              onChange={(e) => setScopeFilter(e.target.value)}
+            >
+              <option value="all">همه بخش ها</option>
+              <option value="library">کتابخانه عمومی</option>
+              <option value="property">گالری املاک</option>
+              <option value="cms">صفحه اصلی و بنر</option>
+              <option value="brand_logo">نشان تجاری</option>
+              <option value="request">درخواست مشتری</option>
+            </Select>
+          </div>
         </div>
-        <div className="md:col-span-3">
-          <Select
-            aria-label="فیلتر نوع فایل"
-            value={mediaTypeFilter}
-            onChange={(e) => setMediaTypeFilter(e.target.value as 'all' | 'image' | 'video')}
-          >
-            <option value="all">همه فایل ها (تصویر و ویدئو)</option>
-            <option value="image">فقط تصاویر</option>
-            <option value="video">فقط ویدئوها</option>
-          </Select>
-        </div>
-        <div className="md:col-span-3">
-          <Select
-            aria-label="فیلتر بخش مرتبط"
-            value={scopeFilter}
-            onChange={(e) => setScopeFilter(e.target.value)}
-          >
-            <option value="all">همه بخش ها</option>
-            <option value="library">کتابخانه عمومی</option>
-            <option value="property">گالری املاک</option>
-            <option value="cms">صفحه اصلی و بنر</option>
-            <option value="brand_logo">نشان تجاری</option>
-            <option value="request">درخواست مشتری</option>
-          </Select>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="lg:col-span-3">
+            <Select
+              aria-label="فیلتر نوع ملک"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+            >
+              <option value="all">همه انواع ملک</option>
+              <option value="apartment">آپارتمان</option>
+              <option value="courtyard">حیاط و خانه ویلایی</option>
+              <option value="villa_garden">باغ و ویلا</option>
+              <option value="land">زمین و کلنگی</option>
+              <option value="shop">مغازه و تجاری</option>
+              <option value="industrial">صنعتی و سوله</option>
+            </Select>
+          </div>
+          <div className="lg:col-span-3">
+            <Select
+              aria-label="فیلتر نوع معامله"
+              value={dealTypeFilter}
+              onChange={(e) => setDealTypeFilter(e.target.value)}
+            >
+              <option value="all">همه نوع معاملات</option>
+              <option value="sale">فروش</option>
+              <option value="presale">پیش فروش</option>
+              <option value="rent">رهن و اجاره</option>
+              <option value="mortgage">رهن کامل</option>
+              <option value="partnership">مشارکت در ساخت</option>
+            </Select>
+          </div>
+          <div className="lg:col-span-3">
+            <Select
+              aria-label="فیلتر وضعیت فایل ملکی"
+              value={propertyStatusFilter}
+              onChange={(e) => setPropertyStatusFilter(e.target.value)}
+            >
+              <option value="all">همه وضعیت های ملک</option>
+              <option value="active">فقط املاک فعال</option>
+              <option value="inactive">فقط املاک غیرفعال</option>
+              <option value="sold">فروخته شده</option>
+              <option value="rented">اجاره داده شده</option>
+              <option value="pending_deletion">در انتظار حذف</option>
+            </Select>
+          </div>
+          <div className="flex items-center justify-between gap-2 lg:col-span-3">
+            <span className="text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+              {formatNumberFa(assets.length)} فایل
+            </span>
+            {hasActiveFilters && (
+              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+                <RotateCcw className="h-3.5 w-3.5" />
+                پاک کردن فیلترها
+              </Button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Multi-Select Batch Action Toolbar */}
+      {selectedIds.length > 0 && (
+        <div className="sticky top-18 z-20 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C59B27]/50 bg-[#0B1F3A] px-4 py-3 text-white shadow-lg">
+          <div className="flex items-center gap-2 text-xs font-bold">
+            <CheckSquare className="h-4 w-4 text-[#C59B27]" />
+            <span>انتخاب شده ها: {formatNumberFa(selectedIds.length)} مورد</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isLoading={batchDownloading}
+              onClick={handleBatchDownload}
+              className="border-white/25 bg-white/10 text-white hover:bg-white/20"
+            >
+              <Download className="h-3.5 w-3.5" />
+              دانلود فایل اصلی
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setBatchAltOpen(true)}
+              className="border-white/25 bg-white/10 text-white hover:bg-white/20"
+            >
+              <Tags className="h-3.5 w-3.5" />
+              ویرایش گروهی Alt
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setBatchLinkOpen(true)}
+              className="border-white/25 bg-white/10 text-white hover:bg-white/20"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              اتصال به کد ملک
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                setBatchForceUnlink(false);
+                setBatchDeleteOpen(true);
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              حذف گروهی
+            </Button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="cursor-pointer px-2 text-xs text-slate-300 hover:text-white"
+            >
+              لغو
+            </button>
+          </div>
+        </div>
+      )}
 
       {loading && <TableSkeleton rows={5} />}
       {!loading && error && <ErrorState description={error} onRetry={loadMedia} />}
       {!loading && !error && assets.length === 0 && (
         <EmptyState
-          title="فایلی در کتابخانه رسانه یافت نشد"
-          description="تصاویر یا ویدئوهای خود را مستقیما از کامپیوتر یا موبایل بارگذاری کنید."
-          actionLabel="بارگذاری اولین فایل"
-          onAction={() => setAddOpen(true)}
+          title="فایلی مطابق فیلترها یافت نشد"
+          description={
+            hasActiveFilters
+              ? 'فیلترهای ترکیبی را تغییر دهید یا فایل جدیدی از سیستم بارگذاری کنید.'
+              : 'تصاویر یا ویدئوهای خود را مستقیما از کامپیوتر یا موبایل بارگذاری کنید.'
+          }
+          actionLabel={hasActiveFilters ? 'پاک کردن فیلترها' : 'بارگذاری اولین فایل'}
+          onAction={hasActiveFilters ? resetFilters : () => setAddOpen(true)}
         />
       )}
 
       {!loading && !error && assets.length > 0 && (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {assets.map((asset) => {
-            const draft = draftEdits[asset.id] ?? { title: asset.title, alt: asset.alt };
-            const isDirty = draft.title !== asset.title || draft.alt !== asset.alt;
+            const draft = draftEdits[asset.id] ?? {
+              title: asset.title,
+              alt: asset.alt,
+              propertyCode: asset.propertyCode || '',
+            };
+            const isDirty =
+              draft.title !== asset.title ||
+              draft.alt !== asset.alt ||
+              draft.propertyCode !== (asset.propertyCode || '');
+            const isSelected = selectedIds.includes(asset.id);
+            const linkedProperties = asset.linkedProperties ?? [];
+            const cmsUsages = asset.cmsUsages ?? [];
+            const usageCount = asset.usageCount ?? linkedProperties.length + cmsUsages.length;
+
             return (
               <div
                 key={asset.id}
-                className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]"
+                className={`flex flex-col overflow-hidden rounded-2xl border bg-white transition dark:bg-[#0B172A] ${
+                  isSelected
+                    ? 'border-[#C59B27] ring-2 ring-[#C59B27]/35'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
                   {asset.mediaType === 'video' ? (
@@ -353,6 +788,20 @@ export function AdminMediaPage() {
                   ) : (
                     <SafeImage src={asset.url} alt={asset.alt || asset.title} />
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => toggleSelect(asset.id)}
+                    aria-label={isSelected ? 'لغو انتخاب فایل' : 'انتخاب فایل'}
+                    className={`absolute top-2.5 left-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border backdrop-blur-xs transition ${
+                      isSelected
+                        ? 'border-[#C59B27] bg-[#C59B27] text-[#060F1D]'
+                        : 'border-white/30 bg-[#0B1F3A]/80 text-white hover:bg-[#0B1F3A]'
+                    }`}
+                  >
+                    {isSelected ? <Check className="h-4 w-4" /> : <Square className="h-3.5 w-3.5" />}
+                  </button>
+
                   <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-[#0B1F3A]/85 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-xs">
                     {asset.mediaType === 'video' ? (
                       <Film className="h-3 w-3 text-[#C59B27]" />
@@ -360,6 +809,16 @@ export function AdminMediaPage() {
                       <ImageIcon className="h-3 w-3 text-[#C59B27]" />
                     )}
                     {SCOPE_LABELS[asset.scope ?? 'library'] ?? 'کتابخانه'}
+                  </span>
+
+                  <span
+                    className={`absolute bottom-2.5 right-2.5 rounded-lg px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs ${
+                      usageCount > 0
+                        ? 'bg-emerald-600/90 text-white'
+                        : 'bg-slate-900/75 text-slate-200'
+                    }`}
+                  >
+                    استفاده در {formatNumberFa(usageCount)} بخش
                   </span>
                 </div>
 
@@ -372,6 +831,30 @@ export function AdminMediaPage() {
                       </span>
                       <span>{formatDateFa(asset.uploadedAt)}</span>
                     </div>
+
+                    {(linkedProperties.length > 0 || cmsUsages.length > 0) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {linkedProperties.map((prop) => (
+                          <span
+                            key={prop.id}
+                            title={`${prop.title} (${PROPERTY_STATUS_LABELS[prop.status] ?? prop.status})`}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-200"
+                          >
+                            <span dir="ltr" className="font-mono font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
+                              {prop.code}
+                            </span>
+                            <span>
+                              ({PROPERTY_STATUS_LABELS[prop.status] ?? prop.status})
+                            </span>
+                          </span>
+                        ))}
+                        {cmsUsages.map((usage) => (
+                          <Badge key={usage} variant="gold">
+                            {usage}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
 
                     <div>
                       <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -390,26 +873,46 @@ export function AdminMediaPage() {
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        متن جایگزین سئو (Alt Text)
-                      </label>
-                      <input
-                        type="text"
-                        value={draft.alt}
-                        onChange={(e) =>
-                          setDraftEdits((prev) => ({
-                            ...prev,
-                            [asset.id]: { ...draft, alt: e.target.value },
-                          }))
-                        }
-                        className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-800 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
-                      />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          متن جایگزین سئو (Alt Text)
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.alt}
+                          onChange={(e) =>
+                            setDraftEdits((prev) => ({
+                              ...prev,
+                              [asset.id]: { ...draft, alt: e.target.value },
+                            }))
+                          }
+                          className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-800 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          کد ملک مرتبط
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          placeholder="APT-1042"
+                          value={draft.propertyCode}
+                          onChange={(e) =>
+                            setDraftEdits((prev) => ({
+                              ...prev,
+                              [asset.id]: { ...draft, propertyCode: e.target.value },
+                            }))
+                          }
+                          className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 font-mono text-xs text-slate-800 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
+                        />
+                      </div>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {isDirty && (
                         <Button
                           size="sm"
@@ -417,7 +920,7 @@ export function AdminMediaPage() {
                           onClick={() => handleSaveMetadata(asset)}
                         >
                           <Check className="h-3.5 w-3.5" />
-                          ذخیره عنوان
+                          ذخیره تغییرات
                         </Button>
                       )}
                       <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-200">
@@ -435,11 +938,22 @@ export function AdminMediaPage() {
                           className="hidden"
                         />
                       </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadSingle(asset)}
+                        disabled={downloadingId === asset.id}
+                        aria-label={`دانلود فایل اصلی ${asset.title}`}
+                        title="دانلود فایل اصلی"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-200"
+                      >
+                        <Download className="h-3.5 w-3.5 text-[#0B1F3A] dark:text-[#D4AF37]" />
+                        <span>دانلود</span>
+                      </button>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => setDeleteTarget(asset)}
+                      onClick={() => void openDeleteModal(asset)}
                       aria-label="حذف فایل رسانه"
                       className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
                     >
@@ -572,28 +1086,211 @@ export function AdminMediaPage() {
         </form>
       </Dialog>
 
-      {/* Delete Confirmation Dialog */}
+      {/* Dependency-Checked Delete Confirmation Dialog */}
       <Dialog
         open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        title="حذف فایل رسانه"
-        description="فایل انتخاب شده به صورت دائمی از کتابخانه رسانه و دیسک سرور حذف خواهد شد."
+        onClose={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+            setDeleteDeps(null);
+          }
+        }}
+        title="بررسی وابستگی و حذف فایل رسانه"
+        description="پیش از حذف دائمی، ارتباط این فایل با آگهی ها و بخش های سایت بررسی می شود."
       >
         {deleteTarget && (
-          <div>
+          <div className="space-y-4">
             <p className="rounded-xl bg-slate-50 p-3 text-sm font-medium text-slate-800 dark:bg-[#060F1D] dark:text-slate-200">
               {deleteTarget.title}
             </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+
+            {loadingDeps ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                در حال بررسی وابستگی فایل با آگهی ها و تنظیمات سایت...
+              </p>
+            ) : deleteDeps && (deleteDeps.linkedProperties.length > 0 || deleteDeps.cmsUsages.length > 0) ? (
+              <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs dark:border-amber-700/60 dark:bg-amber-950/30">
+                <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <p className="font-bold">
+                      این فایل در {formatNumberFa(deleteDeps.usageCount)} بخش استفاده شده است
+                    </p>
+                    <p className="mt-0.5">
+                      {deleteDeps.activeCount > 0
+                        ? `تعداد ${formatNumberFa(deleteDeps.activeCount)} ملک فعال به این فایل متصل است.`
+                        : 'این فایل در بخش های محتوایی یا غیرفعال سامانه ثبت شده است.'}
+                    </p>
+                  </div>
+                </div>
+
+                {deleteDeps.linkedProperties.length > 0 && (
+                  <ul className="space-y-1 pr-5 text-slate-700 dark:text-slate-300">
+                    {deleteDeps.linkedProperties.map((p) => (
+                      <li key={p.id} className="list-disc">
+                        <span dir="ltr" className="font-mono font-bold">
+                          {p.code}
+                        </span>{' '}
+                        — {p.title} ({PROPERTY_STATUS_LABELS[p.status] ?? p.status})
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {deleteDeps.cmsUsages.length > 0 && (
+                  <p className="font-medium text-amber-800 dark:text-amber-300">
+                    بخش های سایت: {deleteDeps.cmsUsages.join('، ')}
+                  </p>
+                )}
+
+                {deleteDeps.hasBlockingDependencies && (
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-amber-400/60 bg-white/80 p-2.5 text-xs font-semibold text-rose-700 dark:bg-[#0B172A] dark:text-rose-300">
+                    <input
+                      type="checkbox"
+                      checked={forceUnlinkSingle}
+                      onChange={(e) => setForceUnlinkSingle(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-rose-600"
+                    />
+                    <span>
+                      اطلاع دارم و ارتباط با فایل های فعال قطع و این رسانه به صورت دائمی حذف شود
+                    </span>
+                  </label>
+                )}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                هیچ وابستگی فعالی برای این فایل ثبت نشده است و حذف آن بدون اختلال انجام می شود.
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                variant="outline"
+                disabled={deleting}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteDeps(null);
+                }}
+              >
                 انصراف
               </Button>
-              <Button variant="danger" isLoading={deleting} onClick={confirmDelete}>
-                حذف فایل
+              <Button
+                variant="danger"
+                isLoading={deleting}
+                disabled={loadingDeps || Boolean(deleteDeps?.hasBlockingDependencies && !forceUnlinkSingle)}
+                onClick={confirmDelete}
+              >
+                {deleteDeps?.hasBlockingDependencies ? 'قطع ارتباط و حذف فایل' : 'حذف فایل'}
               </Button>
             </div>
           </div>
         )}
+      </Dialog>
+
+      {/* Batch Update Alt Dialog */}
+      <Dialog
+        open={batchAltOpen}
+        onClose={() => !batchSubmitting && setBatchAltOpen(false)}
+        title={`ویرایش گروهی متن جایگزین (${formatNumberFa(selectedIds.length)} مورد)`}
+      >
+        <form onSubmit={handleBatchAltSubmit} className="space-y-4">
+          <Input
+            label="متن جایگزین جدید برای همه فایل های انتخابی"
+            placeholder="مثال: نمای داخلی آپارتمان نوساز کاشانه"
+            value={batchAltValue}
+            onChange={(e) => setBatchAltValue(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={batchSubmitting}
+              onClick={() => setBatchAltOpen(false)}
+            >
+              انصراف
+            </Button>
+            <Button type="submit" isLoading={batchSubmitting}>
+              اعمال روی {formatNumberFa(selectedIds.length)} فایل
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Batch Link Property Code Dialog */}
+      <Dialog
+        open={batchLinkOpen}
+        onClose={() => !batchSubmitting && setBatchLinkOpen(false)}
+        title={`اتصال گروهی به کد ملک (${formatNumberFa(selectedIds.length)} مورد)`}
+      >
+        <form onSubmit={handleBatchLinkSubmit} className="space-y-4">
+          <Input
+            label="کد ملک مقصد"
+            dir="ltr"
+            placeholder="APT-1042"
+            value={batchPropertyCode}
+            onChange={(e) => setBatchPropertyCode(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={batchSubmitting}
+              onClick={() => setBatchLinkOpen(false)}
+            >
+              انصراف
+            </Button>
+            <Button type="submit" isLoading={batchSubmitting}>
+              اتصال فایل ها
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Batch Delete Confirmation Dialog */}
+      <Dialog
+        open={batchDeleteOpen}
+        onClose={() => !batchSubmitting && setBatchDeleteOpen(false)}
+        title={`حذف گروهی ${formatNumberFa(selectedIds.length)} فایل رسانه`}
+      >
+        <div className="space-y-4">
+          <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+            آیا از حذف دائمی {formatNumberFa(selectedIds.length)} فایل انتخاب شده از کتابخانه رسانه و سرور
+            اطمینان دارید؟
+          </p>
+          {batchHasLinkedUsage && (
+            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
+              <input
+                type="checkbox"
+                checked={batchForceUnlink}
+                onChange={(e) => setBatchForceUnlink(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-rose-600"
+              />
+              <span>
+                برخی از فایل های انتخاب شده به آگهی فعال یا تنظیمات سایت متصل هستند؛ ارتباط آن ها قطع
+                و فایل ها حذف شوند.
+              </span>
+            </label>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={batchSubmitting}
+              onClick={() => setBatchDeleteOpen(false)}
+            >
+              انصراف
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              isLoading={batchSubmitting}
+              disabled={batchHasLinkedUsage && !batchForceUnlink}
+              onClick={handleBatchDeleteConfirm}
+            >
+              تایید و حذف گروهی
+            </Button>
+          </div>
+        </div>
       </Dialog>
     </AdminLayout>
   );

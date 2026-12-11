@@ -1,7 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ApiRequestError } from '../services/httpClient';
 import { kashanehApi } from '../services/kashanehApi';
-import type { AdminPermissionKey, AuthSession, UserAccount } from '../types/kashaneh';
+import type {
+  AdminCrudAction,
+  AdminPermissionKey,
+  AdminStandaloneActionKey,
+  AuthSession,
+  UserAccount,
+} from '../types/kashaneh';
 
 interface AuthContextValue {
   user: UserAccount | null;
@@ -10,7 +16,8 @@ interface AuthContextValue {
   isAdmin: boolean;
   isPrimaryAdmin: boolean;
   canAccessAdmin: boolean;
-  hasPermission: (key: AdminPermissionKey | 'primary_only') => boolean;
+  hasPermission: (key: AdminPermissionKey | 'primary_only', crudAction?: AdminCrudAction) => boolean;
+  hasActionPermission: (actionKey: AdminStandaloneActionKey) => boolean;
   favorites: string[];
   login: (phone: string, password: string) => Promise<UserAccount>;
   loginWithOtp: (phone: string, otpCode: string) => Promise<UserAccount>;
@@ -158,11 +165,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const hasPermission = useCallback(
-    (key: AdminPermissionKey | 'primary_only') => {
+    (key: AdminPermissionKey | 'primary_only', crudAction?: AdminCrudAction) => {
       if (!user || !canAccessAdmin) return false;
       if (isPrimaryAdmin) return true;
       if (key === 'primary_only') return false;
-      return Boolean(user.permissions?.includes(key));
+      if (!user.permissions?.includes(key)) return false;
+      if (crudAction && user.crudPermissions && user.crudPermissions[key]) {
+        return Boolean(user.crudPermissions[key][crudAction]);
+      }
+      return true;
+    },
+    [user, canAccessAdmin, isPrimaryAdmin]
+  );
+
+  const hasActionPermission = useCallback(
+    (actionKey: AdminStandaloneActionKey) => {
+      if (!user || !canAccessAdmin) return false;
+      if (isPrimaryAdmin) return true;
+      if (user.actionPermissions && actionKey in user.actionPermissions) {
+        return Boolean(user.actionPermissions[actionKey]);
+      }
+      return false;
     },
     [user, canAccessAdmin, isPrimaryAdmin]
   );
@@ -177,6 +200,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isPrimaryAdmin,
         canAccessAdmin,
         hasPermission,
+        hasActionPermission,
         favorites,
         login,
         loginWithOtp,

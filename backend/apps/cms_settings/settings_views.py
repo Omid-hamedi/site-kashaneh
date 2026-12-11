@@ -22,6 +22,7 @@ from config.central_config import load_central_config
 
 from .commission import compute_commission_breakdown
 from .models import CommissionConfig, SeoSettings, SiteSettings
+from .seo_service import analyze_seo_payload, bulk_update_media_alts, suggest_property_seo
 
 
 def _validate_optional_social_url(value: str) -> str:
@@ -128,7 +129,14 @@ class SeoSettingsSerializer(serializers.ModelSerializer):
             "site_title_template",
             "default_title",
             "default_description",
+            "default_keywords",
             "og_site_name",
+            "default_og_title",
+            "default_og_description",
+            "og_default_image",
+            "property_title_pattern",
+            "property_description_pattern",
+            "default_schema_type",
             "enable_schema_markup",
             "enable_canonical_urls",
             "auto_generate_sitemap",
@@ -314,3 +322,71 @@ class AdminCentralConfigMaskedView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class AdminSeoAnalyzeView(APIView):
+    """Real deterministic 13-point SEO analysis + cross-site duplicate check."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_action("manage_seo", "settings", "content", "properties")]
+
+    def post(self, request):
+        d = request.data if isinstance(request.data, dict) else {}
+        result = analyze_seo_payload(
+            title=str(d.get("title") or d.get("seo_title") or ""),
+            description=str(d.get("description") or d.get("seo_description") or ""),
+            keywords=d.get("keywords") if isinstance(d.get("keywords"), list) else d.get("seo_keywords"),
+            slug=str(d.get("slug") or ""),
+            og_title=str(d.get("og_title") or d.get("ogTitle") or ""),
+            og_description=str(d.get("og_description") or d.get("ogDescription") or ""),
+            og_image_url=str(d.get("og_image_url") or d.get("ogImageUrl") or ""),
+            schema_type=str(d.get("schema_type") or d.get("schemaType") or "RealEstateListing"),
+            schema_enabled=bool(d.get("schema_enabled", d.get("enableSchemaMarkup", True))),
+            canonical_url=str(d.get("canonical_url") or d.get("canonicalUrl") or ""),
+            images=d.get("images") if isinstance(d.get("images"), list) else [],
+            property_id=str(d.get("property_id") or d.get("propertyId") or "") or None,
+            content_text=str(d.get("content_text") or d.get("contentText") or ""),
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class AdminSeoSuggestView(APIView):
+    """Auto-suggest SEO title, meta description, keywords, and slug from property fields."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_action("manage_seo", "settings", "content", "properties")]
+
+    def post(self, request):
+        d = request.data if isinstance(request.data, dict) else {}
+        seo_obj, _ = SeoSettings.objects.get_or_create(singleton_key="default")
+        result = suggest_property_seo(
+            title=str(d.get("title") or ""),
+            category=str(d.get("category") or "apartment"),
+            deal_type=str(d.get("deal_type") or d.get("dealType") or "sale"),
+            city=str(d.get("city") or "تبریز"),
+            district=str(d.get("district") or ""),
+            area=d.get("area"),
+            land_area=d.get("land_area") or d.get("landArea"),
+            price=d.get("price"),
+            deposit=d.get("deposit"),
+            monthly_rent=d.get("monthly_rent") or d.get("monthlyRent"),
+            code=str(d.get("code") or ""),
+            title_pattern=seo_obj.property_title_pattern,
+            description_pattern=seo_obj.property_description_pattern,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class AdminSeoBulkAltView(APIView):
+    """Bulk update image alt text across PropertyMedia records."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_action("manage_seo", "settings", "content")]
+
+    def post(self, request):
+        updates = request.data.get("updates") if isinstance(request.data, dict) else []
+        if not isinstance(updates, list):
+            raise ValidationError({"updates": "لیست بروزرسانی alt باید آرایه باشد."})
+        result = bulk_update_media_alts(updates=updates)
+        invalidate_property_caches()
+        return Response(result, status=status.HTTP_200_OK)

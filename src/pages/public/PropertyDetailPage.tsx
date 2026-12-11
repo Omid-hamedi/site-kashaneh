@@ -292,14 +292,52 @@ export function PropertyDetailPage() {
     isSaleLike ? property.price : property.deposit
   );
 
+  const seoTitleResolved =
+    property.seoTitle?.trim() || `${property.title} | املاک کاشانه`;
+  const seoDescResolved =
+    property.seoDescription?.trim() ||
+    `${dealTypeLabel(property.dealType)} ${categoryLabel(property.category)} در ${property.publicLocationLabel}.`;
+  const canonicalPathResolved = property.slug
+    ? `/properties/${property.slug}`
+    : `/properties/${property.id}`;
+  const schemaJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': property.schemaType || 'RealEstateListing',
+    name: seoTitleResolved,
+    description: seoDescResolved,
+    url: property.canonicalUrl || canonicalPathResolved,
+    image: property.ogImageUrl?.trim() || activeImage?.url || undefined,
+    address: {
+      '@type': 'PostalAddress',
+      addressLocality: property.district || property.city,
+      addressRegion: property.province || 'آذربایجان شرقی',
+      addressCountry: 'IR',
+    },
+    ...(isSaleLike && property.price > 0
+      ? {
+          offers: {
+            '@type': 'Offer',
+            price: property.price,
+            priceCurrency: 'IRR',
+          },
+        }
+      : {}),
+  };
+
   return (
     <PublicLayout>
       <SeoHead
-        title={`${property.title} | املاک کاشانه`}
-        description={`${dealTypeLabel(property.dealType)} ${categoryLabel(property.category)} در ${property.publicLocationLabel}.`}
-        canonicalPath={`/properties/${property.id}`}
+        title={seoTitleResolved}
+        description={seoDescResolved}
+        keywords={property.seoKeywords}
+        canonicalPath={canonicalPathResolved}
+        canonicalUrl={property.canonicalUrl}
+        noIndex={Boolean(property.noIndex)}
         ogType="article"
-        ogImage={activeImage?.url}
+        ogTitle={property.ogTitle?.trim() || seoTitleResolved}
+        ogDescription={property.ogDescription?.trim() || seoDescResolved}
+        ogImage={property.ogImageUrl?.trim() || activeImage?.url}
+        schemaData={schemaJsonLd}
       />
 
       {/* Short Sticky Scroll Summary Bar */}

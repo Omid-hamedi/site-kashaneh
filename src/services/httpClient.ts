@@ -99,9 +99,30 @@ export async function drfFetch<T>(
           message = payload.detail;
         } else if (Array.isArray(payload.non_field_errors) && payload.non_field_errors[0]) {
           message = String(payload.non_field_errors[0]);
+        } else if (payload.error && typeof payload.error === 'object' && typeof payload.error.message === 'string') {
+          message = payload.error.message;
+        }
+        const rawNested =
+          (payload.fieldErrors && typeof payload.fieldErrors === 'object' ? payload.fieldErrors : null) ||
+          (payload.field_errors && typeof payload.field_errors === 'object' ? payload.field_errors : null) ||
+          (payload.error && typeof payload.error === 'object' && payload.error.field_errors && typeof payload.error.field_errors === 'object'
+            ? payload.error.field_errors
+            : null);
+        if (rawNested) {
+          for (const [fk, fv] of Object.entries(rawNested as Record<string, unknown>)) {
+            if (fv !== undefined && fv !== null && String(fv).trim()) {
+              fieldErrors[fk] = Array.isArray(fv) ? String(fv[0]) : String(fv);
+            }
+          }
         }
         for (const [key, val] of Object.entries(payload)) {
-          if (key !== 'detail' && key !== 'non_field_errors') {
+          if (
+            key !== 'detail' &&
+            key !== 'non_field_errors' &&
+            key !== 'fieldErrors' &&
+            key !== 'field_errors' &&
+            key !== 'error'
+          ) {
             fieldErrors[key] = Array.isArray(val) ? String(val[0]) : String(val);
           }
         }
@@ -182,9 +203,30 @@ export async function sameOriginFetch<T>(
           message = payload.error;
         } else if (Array.isArray(payload.non_field_errors) && payload.non_field_errors[0]) {
           message = String(payload.non_field_errors[0]);
+        } else if (payload.error && typeof payload.error === 'object' && typeof payload.error.message === 'string') {
+          message = payload.error.message;
+        }
+        const rawNested =
+          (payload.fieldErrors && typeof payload.fieldErrors === 'object' ? payload.fieldErrors : null) ||
+          (payload.field_errors && typeof payload.field_errors === 'object' ? payload.field_errors : null) ||
+          (payload.error && typeof payload.error === 'object' && payload.error.field_errors && typeof payload.error.field_errors === 'object'
+            ? payload.error.field_errors
+            : null);
+        if (rawNested) {
+          for (const [fk, fv] of Object.entries(rawNested as Record<string, unknown>)) {
+            if (fv !== undefined && fv !== null && String(fv).trim()) {
+              fieldErrors[fk] = Array.isArray(fv) ? String(fv[0]) : String(fv);
+            }
+          }
         }
         for (const [key, val] of Object.entries(payload)) {
-          if (key !== 'detail' && key !== 'non_field_errors' && key !== 'error') {
+          if (
+            key !== 'detail' &&
+            key !== 'non_field_errors' &&
+            key !== 'error' &&
+            key !== 'fieldErrors' &&
+            key !== 'field_errors'
+          ) {
             fieldErrors[key] = Array.isArray(val) ? String(val[0]) : String(val);
           }
         }

@@ -62,6 +62,21 @@ PLATFORM_CAPABILITIES: dict[str, PlatformCapabilities] = {
             "نسخه 1.0.x پکیج rubiko فاقد ماژول کد است و نسخه 2.0.3 خطای نحوی دارد؛ همچنین حذف یا ویرایش پیام منتشرشده کانال در این لایه غیرفعال است."
         ),
     ),
+    "telegram_supplemental": PlatformCapabilities(
+        platform="telegram_supplemental",
+        library_name="Telethon",
+        supports_text=True,
+        supports_photo=True,
+        supports_video=True,
+        supports_edit=True,
+        supports_remote_delete=True,
+        supports_polling=True,
+        supports_inline_buttons=True,
+        limitation_note=(
+            "مبتنی بر پروتکل MTProto (کتابخانه Telethon): فعالیت مستقل در کنار ربات اصلی، "
+            "پشتیبانی از حالت ربات و نشست کاربری، آپلود آلبوم و رسانه حجیم و سازگاری کامل با پروکسی MTProto و SOCKS5/HTTP."
+        ),
+    ),
 }
 
 
@@ -916,6 +931,10 @@ def get_adapter_for_platform(platform: str) -> BaseBotAdapter:
         return TelegramAdapter(cfg.telegram)
     if platform == "rubika":
         return RubikaAdapter(cfg.rubika)
+    if platform == "telegram_supplemental":
+        from .telethon_service import TelethonAdapter
+
+        return TelethonAdapter(cfg.telegram_supplemental)  # type: ignore[return-value]
     raise ValueError(f"پلتفرم ربات نامعتبر است: {platform}")
 
 

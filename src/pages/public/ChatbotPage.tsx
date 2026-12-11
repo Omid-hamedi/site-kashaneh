@@ -94,7 +94,7 @@ export function ChatbotPage() {
   const [publishConfirmState, setPublishConfirmState] = useState<{
     messageId: string;
     draft: ChatbotAdDraft;
-    platform: 'telegram' | 'rubika';
+    platform: 'telegram' | 'telegram_supplemental' | 'rubika';
   } | null>(null);
   const [publishingDraft, setPublishingDraft] = useState(false);
 
@@ -308,7 +308,13 @@ export function ChatbotPage() {
       setPublishConfirmState(null);
       showToast(
         'آگهی منتشر شد',
-        `پیش نویس آگهی با موفقیت در ${platform === 'telegram' ? 'تلگرام' : 'روبیکا'} (${res.destination || '-'}) منتشر گردید.`,
+        `پیش نویس آگهی با موفقیت در ${
+          platform === 'telegram'
+            ? 'تلگرام'
+            : platform === 'telegram_supplemental'
+              ? 'تلگرام مکمل (Telethon)'
+              : 'روبیکا'
+        } (${res.destination || '-'}) منتشر گردید.`,
         'success'
       );
     } catch (err) {
@@ -645,7 +651,13 @@ export function ChatbotPage() {
                                     </Badge>
                                     {msg.adDraft.publishedPlatforms.map((pl) => (
                                       <Badge key={pl} variant="success">
-                                        {pl === 'telegram' ? 'تلگرام' : pl === 'rubika' ? 'روبیکا' : pl}
+                                        {pl === 'telegram'
+                                          ? 'تلگرام'
+                                          : pl === 'telegram_supplemental'
+                                            ? 'تلگرام مکمل'
+                                            : pl === 'rubika'
+                                              ? 'روبیکا'
+                                              : pl}
                                       </Badge>
                                     ))}
                                   </div>
@@ -735,6 +747,20 @@ export function ChatbotPage() {
                                       >
                                         <Send className="h-3.5 w-3.5" />
                                         انتشار در تلگرام
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() =>
+                                          setPublishConfirmState({
+                                            messageId: msg.id,
+                                            draft: msg.adDraft!,
+                                            platform: 'telegram_supplemental',
+                                          })
+                                        }
+                                      >
+                                        <Send className="h-3.5 w-3.5" />
+                                        انتشار در تلگرام مکمل
                                       </Button>
                                       <Button
                                         size="sm"
@@ -855,7 +881,11 @@ export function ChatbotPage() {
         title={
           publishConfirmState
             ? `تایید انتشار آگهی در ${
-                publishConfirmState.platform === 'telegram' ? 'تلگرام' : 'روبیکا'
+                publishConfirmState.platform === 'telegram'
+                  ? 'تلگرام'
+                  : publishConfirmState.platform === 'telegram_supplemental'
+                    ? 'تلگرام مکمل (Telethon)'
+                    : 'روبیکا'
               }`
             : undefined
         }

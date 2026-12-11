@@ -92,17 +92,18 @@
 - MAP_API_KEY: کلید API نقشه (در پنل مدیریت ماسک می شود).
 - DEFAULT_MAP_CENTER_LAT / DEFAULT_MAP_CENTER_LNG / DEFAULT_MAP_ZOOM: مرکز پیش فرض تبریز.
 
-۱۰. ربات های تلگرام و روبیکا
+۱۰. ربات های تلگرام، تلگرام مکمل (Telethon) و روبیکا
 --------------------------------------------------------------------------------
 - BOTS_INTERNAL_SECRET: کلید احراز هویت داخلی در هدر `X-Kashaneh-Bot-Secret` بین سرویس ربات ها و هسته سایت.
-- TELEGRAM_BOT_ENABLED / TELEGRAM_BOT_TOKEN / TELEGRAM_DEFAULT_CHAT_ID / TELEGRAM_ADMIN_IDS
+- TELEGRAM_BOT_ENABLED / TELEGRAM_BOT_TOKEN / TELEGRAM_DEFAULT_CHAT_ID / TELEGRAM_ADMIN_IDS: ربات اصلی تلگرام مبتنی بر Bot API (`pyTelegramBotAPI`).
+- TELEGRAM_SUPPLEMENTAL_ENABLED / TELEGRAM_SUPPLEMENTAL_AUTH_MODE / TELEGRAM_SUPPLEMENTAL_PROXY_MODE / TELEGRAM_SUPPLEMENTAL_API_ID / TELEGRAM_SUPPLEMENTAL_API_HASH / TELEGRAM_SUPPLEMENTAL_BOT_TOKEN / TELEGRAM_SUPPLEMENTAL_SESSION_STRING / TELEGRAM_SUPPLEMENTAL_PHONE_NUMBER / TELEGRAM_SUPPLEMENTAL_DEFAULT_CHAT_ID / TELEGRAM_SUPPLEMENTAL_ADMIN_IDS / TELEGRAM_SUPPLEMENTAL_SESSION_DIR: ربات مستقل «تلگرام مکمل» مبتنی بر پروتکل MTProto (کتابخانه `Telethon`) که در کنار ربات اصلی فعالیت می کند و از هر دو حالت ربات (`bot_token`) و نشست کاربری (`user_session`) و نیز پروکسی های MTProto، SOCKS5 و HTTP/HTTPS پشتیبانی می کند. اطلاعات حساس هرگز در فرانت اند قرار نمی گیرند.
 - RUBIKA_BOT_ENABLED / RUBIKA_BOT_TOKEN / RUBIKA_DEFAULT_TARGET_ID / RUBIKA_ADMIN_IDS
 - BOT_POLLING_INTERVAL_SECONDS: فاصله زمانی بین چرخه های polling یا بازیابی در صورت خطای موقت (پیش فرض ۲ ثانیه).
 - BOT_LONG_POLL_TIMEOUT_SECONDS: زمان انتظار هر درخواست Long Polling تلگرام `getUpdates` (پیش فرض ۲۵ ثانیه).
 - BOT_HEARTBEAT_TTL_SECONDS: حداکثر سن مجاز Heartbeat برای تایید وضعیت واقعی `متصل` (پیش فرض ۶۰ ثانیه).
-- BOT_HEARTBEAT_INTERVAL_SECONDS: فاصله زمانی ثبت Heartbeat توسط سرویس های `telegram_bot` و `rubika_bot` (پیش فرض ۱۵ ثانیه).
+- BOT_HEARTBEAT_INTERVAL_SECONDS: فاصله زمانی ثبت Heartbeat توسط سرویس های `telegram_bot`، `telegram_supplemental_bot` و `rubika_bot` (پیش فرض ۱۵ ثانیه).
 - BOT_POLLER_OWNER: کنترل مالکیت Polling بین کارگرهای Django و Express در محیط یکپارچه (`auto`، `django`، `express` یا `disabled`؛ پیش فرض `auto` با قفل همکاری مبتنی بر توکن).
-- سرویس های مستقل داکر: `telegram_bot` (`python manage.py run_telegram_bot`) و `rubika_bot` (`python manage.py run_rubika_bot`) با سیاست `restart: unless-stopped` و قفل یکتا برای جلوگیری از اجرای همزمان چند Poller.
+- سرویس های مستقل داکر: `telegram_bot` (`python manage.py run_telegram_bot`)، `telegram_supplemental_bot` (`python manage.py run_telegram_supplemental_bot` به همراه حجم مجزای `telethon_session_data`) و `rubika_bot` (`python manage.py run_rubika_bot`) با سیاست `restart: unless-stopped` و قفل یکتا برای جلوگیری از اجرای همزمان چند نمونه.
 
 ۱۱. کمیسیون، حذف زمان بندی شده و بکاپ رمزنگاری شده
 --------------------------------------------------------------------------------

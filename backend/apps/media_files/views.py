@@ -1,6 +1,7 @@
 """Protected media delivery endpoint and admin media library/property management views."""
 from __future__ import annotations
 
+from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -11,19 +12,22 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.authentication import AdminJWTAuthentication
-from apps.accounts.permissions import HasAdminPermission
+from apps.accounts.permissions import HasAdminPermission, has_admin_action
 from apps.core.constants import DEFAULT_PROVINCE
 from apps.properties.models import Property
 from config.central_config import load_central_config
 
 from .models import PropertyMedia
 from .serializers import (
+    MediaBatchActionSerializer,
     MediaMetadataUpdateSerializer,
     MediaReorderSerializer,
     PropertyMediaSerializer,
 )
 from .services import (
+    batch_media_operation,
     delete_property_media,
+    get_media_dependencies,
     reorder_property_media,
     replace_property_media,
     set_primary_property_media,
@@ -94,21 +98,49 @@ class ProtectedMediaDeliveryView(APIView):
 
 
 class AdminMediaLibraryCollectionView(APIView):
-    """Admin media library listing and standalone multi-format upload (images & videos)."""
+    """Admin media library listing with property/archive filters and multi-format upload."""
 
     authentication_classes = [AdminJWTAuthentication]
     permission_classes = [HasAdminPermission.for_keys("content", "properties")]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
-        qs = PropertyMedia.objects.select_related("property").order_by("-created_at")
+        qs = PropertyMedia.objects.select_related("property", "property__category").order_by("-created_at")
         scope = (request.query_params.get("scope") or "").strip()
         if scope and scope != "all":
             qs = qs.filter(scope=scope)
-        media_type = (request.query_params.get("mediaType") or "").strip()
+        media_type = (
+            request.query_params.get("mediaType") or request.query_params.get("media_type") or ""
+        ).strip()
         if media_type and media_type != "all":
             qs = qs.filter(media_type=media_type)
-        return Response({"results": PropertyMediaSerializer(qs[:200], many=True).data})
+        property_code = (
+            request.query_params.get("propertyCode") or request.query_params.get("property_code") or ""
+        ).strip()
+        if property_code:
+            qs = qs.filter(property__code__icontains=property_code)
+        category = (request.query_params.get("category") or "").strip()
+        if category and category != "all":
+            qs = qs.filter(property__category__slug=category)
+        deal_type = (
+            request.query_params.get("dealType") or request.query_params.get("deal_type") or ""
+        ).strip()
+        if deal_type and deal_type != "all":
+            qs = qs.filter(property__deal_type=deal_type)
+        prop_status = (
+            request.query_params.get("propertyStatus") or request.query_params.get("property_status") or ""
+        ).strip()
+        if prop_status and prop_status != "all":
+            qs = qs.filter(property__status=prop_status)
+        q = (request.query_params.get("q") or "").strip()
+        if q:
+            qs = qs.filter(
+                Q(title__icontains=q)
+                | Q(alt_text__icontains=q)
+                | Q(property__code__icontains=q)
+                | Q(property__title__icontains=q)
+            )
+        return Response({"results": PropertyMediaSerializer(qs[:300], many=True).data})
 
     def post(self, request):
         uploaded_file = request.FILES.get("file")
@@ -117,6 +149,7 @@ class AdminMediaLibraryCollectionView(APIView):
         title = str(request.data.get("title") or "")
         alt_text = str(request.data.get("alt") or request.data.get("alt_text") or "")
         scope = str(request.data.get("scope") or PropertyMedia.Scope.LIBRARY)
+        property_code = str(request.data.get("propertyCode") or request.data.get("property_code") or "").strip()
         media = upload_library_media(
             actor=request.user.account,
             uploaded_file=uploaded_file,
@@ -124,6 +157,12 @@ class AdminMediaLibraryCollectionView(APIView):
             alt_text=alt_text,
             scope=scope,
         )
+        if property_code:
+            media = update_media_metadata(
+                media=media,
+                actor=request.user.account,
+                property_code=property_code,
+            )
         return Response(PropertyMediaSerializer(media).data, status=status.HTTP_201_CREATED)
 
 
@@ -203,6 +242,59 @@ class AdminMediaSetPrimaryView(APIView):
         return Response(PropertyMediaSerializer(updated).data)
 
 
+class AdminMediaDependenciesView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("content", "properties")]
+
+    def get(self, request, media_id):
+        media = get_object_or_404(
+            PropertyMedia.objects.select_related("property", "property__category"), id=media_id
+        )
+        return Response(get_media_dependencies(media=media))
+
+
+class AdminMediaDownloadView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("content", "properties")]
+
+    def get(self, request, media_id):
+        media = get_object_or_404(PropertyMedia, id=media_id)
+        file_path = resolve_private_media_path(media.storage_key)
+        if not file_path.exists():
+            raise Http404("فایل اصلی رسانه یافت نشد.")
+        ext = file_path.suffix or (".mp4" if media.media_type == "video" else ".jpg")
+        safe_name = (media.title or str(media.id)).replace('"', "").replace("/", "-")
+        response = FileResponse(
+            open(file_path, "rb"),
+            content_type=media.mime_type or "application/octet-stream",
+            as_attachment=True,
+            filename=f"{safe_name}{ext}",
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class AdminMediaBatchView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("content", "properties")]
+
+    def post(self, request):
+        serializer = MediaBatchActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        if d["action"] == "delete" and not has_admin_action(request.user.account, "batch_media_delete"):
+            raise PermissionDenied("شما مجوز حذف گروهی فایل های رسانه را ندارید.")
+        result = batch_media_operation(
+            actor=request.user.account,
+            action=d["action"],
+            media_ids=d["media_ids"],
+            alt_text=d.get("alt_text", ""),
+            property_code=d.get("property_code", ""),
+            force_unlink=bool(d.get("force_unlink", False)),
+        )
+        return Response(result)
+
+
 class AdminMediaDetailView(APIView):
     authentication_classes = [AdminJWTAuthentication]
     permission_classes = [HasAdminPermission.for_keys("content", "properties")]
@@ -211,15 +303,27 @@ class AdminMediaDetailView(APIView):
         media = get_object_or_404(PropertyMedia, id=media_id)
         serializer = MediaMetadataUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        alt_val = d["alt_text"] if "alt_text" in d else d.get("alt")
+        prop_code_val = d["property_code"] if "property_code" in d else d.get("propertyCode")
         updated = update_media_metadata(
             media=media,
             actor=request.user.account,
-            title=serializer.validated_data.get("title"),
-            alt_text=serializer.validated_data.get("alt_text"),
+            title=d.get("title"),
+            alt_text=alt_val,
+            property_code=prop_code_val,
         )
         return Response(PropertyMediaSerializer(updated).data)
 
     def delete(self, request, media_id):
-        media = get_object_or_404(PropertyMedia, id=media_id)
-        delete_property_media(media=media, actor=request.user.account)
+        media = get_object_or_404(
+            PropertyMedia.objects.select_related("property", "property__category"), id=media_id
+        )
+        raw_force = (
+            request.query_params.get("force_unlink")
+            or request.query_params.get("forceUnlink")
+            or (request.data.get("force_unlink") if isinstance(request.data, dict) else "")
+        )
+        force_unlink = str(raw_force or "").strip().lower() in {"1", "true", "yes"}
+        delete_property_media(media=media, actor=request.user.account, force_unlink=force_unlink)
         return Response({"message": "رسانه و فایل های مرتبط با آن به صورت فیزیکی حذف شدند."})

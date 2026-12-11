@@ -19,6 +19,7 @@ python-magic==0.4.27
 python-dotenv==1.0.1
 gunicorn==23.0.0
 pyTelegramBotAPI==4.25.0
+Telethon==1.38.1
 requests==2.32.3
 PySocks==1.7.1
 rubiko==2.0.2

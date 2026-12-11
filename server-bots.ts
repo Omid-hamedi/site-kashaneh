@@ -16,10 +16,31 @@ import {
   resolveAdTemplate,
 } from './server-ad-templates';
 
-export type BotPlatform = 'telegram' | 'rubika';
+export type BotPlatform = 'telegram' | 'rubika' | 'telegram_supplemental';
+export type TelethonAuthMode = 'bot_token' | 'user_session';
+export type TelethonProxyMode = 'central' | 'mtproto_first' | 'direct';
 export type BotConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'error' | 'pending_config';
 export type TelegramProxyProtocol = 'socks5' | 'socks5h' | 'http' | 'https' | 'mtproto';
 export type ProxyHealthStatus = 'unknown' | 'healthy' | 'unhealthy' | 'disabled';
+
+export interface StoredTelethonAccountState {
+  authMode: TelethonAuthMode;
+  proxyMode: TelethonProxyMode;
+  apiIdEncrypted: string;
+  apiHashEncrypted: string;
+  botTokenEncrypted: string;
+  sessionStringEncrypted: string;
+  phoneNumberEncrypted: string;
+  sessionName: string;
+  deviceModel: string;
+  systemVersion: string;
+  appVersion: string;
+  useLargeMediaUpload: boolean;
+  autoReconnect: boolean;
+  floodSleepThreshold: number;
+  lastDcId: number | null;
+  updatedAt?: string;
+}
 
 export interface StoredBotCommand {
   id: string;
@@ -53,6 +74,7 @@ export interface StoredBotRuntimeConfig {
   lastErrorMessage: string;
   updateOffset: string;
   updatedAt: string;
+  telethon?: StoredTelethonAccountState;
 }
 
 export interface StoredPublicationJob {
@@ -302,6 +324,64 @@ export function getBotMenuButtons(
   return rows;
 }
 
+export const BOT_CAPABILITIES_MATRIX: Record<
+  BotPlatform,
+  {
+    platform: BotPlatform;
+    library_name: string;
+    supports_publish: boolean;
+    supports_edit: boolean;
+    supports_remote_delete: boolean;
+    supports_read_only_commands: boolean;
+  }
+> = {
+  telegram: {
+    platform: 'telegram',
+    library_name: 'pyTelegramBotAPI',
+    supports_publish: true,
+    supports_edit: true,
+    supports_remote_delete: true,
+    supports_read_only_commands: true,
+  },
+  telegram_supplemental: {
+    platform: 'telegram_supplemental',
+    library_name: 'Telethon',
+    supports_publish: true,
+    supports_edit: true,
+    supports_remote_delete: true,
+    supports_read_only_commands: true,
+  },
+  rubika: {
+    platform: 'rubika',
+    library_name: 'rubiko',
+    supports_publish: true,
+    supports_edit: false,
+    supports_remote_delete: false,
+    supports_read_only_commands: true,
+  },
+};
+
+export function createDefaultTelethonState(created: string): StoredTelethonAccountState {
+  return {
+    authMode: 'bot_token',
+    proxyMode: 'central',
+    apiIdEncrypted: '',
+    apiHashEncrypted: '',
+    botTokenEncrypted: '',
+    sessionStringEncrypted: '',
+    phoneNumberEncrypted: '',
+    sessionName: 'kashaneh_supplemental',
+    deviceModel: 'Kashaneh Server MTProto',
+    systemVersion: 'Linux',
+    appVersion: '7.0',
+    useLargeMediaUpload: true,
+    autoReconnect: true,
+    floodSleepThreshold: 60,
+    lastDcId: null,
+    updatedAt: created,
+  };
+}
+
 export function createInitialBotRuntimeConfigs(created: string): Record<BotPlatform, StoredBotRuntimeConfig> {
   return {
     telegram: {
@@ -329,6 +409,33 @@ export function createInitialBotRuntimeConfigs(created: string): Record<BotPlatf
       lastErrorMessage: '',
       updateOffset: '',
       updatedAt: created,
+    },
+    telegram_supplemental: {
+      id: 'bot-telegram-supplemental',
+      platform: 'telegram_supplemental',
+      name: 'تلگرام مکمل (Telethon MTProto)',
+      enabled: false,
+      connectionStatus: 'disconnected',
+      destination: '',
+      secondaryDestination: '',
+      autoShareFeatured: false,
+      notifyOnPriceChange: false,
+      includePriceInCaption: true,
+      allowedAdminIds: [],
+      commands: DEFAULT_BOT_COMMANDS.map((c) => ({ ...c, id: `tgs-${c.id}` })),
+      lastPublishedAt: created,
+      lastReport: 'در انتظار تکمیل اطلاعات احراز هویت Telethon (API ID / API Hash و توکن یا Session) و اجرای سرویس مستقل.',
+      pollingActive: false,
+      botUsername: '',
+      lastHeartbeatAt: null,
+      lastSuccessfulApiAt: null,
+      lastMessageReceivedAt: null,
+      lastMessageRepliedAt: null,
+      lastErrorAt: null,
+      lastErrorMessage: '',
+      updateOffset: '',
+      updatedAt: created,
+      telethon: createDefaultTelethonState(created),
     },
     rubika: {
       id: 'bot-rubika',
@@ -385,9 +492,9 @@ export const MTPROTO_COMPATIBILITY_INFO = {
   supported: false,
   label: 'MTProto',
   reason:
-    'سرویس ربات تلگرام از ارتباط HTTPS به Bot API (api.telegram.org) و کتابخانه pyTelegramBotAPI استفاده می کند. ' +
+    'سرویس ربات اصلی تلگرام از ارتباط HTTPS به Bot API (api.telegram.org) و کتابخانه pyTelegramBotAPI استفاده می کند. ' +
     'پروکسی MTProto تنها با پروتکل باینری کلاینت MTProto سازگار است و از ترافیک HTTP/HTTPS Bot API پشتیبانی نمی کند؛ ' +
-    'بنابراین برای ارتباط پایدار ربات، پروتکل های SOCKS5 و HTTP/HTTPS پیاده سازی شده اند.',
+    'برای ارتباط Bot API پروتکل های SOCKS5 و HTTP/HTTPS فعال اند و ربات «تلگرام مکمل» (Telethon MTProto) از MTProto نیز پشتیبانی می کند.',
 };
 
 export const PROXY_PROTOCOL_CAPABILITIES = {
@@ -636,6 +743,7 @@ const FORBIDDEN_HOSTNAMES = new Set([
   'celery_worker',
   'celery_beat',
   'telegram_bot',
+  'telegram_supplemental_bot',
   'rubika_bot',
   'metadata',
   'metadata.google.internal',
@@ -1482,6 +1590,271 @@ export async function executeExpressTelegramCall<T>(params: {
   }
 }
 
+export function normalizeTelethonAuthMode(value: unknown): TelethonAuthMode {
+  const clean = String(value || '').trim().toLowerCase();
+  return clean === 'user_session' ? 'user_session' : 'bot_token';
+}
+
+export function normalizeTelethonProxyMode(value: unknown): TelethonProxyMode {
+  const clean = String(value || '').trim().toLowerCase();
+  if (clean === 'mtproto_first' || clean === 'direct') return clean;
+  return 'central';
+}
+
+export function maskTelethonApiId(apiId?: string | number | null): string {
+  const clean = String(apiId || '').trim();
+  if (!clean || isPlaceholderBotToken(clean)) return '';
+  if (clean.length <= 3) return '*'.repeat(clean.length);
+  return `${clean.slice(0, 2)}***${clean.slice(-2)}`;
+}
+
+export function sanitizeTelethonError(
+  rawMessage: unknown,
+  secrets?: {
+    apiId?: string;
+    apiHash?: string;
+    botToken?: string;
+    sessionString?: string;
+    phoneNumber?: string;
+    proxyPassword?: string;
+    proxyUsername?: string;
+  },
+): string {
+  let out = sanitizeProxyError(
+    String(rawMessage || '').trim() || 'خطا در ارتباط با سرور تلگرام (Telethon MTProto).',
+    {
+      password: secrets?.proxyPassword,
+      username: secrets?.proxyUsername,
+      botToken: secrets?.botToken,
+    },
+  );
+  const masks: Array<[string, string | undefined]> = [
+    ['***API_HASH***', secrets?.apiHash],
+    ['***SESSION***', secrets?.sessionString],
+    ['***PHONE***', secrets?.phoneNumber],
+  ];
+  for (const [label, secret] of masks) {
+    const clean = String(secret || '').trim();
+    if (clean && clean.length >= 4) {
+      out = out.split(clean).join(label);
+    }
+  }
+  const cleanId = String(secrets?.apiId || '').trim();
+  if (cleanId && cleanId.length >= 5) {
+    out = out.split(cleanId).join('***API_ID***');
+  }
+  return out.slice(0, 450);
+}
+
+export function validateTelethonCredentialsInput(input: {
+  authMode?: unknown;
+  proxyMode?: unknown;
+  apiId?: unknown;
+  apiHash?: unknown;
+  botToken?: unknown;
+  sessionString?: unknown;
+  phoneNumber?: unknown;
+  floodSleepThreshold?: unknown;
+}): {
+  authMode: TelethonAuthMode;
+  proxyMode: TelethonProxyMode;
+  apiId: string;
+  apiHash: string;
+  botToken: string;
+  sessionString: string;
+  phoneNumber: string;
+  floodSleepThreshold: number;
+} {
+  const authMode = normalizeTelethonAuthMode(input.authMode);
+  const proxyMode = normalizeTelethonProxyMode(input.proxyMode);
+
+  const rawApiId = String(input.apiId || '').trim();
+  const cleanApiId = isPlaceholderBotToken(rawApiId) ? '' : rawApiId;
+  if (cleanApiId && (!/^\d+$/.test(cleanApiId) || Number(cleanApiId) <= 0)) {
+    throw new ExpressProxyValidationError(
+      'api_id',
+      'شناسه API ID تلگرام باید یک عدد صحیح مثبت باشد.',
+    );
+  }
+
+  const rawApiHash = String(input.apiHash || '').trim();
+  const cleanApiHash = isPlaceholderBotToken(rawApiHash) ? '' : rawApiHash;
+  if (cleanApiHash && !/^[0-9a-fA-F]{32}$/.test(cleanApiHash)) {
+    throw new ExpressProxyValidationError(
+      'api_hash',
+      'مقدار API Hash تلگرام باید یک رشته هگز ۳۲ کاراکتری معتبر باشد.',
+    );
+  }
+
+  const rawBotToken = String(input.botToken || '').trim();
+  const cleanBotToken = isPlaceholderBotToken(rawBotToken) ? '' : rawBotToken;
+  if (cleanBotToken && (!cleanBotToken.includes(':') || cleanBotToken.length < 16 || /\s/.test(cleanBotToken))) {
+    throw new ExpressProxyValidationError('bot_token', 'فرمت Bot Token تلگرام نامعتبر است.');
+  }
+
+  const rawSession = String(input.sessionString || '').trim();
+  const cleanSession = isPlaceholderBotToken(rawSession) ? '' : rawSession;
+  if (cleanSession && (cleanSession.length < 20 || /\s/.test(cleanSession))) {
+    throw new ExpressProxyValidationError('session_string', 'فرمت StringSession نامعتبر است.');
+  }
+
+  const rawPhone = String(input.phoneNumber || '').trim().replace(/[\s-]/g, '');
+  const cleanPhone = isPlaceholderBotToken(rawPhone) ? '' : rawPhone;
+  if (cleanPhone && !/^\+?[0-9]{7,18}$/.test(cleanPhone)) {
+    throw new ExpressProxyValidationError(
+      'phone_number',
+      'شماره تلفن حساب Telethon نامعتبر است (مثال: +989140000000).',
+    );
+  }
+
+  let floodSleepThreshold = 60;
+  if (input.floodSleepThreshold !== undefined && input.floodSleepThreshold !== null && input.floodSleepThreshold !== '') {
+    const parsed = Number(input.floodSleepThreshold);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 300) {
+      throw new ExpressProxyValidationError(
+        'flood_sleep_threshold',
+        'آستانه توقف FloodWait باید بین ۰ تا ۳۰۰ ثانیه باشد.',
+      );
+    }
+    floodSleepThreshold = parsed;
+  }
+
+  return {
+    authMode,
+    proxyMode,
+    apiId: cleanApiId,
+    apiHash: cleanApiHash,
+    botToken: cleanBotToken,
+    sessionString: cleanSession,
+    phoneNumber: cleanPhone,
+    floodSleepThreshold,
+  };
+}
+
+export function resolveTelethonRuntimeSecrets(
+  cfg?: StoredBotRuntimeConfig,
+  encryptionSecret = '',
+) {
+  const t = cfg?.telethon;
+  const dbApiId = encryptionSecret && t?.apiIdEncrypted
+    ? decryptProxyPassword(t.apiIdEncrypted, encryptionSecret)
+    : '';
+  const dbApiHash = encryptionSecret && t?.apiHashEncrypted
+    ? decryptProxyPassword(t.apiHashEncrypted, encryptionSecret)
+    : '';
+  const dbBotToken = encryptionSecret && t?.botTokenEncrypted
+    ? decryptProxyPassword(t.botTokenEncrypted, encryptionSecret)
+    : '';
+  const dbSessionString = encryptionSecret && t?.sessionStringEncrypted
+    ? decryptProxyPassword(t.sessionStringEncrypted, encryptionSecret)
+    : '';
+  const dbPhoneNumber = encryptionSecret && t?.phoneNumberEncrypted
+    ? decryptProxyPassword(t.phoneNumberEncrypted, encryptionSecret)
+    : '';
+
+  const hasDbAny = Boolean(dbApiId || dbApiHash || dbBotToken || dbSessionString || dbPhoneNumber);
+
+  const envApiId = isPlaceholderBotToken(process.env.TELEGRAM_SUPPLEMENTAL_API_ID)
+    ? ''
+    : (process.env.TELEGRAM_SUPPLEMENTAL_API_ID || '').trim();
+  const envApiHash = isPlaceholderBotToken(process.env.TELEGRAM_SUPPLEMENTAL_API_HASH)
+    ? ''
+    : (process.env.TELEGRAM_SUPPLEMENTAL_API_HASH || '').trim();
+  const envBotToken = isPlaceholderBotToken(process.env.TELEGRAM_SUPPLEMENTAL_BOT_TOKEN)
+    ? ''
+    : (process.env.TELEGRAM_SUPPLEMENTAL_BOT_TOKEN || '').trim();
+  const envSessionString = isPlaceholderBotToken(process.env.TELEGRAM_SUPPLEMENTAL_SESSION_STRING)
+    ? ''
+    : (process.env.TELEGRAM_SUPPLEMENTAL_SESSION_STRING || '').trim();
+  const envPhone = isPlaceholderBotToken(process.env.TELEGRAM_SUPPLEMENTAL_PHONE_NUMBER)
+    ? ''
+    : (process.env.TELEGRAM_SUPPLEMENTAL_PHONE_NUMBER || '').trim();
+  const hasEnvAny = Boolean(envApiId || envApiHash || envBotToken || envSessionString || envPhone);
+
+  const apiId = dbApiId || envApiId;
+  const apiHash = dbApiHash || envApiHash;
+  const botToken = dbBotToken || envBotToken;
+  const sessionString = dbSessionString || envSessionString;
+  const phoneNumber = dbPhoneNumber || envPhone;
+
+  const authMode = normalizeTelethonAuthMode(
+    t?.authMode || process.env.TELEGRAM_SUPPLEMENTAL_AUTH_MODE || 'bot_token',
+  );
+  const proxyMode = normalizeTelethonProxyMode(
+    t?.proxyMode || process.env.TELEGRAM_SUPPLEMENTAL_PROXY_MODE || 'central',
+  );
+  const sessionName = (t?.sessionName || 'kashaneh_supplemental').trim() || 'kashaneh_supplemental';
+  const sessionDir = (process.env.TELEGRAM_SUPPLEMENTAL_SESSION_DIR || '').trim();
+  let sessionFileExists = false;
+  if (sessionDir) {
+    try {
+      sessionFileExists = fs.existsSync(path.join(sessionDir, `${sessionName}.session`));
+    } catch {
+      sessionFileExists = false;
+    }
+  }
+
+  const activeSecret = authMode === 'bot_token' ? botToken : sessionString;
+  const hasActiveAuth = Boolean(activeSecret) || (authMode === 'user_session' && sessionFileExists);
+  const credentialsReady = Boolean(apiId && /^\d+$/.test(apiId) && apiHash && hasActiveAuth);
+  const credentialSource = hasDbAny ? 'panel' : hasEnvAny ? 'env' : 'none';
+
+  return {
+    authMode,
+    proxyMode,
+    apiId,
+    apiHash,
+    botToken,
+    sessionString,
+    phoneNumber,
+    activeSecret,
+    sessionName,
+    sessionDir,
+    sessionFileExists,
+    deviceModel: (t?.deviceModel || 'Kashaneh Server MTProto').trim(),
+    systemVersion: (t?.systemVersion || 'Linux').trim(),
+    appVersion: (t?.appVersion || '7.0').trim(),
+    useLargeMediaUpload: t?.useLargeMediaUpload ?? true,
+    autoReconnect: t?.autoReconnect ?? true,
+    floodSleepThreshold: Number.isFinite(t?.floodSleepThreshold) ? Number(t?.floodSleepThreshold) : 60,
+    lastDcId: t?.lastDcId ?? null,
+    credentialSource,
+    credentialsReady,
+  };
+}
+
+export function maskTelethonConfigForAdmin(
+  cfg?: StoredBotRuntimeConfig,
+  encryptionSecret = '',
+) {
+  const resolved = resolveTelethonRuntimeSecrets(cfg, encryptionSecret);
+  return {
+    runtime_engine: 'telethon_mtproto' as const,
+    auth_mode: resolved.authMode,
+    proxy_mode: resolved.proxyMode,
+    credential_source: resolved.credentialSource,
+    credentials_ready: resolved.credentialsReady,
+    has_api_id: Boolean(resolved.apiId),
+    api_id_masked: maskTelethonApiId(resolved.apiId),
+    has_api_hash: Boolean(resolved.apiHash),
+    api_hash_masked: maskProxySecret(resolved.apiHash),
+    has_bot_token: Boolean(resolved.botToken),
+    bot_token_masked: maskProxySecret(resolved.botToken),
+    has_session_string: Boolean(resolved.sessionString) || resolved.sessionFileExists,
+    session_string_masked: maskProxySecret(resolved.sessionString),
+    has_phone_number: Boolean(resolved.phoneNumber),
+    phone_number_masked: maskProxySecret(resolved.phoneNumber),
+    session_name: resolved.sessionName,
+    device_model: resolved.deviceModel,
+    system_version: resolved.systemVersion,
+    app_version: resolved.appVersion,
+    use_large_media_upload: resolved.useLargeMediaUpload,
+    auto_reconnect: resolved.autoReconnect,
+    flood_sleep_threshold: resolved.floodSleepThreshold,
+    last_dc_id: resolved.lastDcId,
+  };
+}
+
 export function resolvePlatformEnvConfig(platform: BotPlatform): {
   token: string;
   envEnabled: boolean;
@@ -1494,19 +1867,31 @@ export function resolvePlatformEnvConfig(platform: BotPlatform): {
   const token =
     platform === 'telegram'
       ? (process.env.TELEGRAM_BOT_TOKEN || '').trim()
-      : (process.env.RUBIKA_BOT_TOKEN || '').trim();
+      : platform === 'telegram_supplemental'
+        ? (process.env.TELEGRAM_SUPPLEMENTAL_BOT_TOKEN || '').trim()
+        : (process.env.RUBIKA_BOT_TOKEN || '').trim();
   const envEnabled =
     platform === 'telegram'
       ? (process.env.TELEGRAM_BOT_ENABLED || '').trim().toLowerCase() === 'true'
-      : (process.env.RUBIKA_BOT_ENABLED || '').trim().toLowerCase() === 'true';
+      : platform === 'telegram_supplemental'
+        ? (process.env.TELEGRAM_SUPPLEMENTAL_ENABLED || '').trim().toLowerCase() === 'true'
+        : (process.env.RUBIKA_BOT_ENABLED || '').trim().toLowerCase() === 'true';
   const defaultDestination =
     platform === 'telegram'
       ? (process.env.TELEGRAM_DEFAULT_CHAT_ID || '').trim()
-      : (process.env.RUBIKA_DEFAULT_TARGET_ID || '').trim();
+      : platform === 'telegram_supplemental'
+        ? (
+            process.env.TELEGRAM_SUPPLEMENTAL_DEFAULT_CHAT_ID ||
+            process.env.TELEGRAM_DEFAULT_CHAT_ID ||
+            ''
+          ).trim()
+        : (process.env.RUBIKA_DEFAULT_TARGET_ID || '').trim();
   const rawAdmins =
     platform === 'telegram'
       ? process.env.TELEGRAM_ADMIN_IDS || ''
-      : process.env.RUBIKA_ADMIN_IDS || '';
+      : platform === 'telegram_supplemental'
+        ? process.env.TELEGRAM_SUPPLEMENTAL_ADMIN_IDS || process.env.TELEGRAM_ADMIN_IDS || ''
+        : process.env.RUBIKA_ADMIN_IDS || '';
   const adminIds = rawAdmins
     .split(',')
     .map((x) => x.trim())
@@ -1540,9 +1925,16 @@ export function resolvePlatformEnvConfig(platform: BotPlatform): {
 export function evaluateExpressBotState(
   cfg: StoredBotRuntimeConfig,
   nowMs: number = Date.now(),
+  encryptionSecret = '',
 ): BotEvaluationResult {
   const envCfg = resolvePlatformEnvConfig(cfg.platform);
-  const tokenConfigured = !isPlaceholderBotToken(envCfg.token);
+  const isTelethon = cfg.platform === 'telegram_supplemental';
+  const telethonSecrets = isTelethon
+    ? resolveTelethonRuntimeSecrets(cfg, encryptionSecret)
+    : null;
+  const tokenConfigured = isTelethon
+    ? Boolean(telethonSecrets?.credentialsReady)
+    : !isPlaceholderBotToken(envCfg.token);
   const effectiveEnabled = Boolean(cfg.enabled || envCfg.envEnabled);
 
   const heartbeatMs = cfg.lastHeartbeatAt ? Date.parse(cfg.lastHeartbeatAt) : NaN;
@@ -1563,7 +1955,9 @@ export function evaluateExpressBotState(
   if (!tokenConfigured) {
     return {
       connectionStatus: 'error',
-      statusReason: 'توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.',
+      statusReason: isTelethon
+        ? 'اطلاعات احراز هویت Telethon (API ID / API Hash و توکن یا Session) هنوز تکمیل نشده است.'
+        : 'توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: false,
       pollingActive: false,
@@ -1589,7 +1983,9 @@ export function evaluateExpressBotState(
   if (cfg.connectionStatus === 'connecting' && heartbeatFresh) {
     return {
       connectionStatus: 'connecting',
-      statusReason: 'سرویس دریافت پیام در حال برقراری اتصال اولیه با سرور پیام رسان است.',
+      statusReason: isTelethon
+        ? 'سرویس Telethon MTProto در حال برقراری اتصال اولیه به سرورهای تلگرام است.'
+        : 'سرویس دریافت پیام در حال برقراری اتصال اولیه با سرور پیام رسان است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
       pollingActive: false,
@@ -1599,7 +1995,9 @@ export function evaluateExpressBotState(
   if (cfg.pollingActive && heartbeatFresh && Boolean(cfg.lastSuccessfulApiAt)) {
     return {
       connectionStatus: 'connected',
-      statusReason: 'سرویس دریافت پیام (Long Polling) فعال و پاسخگویی برقرار است.',
+      statusReason: isTelethon
+        ? 'سرویس رویدادمحور Telethon (MTProto) فعال و پاسخگویی برقرار است.'
+        : 'سرویس دریافت پیام (Long Polling) فعال و پاسخگویی برقرار است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
       pollingActive: true,
@@ -1609,8 +2007,9 @@ export function evaluateExpressBotState(
   if (cfg.lastSuccessfulApiAt) {
     return {
       connectionStatus: 'disconnected',
-      statusReason:
-        'اتصال API تایید شده است، اما سرویس دریافت پیام (Listener) فعال نیست یا Heartbeat منقضی شده است.',
+      statusReason: isTelethon
+        ? 'اطلاعات Telethon تایید شده است، اما کانتینر سرویس تلگرام مکمل (telegram_supplemental_bot) فعال نیست یا Heartbeat منقضی شده است.'
+        : 'اتصال API تایید شده است، اما سرویس دریافت پیام (Listener) فعال نیست یا Heartbeat منقضی شده است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
       pollingActive: false,
@@ -1619,15 +2018,20 @@ export function evaluateExpressBotState(
 
   return {
     connectionStatus: 'disconnected',
-    statusReason: 'توکن ثبت شده است، اما سرویس دریافت پیام هنوز راه اندازی نشده است.',
+    statusReason: isTelethon
+      ? 'اطلاعات Telethon ثبت شده است، اما سرویس تلگرام مکمل هنوز راه اندازی نشده است.'
+      : 'توکن ثبت شده است، اما سرویس دریافت پیام هنوز راه اندازی نشده است.',
     envEnabled: envCfg.envEnabled,
     tokenConfigured: true,
     pollingActive: false,
   };
 }
 
-export function serializeBotConfigForAdmin(cfg: StoredBotRuntimeConfig) {
-  const evaluated = evaluateExpressBotState(cfg);
+export function serializeBotConfigForAdmin(
+  cfg: StoredBotRuntimeConfig,
+  encryptionSecret = '',
+) {
+  const evaluated = evaluateExpressBotState(cfg, Date.now(), encryptionSecret);
   return {
     id: cfg.id,
     platform: cfg.platform,
@@ -1654,6 +2058,11 @@ export function serializeBotConfigForAdmin(cfg: StoredBotRuntimeConfig) {
     last_message_replied_at: cfg.lastMessageRepliedAt,
     last_error_at: cfg.lastErrorAt,
     last_error_message: cfg.lastErrorMessage,
+    capabilities: BOT_CAPABILITIES_MATRIX[cfg.platform],
+    telethon:
+      cfg.platform === 'telegram_supplemental'
+        ? maskTelethonConfigForAdmin(cfg, encryptionSecret)
+        : null,
     updated_at: cfg.updatedAt,
   };
 }
@@ -2768,6 +3177,10 @@ export class ExpressBotPollingManager {
 
   syncPlatform(platform: BotPlatform): void {
     if (this.stopped) return;
+    if (platform === 'telegram_supplemental') {
+      // Telethon MTProto runs inside the isolated Python worker (telegram_supplemental_bot).
+      return;
+    }
     const cfg = this.getConfig(platform);
     const envCfg = resolvePlatformEnvConfig(platform);
     const shouldRun = Boolean((cfg.enabled || envCfg.envEnabled) && !isPlaceholderBotToken(envCfg.token));

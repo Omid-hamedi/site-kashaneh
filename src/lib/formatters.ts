@@ -265,3 +265,76 @@ export function formatFileSizeFa(bytes: number): string {
   }
   return `${formatNumberFa(Math.max(1, Math.round(bytes / 1024)))} کیلوبایت`;
 }
+
+export function getCurrentJalaliYear(): number {
+  const now = new Date();
+  const gy = now.getFullYear();
+  const gm = now.getMonth() + 1;
+  const gd = now.getDate();
+  const gdm = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  const gy2 = gm > 2 ? gy + 1 : gy;
+  let days =
+    355666 +
+    365 * gy +
+    Math.floor((gy2 + 3) / 4) -
+    Math.floor((gy2 + 99) / 100) +
+    Math.floor((gy2 + 399) / 400) +
+    gd +
+    gdm[gm - 1];
+  let jy = -1595 + 33 * Math.floor(days / 12053);
+  days %= 12053;
+  jy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    jy += Math.floor((days - 1) / 365);
+  }
+  return jy;
+}
+
+export function formatPropertyCodeSample(params: {
+  prefix: string;
+  sequenceNumber: number;
+  digitsCount: number;
+  separator?: string;
+  pattern?: string;
+  suffix?: string;
+  includeYear?: boolean;
+  categorySlug?: string;
+}): string {
+  const cleanPrefix = (params.prefix || 'OFC').trim().toUpperCase().slice(0, 12);
+  const rawSep = (params.separator ?? '-').trim();
+  const cleanSep = rawSep === '' || ['-', '_', '/', '.'].includes(rawSep) ? rawSep : '-';
+  const cleanSuffix = (params.suffix || '').trim().toUpperCase().slice(0, 12);
+  const includeYear = Boolean(params.includeYear) || (params.pattern || '').toUpperCase().includes('{YEAR}');
+  let cleanPattern = (params.pattern || '').trim().toUpperCase();
+  if (!cleanPattern) {
+    cleanPattern = includeYear ? '{PREFIX}{SEP}{YEAR}{SEP}{SEQ}' : '{PREFIX}{SEP}{SEQ}';
+    if (cleanSuffix) cleanPattern += '{SEP}{SUFFIX}';
+  }
+  if (!cleanPattern.includes('{SEQ}')) {
+    cleanPattern = `${cleanPattern}{SEP}{SEQ}`;
+  }
+  const digits = Math.max(3, Math.min(8, Math.floor(Number(params.digitsCount) || 4)));
+  const seqNum = Math.max(1, Math.floor(Number(params.sequenceNumber) || 1001));
+  const seqText = String(seqNum).padStart(digits, '0');
+  const yearText = includeYear ? String(getCurrentJalaliYear()) : '';
+  const catToken = (params.categorySlug || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+
+  let rendered = cleanPattern
+    .replaceAll('{PREFIX}', cleanPrefix)
+    .replaceAll('{SEQ}', seqText)
+    .replaceAll('{YEAR}', yearText)
+    .replaceAll('{SUFFIX}', cleanSuffix)
+    .replaceAll('{CAT}', catToken)
+    .replaceAll('{SEP}', cleanSep);
+
+  if (cleanSep) {
+    const escaped = cleanSep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    rendered = rendered.replace(new RegExp(`${escaped}{2,}`, 'g'), cleanSep);
+    rendered = rendered.replace(new RegExp(`^${escaped}+|${escaped}+$`, 'g'), '');
+  } else {
+    rendered = rendered.replace(/[-_/.]{2,}/g, '');
+  }
+  return (rendered || `${cleanPrefix}-${seqText}`).slice(0, 32);
+}
+

@@ -4,9 +4,15 @@ import { buildCanonicalUrl } from '../../lib/utils';
 interface SeoHeadProps {
   title: string;
   description: string;
+  keywords?: string[];
   canonicalPath?: string;
+  canonicalUrl?: string;
+  noIndex?: boolean;
   ogType?: 'website' | 'article';
+  ogTitle?: string;
+  ogDescription?: string;
   ogImage?: string;
+  ogSiteName?: string;
   schemaData?: Record<string, unknown> | Array<Record<string, unknown>>;
 }
 
@@ -20,30 +26,55 @@ function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
   el.setAttribute('content', content);
 }
 
+function removeMeta(attr: 'name' | 'property', key: string) {
+  const el = document.head.querySelector(`meta[${attr}="${key}"]`);
+  if (el) el.remove();
+}
+
 export function SeoHead({
   title,
   description,
+  keywords,
   canonicalPath,
+  canonicalUrl,
+  noIndex = false,
   ogType = 'website',
+  ogTitle,
+  ogDescription,
   ogImage = '/src/assets/images/hero_luxury_architecture_1796062458171.jpg',
+  ogSiteName = 'کاشانه',
   schemaData,
 }: SeoHeadProps) {
+  const keywordsJoined = keywords?.filter(Boolean).join('، ') ?? '';
+
   useEffect(() => {
     const fullTitle = title.includes('کاشانه') ? title : `${title} | کاشانه`;
+    const resolvedOgTitle = (ogTitle || fullTitle).trim();
+    const resolvedOgDesc = (ogDescription || description).trim();
     document.title = fullTitle;
 
     upsertMeta('name', 'description', description);
-    upsertMeta('property', 'og:title', fullTitle);
-    upsertMeta('property', 'og:description', description);
-    upsertMeta('property', 'og:type', ogType);
-    upsertMeta('property', 'og:site_name', 'کاشانه');
-    upsertMeta('property', 'og:image', ogImage);
-    upsertMeta('name', 'twitter:title', fullTitle);
-    upsertMeta('name', 'twitter:description', description);
+    if (keywordsJoined) {
+      upsertMeta('name', 'keywords', keywordsJoined);
+    } else {
+      removeMeta('name', 'keywords');
+    }
+    upsertMeta('name', 'robots', noIndex ? 'noindex, nofollow' : 'index, follow');
 
-    const canonicalHref = buildCanonicalUrl(
-      canonicalPath ?? (typeof window !== 'undefined' ? window.location.pathname : '/')
-    );
+    upsertMeta('property', 'og:title', resolvedOgTitle);
+    upsertMeta('property', 'og:description', resolvedOgDesc);
+    upsertMeta('property', 'og:type', ogType);
+    upsertMeta('property', 'og:site_name', ogSiteName);
+    upsertMeta('property', 'og:image', ogImage);
+    upsertMeta('name', 'twitter:title', resolvedOgTitle);
+    upsertMeta('name', 'twitter:description', resolvedOgDesc);
+
+    const canonicalHref =
+      canonicalUrl && canonicalUrl.trim()
+        ? canonicalUrl.trim()
+        : buildCanonicalUrl(
+            canonicalPath ?? (typeof window !== 'undefined' ? window.location.pathname : '/')
+          );
     upsertMeta('property', 'og:url', canonicalHref);
 
     let canonicalEl = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
@@ -67,7 +98,20 @@ export function SeoHead({
     } else if (existingScript) {
       existingScript.remove();
     }
-  }, [title, description, canonicalPath, ogType, ogImage, schemaData]);
+  }, [
+    title,
+    description,
+    keywordsJoined,
+    canonicalPath,
+    canonicalUrl,
+    noIndex,
+    ogType,
+    ogTitle,
+    ogDescription,
+    ogImage,
+    ogSiteName,
+    schemaData,
+  ]);
 
   return null;
 }

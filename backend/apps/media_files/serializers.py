@@ -11,6 +11,8 @@ class PropertyMediaSerializer(serializers.ModelSerializer):
     optimized_url = serializers.SerializerMethodField()
     thumbnail_url = serializers.SerializerMethodField()
     property_code = serializers.SerializerMethodField()
+    linked_properties = serializers.SerializerMethodField()
+    usage_count = serializers.SerializerMethodField()
 
     class Meta:
         model = PropertyMedia
@@ -19,6 +21,8 @@ class PropertyMediaSerializer(serializers.ModelSerializer):
             "scope",
             "title",
             "property_code",
+            "linked_properties",
+            "usage_count",
             "media_type",
             "mime_type",
             "file_size_bytes",
@@ -36,6 +40,24 @@ class PropertyMediaSerializer(serializers.ModelSerializer):
 
     def get_property_code(self, obj: PropertyMedia) -> str:
         return obj.property.code if obj.property_id else ""
+
+    def get_linked_properties(self, obj: PropertyMedia) -> list[dict]:
+        if not obj.property_id or not obj.property:
+            return []
+        p = obj.property
+        return [
+            {
+                "id": str(p.id),
+                "code": p.code,
+                "title": p.title,
+                "category": p.category.slug if p.category_id else "",
+                "deal_type": p.deal_type,
+                "status": p.status,
+            }
+        ]
+
+    def get_usage_count(self, obj: PropertyMedia) -> int:
+        return 1 if obj.property_id else 0
 
     def get_url(self, obj: PropertyMedia) -> str:
         return f"/api/v1/media/{obj.id}/file/?variant=original"
@@ -58,3 +80,16 @@ class MediaReorderSerializer(serializers.Serializer):
 class MediaMetadataUpdateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=180, required=False, allow_blank=True)
     alt_text = serializers.CharField(max_length=220, required=False, allow_blank=True)
+    alt = serializers.CharField(max_length=220, required=False, allow_blank=True)
+    property_code = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    propertyCode = serializers.CharField(max_length=40, required=False, allow_blank=True)
+
+
+class MediaBatchActionSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=("delete", "update_alt", "link_property"))
+    media_ids = serializers.ListField(
+        child=serializers.UUIDField(), min_length=1, max_length=100
+    )
+    alt_text = serializers.CharField(max_length=220, required=False, allow_blank=True, default="")
+    property_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
+    force_unlink = serializers.BooleanField(required=False, default=False)

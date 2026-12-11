@@ -4,7 +4,10 @@ from __future__ import annotations
 from django.urls import path
 
 from .views import (
+    AdminMediaBatchView,
+    AdminMediaDependenciesView,
     AdminMediaDetailView,
+    AdminMediaDownloadView,
     AdminMediaLibraryCollectionView,
     AdminMediaReplaceView,
     AdminMediaSetPrimaryView,
@@ -23,6 +26,11 @@ urlpatterns = [
         "admin/media/",
         AdminMediaLibraryCollectionView.as_view(),
         name="admin-media-library",
+    ),
+    path(
+        "admin/media/batch/",
+        AdminMediaBatchView.as_view(),
+        name="admin-media-batch",
     ),
     path(
         "media/upload/",
@@ -48,6 +56,16 @@ urlpatterns = [
         "admin/media/<uuid:media_id>/metadata/",
         AdminMediaDetailView.as_view(),
         name="admin-media-metadata",
+    ),
+    path(
+        "admin/media/<uuid:media_id>/dependencies/",
+        AdminMediaDependenciesView.as_view(),
+        name="admin-media-dependencies",
+    ),
+    path(
+        "admin/media/<uuid:media_id>/download/",
+        AdminMediaDownloadView.as_view(),
+        name="admin-media-download",
     ),
     path(
         "admin/media/<uuid:media_id>/set-primary/",

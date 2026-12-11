@@ -37,6 +37,22 @@ class BotPlatformConfig:
 
 
 @dataclass(frozen=True)
+class TelethonPlatformConfig:
+    enabled: bool
+    auth_mode: str
+    proxy_mode: str
+    api_id: str
+    api_hash: str
+    bot_token: str
+    session_string: str
+    phone_number: str
+    default_destination: str
+    admin_ids: tuple[str, ...]
+    token_or_secret: str
+    session_dir: str
+
+
+@dataclass(frozen=True)
 class MediaPolicyConfig:
     max_images_per_property: int
     default_max_video_size_mb: int
@@ -116,6 +132,7 @@ class CentralBackendConfig:
     sms: SmsConfig
     telegram: BotPlatformConfig
     rubika: BotPlatformConfig
+    telegram_supplemental: TelethonPlatformConfig
     bot_polling_interval_seconds: int
     bot_long_poll_timeout_seconds: int
     bot_heartbeat_ttl_seconds: int
@@ -134,6 +151,18 @@ class CentralBackendConfig:
         data["sms"]["api_key"] = mask_secret(self.sms.api_key)
         data["telegram"]["token_or_secret"] = mask_secret(self.telegram.token_or_secret)
         data["rubika"]["token_or_secret"] = mask_secret(self.rubika.token_or_secret)
+        data["telegram_supplemental"]["api_id"] = mask_secret(self.telegram_supplemental.api_id)
+        data["telegram_supplemental"]["api_hash"] = mask_secret(self.telegram_supplemental.api_hash)
+        data["telegram_supplemental"]["bot_token"] = mask_secret(self.telegram_supplemental.bot_token)
+        data["telegram_supplemental"]["session_string"] = mask_secret(
+            self.telegram_supplemental.session_string
+        )
+        data["telegram_supplemental"]["phone_number"] = mask_secret(
+            self.telegram_supplemental.phone_number
+        )
+        data["telegram_supplemental"]["token_or_secret"] = mask_secret(
+            self.telegram_supplemental.token_or_secret
+        )
         data["chatbot"]["api_key"] = mask_secret(self.chatbot.api_key)
         data["telegram_proxy"]["proxy_url"] = mask_secret(self.telegram_proxy.proxy_url)
         return data
@@ -153,6 +182,43 @@ class CentralBackendConfig:
             if is_placeholder_value(value):
                 problems.append(key)
         return problems
+
+
+def _load_telethon_platform_config() -> TelethonPlatformConfig:
+    raw_auth_mode = env_str("TELEGRAM_SUPPLEMENTAL_AUTH_MODE", "bot_token").strip().lower()
+    auth_mode = raw_auth_mode if raw_auth_mode in {"bot_token", "user_session"} else "bot_token"
+
+    raw_proxy_mode = env_str("TELEGRAM_SUPPLEMENTAL_PROXY_MODE", "central").strip().lower()
+    proxy_mode = (
+        raw_proxy_mode
+        if raw_proxy_mode in {"central", "mtproto_first", "direct"}
+        else "central"
+    )
+
+    api_id = env_str("TELEGRAM_SUPPLEMENTAL_API_ID", "").strip()
+    api_hash = env_str("TELEGRAM_SUPPLEMENTAL_API_HASH", "").strip()
+    bot_token = env_str("TELEGRAM_SUPPLEMENTAL_BOT_TOKEN", "").strip()
+    session_string = env_str("TELEGRAM_SUPPLEMENTAL_SESSION_STRING", "").strip()
+    phone_number = env_str("TELEGRAM_SUPPLEMENTAL_PHONE_NUMBER", "").strip()
+    token_or_secret = bot_token if auth_mode == "bot_token" else session_string
+
+    return TelethonPlatformConfig(
+        enabled=env_bool("TELEGRAM_SUPPLEMENTAL_ENABLED", False),
+        auth_mode=auth_mode,
+        proxy_mode=proxy_mode,
+        api_id=api_id,
+        api_hash=api_hash,
+        bot_token=bot_token,
+        session_string=session_string,
+        phone_number=phone_number,
+        default_destination=env_str("TELEGRAM_SUPPLEMENTAL_DEFAULT_CHAT_ID", "").strip(),
+        admin_ids=tuple(env_list("TELEGRAM_SUPPLEMENTAL_ADMIN_IDS", ())),
+        token_or_secret=token_or_secret,
+        session_dir=env_str(
+            "TELEGRAM_SUPPLEMENTAL_SESSION_DIR",
+            str(BACKEND_ROOT / "telethon_sessions"),
+        ).strip(),
+    )
 
 
 def load_central_config() -> CentralBackendConfig:
@@ -207,6 +273,7 @@ def load_central_config() -> CentralBackendConfig:
             default_destination=env_str("RUBIKA_DEFAULT_TARGET_ID", ""),
             admin_ids=tuple(env_list("RUBIKA_ADMIN_IDS", ())),
         ),
+        telegram_supplemental=_load_telethon_platform_config(),
         bot_polling_interval_seconds=min(30, max(1, env_int("BOT_POLLING_INTERVAL_SECONDS", 2))),
         bot_long_poll_timeout_seconds=min(50, max(5, env_int("BOT_LONG_POLL_TIMEOUT_SECONDS", 25))),
         bot_heartbeat_ttl_seconds=min(300, max(20, env_int("BOT_HEARTBEAT_TTL_SECONDS", 60))),

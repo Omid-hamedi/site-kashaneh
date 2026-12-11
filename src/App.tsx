@@ -190,6 +190,11 @@ const AdminAdTemplatesPage = lazy(() =>
     default: m.AdminAdTemplatesPage,
   }))
 );
+const AdminPanelLayoutPage = lazy(() =>
+  import('./pages/admin/AdminPanelLayoutPage').then((m) => ({
+    default: m.AdminPanelLayoutPage,
+  }))
+);
 
 function RouteLoadingFallback() {
   return (
@@ -304,6 +309,7 @@ export default function App() {
                   <Route path="/admin/visibility" element={<AdminVisibilityPage />} />
                   <Route path="/admin/ads" element={<AdminAdTemplatesPage />} />
                   <Route path="/admin/ad-templates" element={<AdminAdTemplatesPage />} />
+                  <Route path="/admin/panel-layout" element={<AdminPanelLayoutPage />} />
 
                   {/* Fallback */}
                   <Route path="*" element={<NotFoundPage />} />

@@ -308,16 +308,29 @@
 - نکته کلیدی: `DELETE` به صورت Soft-Deactivate (`is_active=false`) انجام می شود تا مقادیر ثبت شده قبلی در املاک از بین نروند.
 
 ================================================================================
-بخش ۶: سیستم کدگذاری ملک (Coding Registry)
+بخش ۶: سیستم کدگذاری ملک و قالب های آماده (Coding Registry & Templates)
 ================================================================================
 
-1) GET, POST `/api/v1/admin/coding/prefixes/` و PATCH `/api/v1/admin/coding/prefixes/<str:prefix>/`
-- دسترسی: `IsAdminOrSuperAdmin`
-- نمونه `POST`: `{"prefix": "VIP", "category_slug": "apartment", "title_fa": "آپارتمان ویژه", "digits_count": 4, "next_sequence": 1}`
+1) GET, POST `/api/v1/admin/coding/prefixes/` و PATCH, DELETE `/api/v1/admin/coding/prefixes/<str:prefix>/`
+- دسترسی: `HasAdminPermission("coding")`
+- نمونه `POST`: `{"prefix": "OFC", "category_slug": "office", "title_fa": "دفتر اداری", "digits_count": 4, "next_sequence": 1001, "separator": "-", "pattern": "{PREFIX}{SEP}{YEAR}{SEP}{SEQ}", "include_year": true}`
+- `DELETE` با بررسی وابستگی: در صورت وجود آگهی متصل، بدون `?safe_detach=true` وضعیت 409 برمی گرداند تا از حذف ناخواسته جلوگیری شود.
 
-2) GET `/api/v1/admin/coding/history/`
-- دسترسی: `IsAdminAuthenticated` | Query: `?search=APT`
-- خروجی (200): تاریخچه دائمی `PropertyCodeRegistry` (کدهای تخصیص داده شده حتی پس از حذف ملک آزاد یا بازاستفاده نمی شوند).
+2) GET `/api/v1/admin/coding/prefixes/<str:prefix>/dependencies/`
+- دسترسی: `HasAdminPermission("coding")`
+- خروجی (200): تعداد کل آگهی های مرتبط، آگهی های فعال، تعداد سوابق تاریخچه و فهرست نمونه آگهی های متصل.
+
+3) GET, POST `/api/v1/admin/coding/templates/` و PATCH, DELETE `/api/v1/admin/coding/templates/<str:template_id>/`
+- دسترسی: `HasAdminPermission("coding")`
+- مدیریت کامل قالب های آماده کدگذاری با جلوگیری از ثبت قالب های تکراری و تولید خودکار پیش نمایش.
+
+4) POST `/api/v1/admin/coding/preview/` و GET `/api/v1/admin/coding/next-code/`
+- دسترسی: `HasAdminPermission("coding")` (و برای `next-code`: `properties`)
+- تولید پیش نمایش زنده ساختار کد و پیشنهاد کد بعدی بر اساس الگوی فعال دسته.
+
+5) GET `/api/v1/admin/coding/history/`
+- دسترسی: `HasAdminPermission("coding")` | Query: `?search=APT`
+- خروجی (200): تاریخچه دائمی `PropertyCodeRegistry` (کدهای تخصیص داده شده حتی پس از حذف ملک یا حذف قانون کدگذاری آزاد یا بازاستفاده نمی شوند).
 
 ================================================================================
 بخش ۷: مدیریت رسانه و تحویل امن فایل (Media & Protected Delivery)
@@ -405,18 +418,19 @@
 - GET `/api/v1/admin/confidential-logs/` (`IsSuperAdmin` — فیلتر با `?property_code=`)
 
 ================================================================================
-بخش ۱۱: ربات های تلگرام و روبیکا (Bots & Gateway)
+بخش ۱۱: ربات های تلگرام، تلگرام مکمل (Telethon) و روبیکا (Bots & Gateway)
 ================================================================================
 
 1) GET `/api/v1/admin/bots/` (`IsAdminAuthenticated`)
-- خروجی (200): پیکربندی ربات های فعال (تلگرام و روبیکا)، وضعیت واقعی اتصال (`connected`, `connecting`, `disconnected`, `error` مبتنی بر Heartbeat سرویس Polling و نتیجه API)، دلیل وضعیت (`status_reason`)، زمان آخرین Heartbeat و آخرین اتصال موفق API، و `capabilities_matrix`.
+- خروجی (200): پیکربندی ربات های فعال (تلگرام اصلی، تلگرام مکمل مبتنی بر Telethon/MTProto و روبیکا)، وضعیت واقعی اتصال (`connected`, `connecting`, `disconnected`, `error` مبتنی بر Heartbeat سرویس Listener و نتیجه API)، دلیل وضعیت (`status_reason`)، اطلاعات ماسک شده `telethon` (بدون هیچ مقدار محرمانه خام)، زمان آخرین Heartbeat و آخرین اتصال موفق API، و `capabilities_matrix`.
 
-2) PATCH, PUT `/api/v1/admin/bots/<str:platform>/` (`IsAdminOrSuperAdmin`; `platform` در `{telegram, rubika}`)
-- ورودی: `{"enabled": true, "destination": "@channel_or_id", "auto_share_featured": false}`
+2) GET, PATCH, PUT `/api/v1/admin/bots/<str:platform>/` (`IsAdminOrSuperAdmin`; `platform` در `{telegram, telegram_supplemental, rubika}`)
+- ورودی نمونه: `{"enabled": true, "destination": "@channel_or_id", "auto_share_featured": false, "telethon": {"auth_mode": "bot_token", "proxy_mode": "central", "api_id": "...", "api_hash": "...", "bot_token": "..."}}`
+- نکته امنیتی: اعتبارنامه های `telethon` (شامل `api_id`, `api_hash`, `bot_token`, `session_string`, `phone_number`) فقط به صورت Write-Only دریافت و با رمزنگاری سروری در دیتابیس ذخیره می شوند و در پاسخ فقط فیلدهای بولین و ماسک شده بازگردانده می شوند.
 
 2-1) POST `/api/v1/admin/bots/<str:platform>/check/` (`IsAdminOrSuperAdmin`)
 - ورودی: `{}`
-- رفتار: بررسی مستقیم اتصال API پلتفرم (`getMe`)، ثبت زمان آخرین اتصال موفق یا پیام خطای ایمن شده (بدون افشای توکن)، و محاسبه وضعیت صادقانه اتصال (`connected` فقط در صورت فعال بودن سرویس Listener/Polling و معتبر بودن Heartbeat).
+- رفتار: بررسی مستقیم اتصال API پلتفرم (`getMe` یا تست MTProto Telethon)، ثبت زمان آخرین اتصال موفق یا پیام خطای ایمن شده (بدون افشای توکن/اعتبارنامه)، و محاسبه وضعیت صادقانه اتصال (`connected` فقط در صورت فعال بودن سرویس Listener/Polling و معتبر بودن Heartbeat).
 
 3) POST `/api/v1/admin/bots/<str:platform>/preview/` (`CanManageProperties`)
 - ورودی: `{"property_id": "uuid", "include_price": true}`
@@ -654,5 +668,54 @@
 7) POST `/api/v1/chatbot/ad-drafts/<uuid:draft_id>/publish/`
 - دسترسی: `HasAdminPermission.for_keys("bots")` به همراه الزامی بودن هر دو مجوز `bots` و `properties`
 - رفتار: انتشار آگهی نهایی در کانال تلگرام یا روبیکا منحصرا با تایید صریح کاربر (`confirm: true`) و ثبت کامل رویداد در تاریخچه انتشار و ممیزی قالب ها.
+
 ================================================================================
+بخش ۱۸: نقش های سفارشی RBAC، چیدمان پنل، تحلیلگر سئو و عملیات گروهی رسانه
+================================================================================
+
+1) GET, POST `/api/v1/admin/roles/`
+- دسترسی: `IsSuperAdmin` (یا مدیر دارای مجوز اکشن `assign_roles`)
+- رفتار: مشاهده فهرست نقش های سفارشی و سیستمی همراه با ماتریس دسترسی CRUD، دسترسی زیربخش ها و اکشن های مستقل، یا ساخت نقش سفارشی جدید.
+
+2) GET, PATCH, PUT, DELETE `/api/v1/admin/roles/<uuid:role_id>/`
+- دسترسی: `IsSuperAdmin`
+- رفتار: ویرایش نام، توضیحات و ماتریس دسترسی نقش یا حذف نقش های غیرسیستمی (حساب های متصل به مدیر اصلی تغییرناپذیرند).
+
+3) GET `/api/v1/admin/roles/audit/`
+- دسترسی: `IsSuperAdmin` (یا اکشن `view_audit_logs`)
+- رفتار: مشاهده تاریخچه ممیزی تغییرات نقش ها، مجوزهای فردی مدیران و تنظیمات چیدمان.
+
+4) GET, PUT, PATCH `/api/v1/admin/panel-preferences/`
+- دسترسی: `IsAdminAuthenticated`
+- رفتار: دریافت و ذخیره تنظیمات شخصی سازی چیدمان سایدبار، گروه های سفارشی، بخش های پنهان شده شخصی و کشوهای سنجاق شده به ازای هر مدیر (هرگز مجوز دسترسی اضافی اعطا نمی کند و مسیر مدیریت چیدمان قابل پنهان سازی نیست).
+
+5) POST `/api/v1/admin/panel-preferences/reset/`
+- دسترسی: `IsAdminAuthenticated`
+- رفتار: بازگردانی چیدمان، گروه ها و کشوهای سنجاق شده مدیر جاری به حالت پیش فرض بدون تاثیر بر مجوزهای RBAC.
+
+6) GET `/api/v1/admin/media/<uuid:media_id>/dependencies/`
+- دسترسی: `HasAdminPermission.for_keys("content", "properties")`
+- رفتار: بررسی املاک، اسلایدرها و بخش های وابسته به فایل رسانه پیش از حذف (محافظت یکپارچگی ارجاعات).
+
+7) GET `/api/v1/admin/media/<uuid:media_id>/download/`
+- دسترسی: `HasAdminPermission.for_keys("content", "properties")`
+- رفتار: دانلود ایمن فایل اصلی رسانه با هدر `Content-Disposition: attachment`.
+
+8) POST `/api/v1/admin/media/batch/`
+- دسترسی: `HasAdminPermission.for_keys("content", "properties")` (و برای عملیات حذف گروهی، تایید اکشن `batch_media_delete`)
+- رفتار: اجرای عملیات گروهی (`delete` با پشتیبانی `force_unlink`, `update_alt`, `link_property`) روی فهرست فایل های انتخاب شده.
+
+9) POST `/api/v1/admin/seo/analyze/`
+- دسترسی: `HasAdminPermission.for_keys("settings")`
+- رفتار: تحلیل قطعی و ۱۳ شاخصی سئو (طول عنوان و توضیحات متا، تراکم کلمه کلیدی، کیفیت اسلاگ، پوشش Alt تصاویر، بررسی تکراری بودن عنوان/توضیحات/اسلاگ در کل سایت، پیش نمایش SERP، Open Graph و JSON-LD) بدون امتیازهای ساختگی.
+
+10) POST `/api/v1/admin/seo/suggest/`
+- دسترسی: `HasAdminPermission.for_keys("settings", "properties")`
+- رفتار: تولید خودکار پیشنهاد سئو (عنوان، توضیحات متا، کلمات کلیدی و اسلاگ یکتا) بر اساس مشخصات واقعی ملک و الگوهای سئو.
+
+11) POST `/api/v1/admin/seo/bulk-alt/`
+- دسترسی: `HasAdminPermission.for_keys("settings", "content", "properties")`
+- رفتار: بروزرسانی یکجای متن جایگزین (Alt) تصاویر برای اصلاح ممیزی دسترسی پذیری و سئو.
+================================================================================
+
 

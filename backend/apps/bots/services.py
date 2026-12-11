@@ -229,7 +229,22 @@ def publish_property_to_platform(
         )
     except BotAdapterError as exc:
         now = timezone.now()
-        err_msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+        if platform == BotChannelConfig.Platform.TELEGRAM_SUPPLEMENTAL:
+            from .telethon_service import resolve_telethon_runtime_secrets, sanitize_telethon_error
+
+            telethon_sec = resolve_telethon_runtime_secrets(
+                getattr(bot_cfg, "telethon_config", None), central_platform
+            )
+            err_msg = sanitize_telethon_error(
+                str(exc),
+                api_id=telethon_sec.get("api_id", ""),
+                api_hash=telethon_sec.get("api_hash", ""),
+                bot_token=telethon_sec.get("bot_token", ""),
+                session_string=telethon_sec.get("session_string", ""),
+                phone_number=telethon_sec.get("phone_number", ""),
+            )
+        else:
+            err_msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
         job.status = PublicationJob.Status.FAILED
         job.is_active_post = False
         job.retry_count += 1
@@ -373,7 +388,6 @@ def execute_bot_menu_command(
                 "message": f"تعداد آگهی های در انتظار حذف: {pending_count}",
             }
         active_count = Property.objects.filter(status=Property.Status.ACTIVE).count()
-        token_ok = bool(central_platform and not is_placeholder_value(central_platform.token_or_secret))
         effective_ttl = max(
             central_cfg.bot_heartbeat_ttl_seconds,
             central_cfg.bot_long_poll_timeout_seconds * 2 + 15,
@@ -381,8 +395,9 @@ def execute_bot_menu_command(
         eval_info = (
             evaluate_config_model(bot_cfg, central_platform, effective_ttl)
             if bot_cfg and central_platform
-            else {"connection_status": "disconnected", "status_reason": ""}
+            else {"connection_status": "disconnected", "status_reason": "", "token_configured": False}
         )
+        token_ok = bool(eval_info.get("token_configured"))
         return {
             "authorized": True,
             "command": cmd,
@@ -393,7 +408,7 @@ def execute_bot_menu_command(
             "message": (
                 f"وضعیت سرویس ربات: {eval_info['connection_status']}\n"
                 f"تعداد املاک فعال: {active_count}\n"
-                f"تنظیم توکن: {'بله' if token_ok else 'خیر'}"
+                f"تنظیم اعتبارنامه: {'بله' if token_ok else 'خیر'}"
             ),
         }
 
@@ -607,7 +622,22 @@ def check_bot_platform_connection(*, platform: str, actor_label: str = "admin") 
             f"بررسی مستقیم API موفق بود ({bot_cfg.bot_username or platform})."
         )
     except BotAdapterError as exc:
-        error_message = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+        if platform == BotChannelConfig.Platform.TELEGRAM_SUPPLEMENTAL:
+            from .telethon_service import resolve_telethon_runtime_secrets, sanitize_telethon_error
+
+            telethon_sec = resolve_telethon_runtime_secrets(
+                getattr(bot_cfg, "telethon_config", None), central_platform
+            )
+            error_message = sanitize_telethon_error(
+                str(exc),
+                api_id=telethon_sec.get("api_id", ""),
+                api_hash=telethon_sec.get("api_hash", ""),
+                bot_token=telethon_sec.get("bot_token", ""),
+                session_string=telethon_sec.get("session_string", ""),
+                phone_number=telethon_sec.get("phone_number", ""),
+            )
+        else:
+            error_message = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
         bot_cfg.connection_status = BotChannelConfig.ConnectionStatus.ERROR
         bot_cfg.last_error_at = now
         bot_cfg.last_error_message = error_message

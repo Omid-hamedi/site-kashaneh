@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export type AdTemplateDealScope = 'all' | 'sale_only' | 'rent_only' | 'mortgage_only';
-export type AdTemplateDealType = 'all' | 'sale_presale' | 'sale' | 'presale' | 'rent_mortgage' | 'rent' | 'mortgage';
+export type AdTemplateDealType = 'all' | 'sale_presale' | 'sale' | 'presale' | 'rent_mortgage' | 'rent' | 'mortgage' | 'partnership';
 
 export interface AdTemplateFieldConfig {
   id: string;
@@ -523,6 +523,7 @@ const VALID_TEMPLATE_DEAL_TYPES = new Set<string>([
   'rent_mortgage',
   'rent',
   'mortgage',
+  'partnership',
 ]);
 
 export function ensureDefaultAdTemplates(
@@ -802,6 +803,7 @@ function dealMatchesTemplate(propDeal: string, tmplDeal: string): boolean {
   if (td === 'sale' && ['sale', 'presale'].includes(pd)) return true;
   if (td === 'rent' && pd === 'rent') return true;
   if (td === 'mortgage' && pd === 'mortgage') return true;
+  if (td === 'partnership' && pd === 'partnership') return true;
   return false;
 }
 

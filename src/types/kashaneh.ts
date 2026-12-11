@@ -116,6 +116,15 @@ export interface Property {
   isFeatured: boolean;
   viewsCount: number;
   expiresAt?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  seoKeywords?: string[];
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImageUrl?: string;
+  canonicalUrl?: string;
+  schemaType?: string;
+  noIndex?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -287,13 +296,84 @@ export interface PropertyTypePrefixConfig {
   title: string;
   digitsCount: number;
   nextSequence: number;
+  separator?: string;
+  pattern?: string;
+  suffix?: string;
+  includeYear?: boolean;
+  description?: string;
+  templateId?: string | null;
+  sampleCode?: string;
+  usageCount?: number;
   isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CodingLinkedProperty {
+  id: string;
+  code: string;
+  title: string;
+  status: string;
+  category: string;
+}
+
+export interface CodingDependencyInfo {
+  id: string;
+  prefix: string;
+  categorySlug: string;
+  title: string;
+  isActive: boolean;
+  totalPropertiesCount: number;
+  activePropertiesCount: number;
+  registryCount: number;
+  hasDependencies: boolean;
+  canDeleteDirectly: boolean;
+  linkedProperties: CodingLinkedProperty[];
+}
+
+export interface CodingTemplate {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  prefixSuggestion: string;
+  categorySlug: string;
+  titleSuggestion: string;
+  separator: string;
+  pattern: string;
+  digitsCount: number;
+  startSequence: number;
+  suffix: string;
+  includeYear: boolean;
+  isSystemDefault: boolean;
+  isActive: boolean;
+  sampleCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NextPropertyCodePreview {
+  id?: string;
+  prefix: string;
+  categorySlug: string;
+  title?: string;
+  digitsCount?: number;
+  nextSequence: number;
+  separator?: string;
+  pattern?: string;
+  suffix?: string;
+  includeYear?: boolean;
+  isActive?: boolean;
+  code: string;
+  configured: boolean;
 }
 
 export interface CodeHistoryEntry {
   id: string;
   code: string;
   prefix: PropertyPrefix;
+  sequenceNumber?: number;
+  propertyId?: string;
   propertyTitle: string;
   createdAt: string;
   createdBy: string;
@@ -322,10 +402,92 @@ export const ADMIN_PERMISSION_KEYS = [
   'chatbot',
   'requests',
   'user_logins',
+  'panel_layout',
   'settings',
 ] as const;
 
 export type AdminPermissionKey = (typeof ADMIN_PERMISSION_KEYS)[number];
+
+export const ADMIN_CRUD_ACTIONS = ['view', 'create', 'edit', 'delete'] as const;
+export type AdminCrudAction = (typeof ADMIN_CRUD_ACTIONS)[number];
+
+export const ADMIN_ACTION_KEYS = [
+  'publish_bot',
+  'export_reports',
+  'batch_media_delete',
+  'manage_seo',
+  'manage_proxies',
+  'republish_messages',
+  'assign_roles',
+  'view_audit_logs',
+] as const;
+export type AdminStandaloneActionKey = (typeof ADMIN_ACTION_KEYS)[number];
+
+export const ADMIN_ACTION_LABELS: Record<AdminStandaloneActionKey, string> = {
+  publish_bot: 'انتشار مستقیم در تلگرام و روبیکا',
+  export_reports: 'خروجی و دانلود گزارش های مدیریتی',
+  batch_media_delete: 'حذف گروهی فایل های آرشیو رسانه',
+  manage_seo: 'تغییر تنظیمات سئو و نقشه سایت',
+  manage_proxies: 'مدیریت پروکسی و ارتباطات خارجی',
+  republish_messages: 'بازانتشار اطلاعیه برای همه کاربران',
+  assign_roles: 'مشاهده و مدیریت نقش های سفارشی',
+  view_audit_logs: 'مشاهده گزارش تغییرات نقش ها',
+};
+
+export interface CrudGrantMap {
+  view: boolean;
+  create: boolean;
+  edit: boolean;
+  delete: boolean;
+}
+
+export interface GranularPermissionsPayload {
+  crud?: Partial<Record<string, Partial<CrudGrantMap>>>;
+  actions?: Partial<Record<AdminStandaloneActionKey, boolean>>;
+  subsections?: Record<string, Record<string, boolean>>;
+}
+
+export interface CustomAdminRole {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  permissions: AdminPermissionKey[];
+  crudPermissions: Record<string, CrudGrantMap>;
+  actionPermissions: Record<AdminStandaloneActionKey, boolean>;
+  subsectionPermissions: Record<string, Record<string, boolean>>;
+  isSystemDefault: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RoleAuditLogItem {
+  id: string;
+  timestamp: string;
+  actor: string;
+  action: string;
+  target: string;
+  details: string;
+}
+
+export interface PanelLayoutGroup {
+  id: string;
+  title: string;
+  collapsed?: boolean;
+}
+
+export interface AdminPanelPreferences {
+  adminId?: string;
+  pinnedDrawers: string[];
+  layoutConfig: {
+    order: string[];
+    hiddenSections: string[];
+    groups: PanelLayoutGroup[];
+    drawerGroups: Record<string, string>;
+  };
+  updatedAt?: string;
+}
 
 export interface AdminPermissionDefinition {
   key: AdminPermissionKey;
@@ -420,6 +582,12 @@ export const ADMIN_PERMISSION_DEFINITIONS: AdminPermissionDefinition[] = [
     group: 'محتوا، ربات ها و تنظیمات',
   },
   {
+    key: 'panel_layout',
+    label: 'مدیریت چیدمان و شخصی سازی پنل',
+    description: 'سنجاق کردن، تغییر ترتیب، گروه بندی و مخفی سازی شخصی بخش های مجاز در سایدبار',
+    group: 'محتوا، ربات ها و تنظیمات',
+  },
+  {
     key: 'settings',
     label: 'تنظیمات عمومی، لینک شبکه ها و لاگ ها',
     description: 'ویرایش اطلاعات دفتر، شبکه های اجتماعی فوتر، کمیسیون، اپلیکیشن و لاگ سیستم',
@@ -437,7 +605,13 @@ export interface UserAccount {
   phone: string;
   role: UserRole;
   isPrimaryAdmin?: boolean;
+  customRoleId?: string | null;
+  customRoleName?: string | null;
   permissions?: AdminPermissionKey[];
+  crudPermissions?: Record<string, CrudGrantMap>;
+  actionPermissions?: Record<AdminStandaloneActionKey, boolean>;
+  subsectionPermissions?: Record<string, Record<string, boolean>>;
+  granularPermissions?: GranularPermissionsPayload;
   isActive: boolean;
   joinedAt: string;
   lastLoginAt: string;
@@ -447,6 +621,35 @@ export interface AuthSession {
   access: string;
   refresh: string;
   user: UserAccount;
+}
+
+export interface MediaLinkedProperty {
+  id: string;
+  code: string;
+  title: string;
+  category: string;
+  dealType: string;
+  status: string;
+}
+
+export interface MediaDependencyInfo {
+  id: string;
+  title: string;
+  url: string;
+  linkedProperties: MediaLinkedProperty[];
+  cmsUsages: string[];
+  usageCount: number;
+  activeCount: number;
+  hasBlockingDependencies: boolean;
+}
+
+export interface MediaBatchActionResult {
+  action: 'delete' | 'update_alt' | 'link_property';
+  updatedCount?: number;
+  deletedCount?: number;
+  deletedIds?: string[];
+  unlinkedUrls?: string[];
+  blocking?: Array<{ id: string; title: string; activeCount: number; cmsUsages: string[] }>;
 }
 
 export interface MediaAsset {
@@ -461,8 +664,15 @@ export interface MediaAsset {
   sizeLabel: string;
   sizeBytes?: number;
   scope?: 'library' | 'property' | 'cms' | 'brand_logo' | 'request';
+  linkedProperties?: MediaLinkedProperty[];
+  cmsUsages?: string[];
+  usageCount?: number;
   uploadedAt: string;
 }
+
+export type BotPlatform = 'telegram' | 'rubika' | 'telegram_supplemental';
+export type TelethonAuthMode = 'bot_token' | 'user_session';
+export type TelethonProxyMode = 'central' | 'mtproto_first' | 'direct';
 
 export interface BotCommandConfig {
   id: string;
@@ -471,9 +681,56 @@ export interface BotCommandConfig {
   enabled: boolean;
 }
 
+export interface TelethonChannelConfig {
+  runtimeEngine: 'telethon_mtproto' | string;
+  authMode: TelethonAuthMode;
+  proxyMode: TelethonProxyMode;
+  credentialSource: 'panel' | 'env' | 'none' | string;
+  credentialsReady: boolean;
+  hasApiId: boolean;
+  apiIdMasked: string;
+  hasApiHash: boolean;
+  apiHashMasked: string;
+  hasBotToken: boolean;
+  botTokenMasked: string;
+  hasSessionString: boolean;
+  sessionStringMasked: string;
+  hasPhoneNumber: boolean;
+  phoneNumberMasked: string;
+  sessionName: string;
+  deviceModel: string;
+  systemVersion: string;
+  appVersion: string;
+  useLargeMediaUpload: boolean;
+  autoReconnect: boolean;
+  floodSleepThreshold: number;
+  lastDcId: number | null;
+}
+
+export interface TelethonWritePayload {
+  authMode?: TelethonAuthMode;
+  proxyMode?: TelethonProxyMode;
+  apiId?: string;
+  apiHash?: string;
+  botToken?: string;
+  sessionString?: string;
+  phoneNumber?: string;
+  sessionName?: string;
+  deviceModel?: string;
+  systemVersion?: string;
+  appVersion?: string;
+  useLargeMediaUpload?: boolean;
+  autoReconnect?: boolean;
+  floodSleepThreshold?: number;
+  clearAllCredentials?: boolean;
+  clearBotToken?: boolean;
+  clearSessionString?: boolean;
+  clearPhoneNumber?: boolean;
+}
+
 export interface SocialChannelConfig {
   id: string;
-  platform: 'telegram' | 'rubika';
+  platform: BotPlatform;
   name: string;
   enabled: boolean;
   envEnabled?: boolean;
@@ -497,10 +754,19 @@ export interface SocialChannelConfig {
   lastPublishedAt: string;
   status: 'active' | 'paused' | 'error';
   lastReport: string;
+  capabilities?: {
+    platform: BotPlatform;
+    libraryName: string;
+    supportsPublish: boolean;
+    supportsEdit: boolean;
+    supportsRemoteDelete: boolean;
+    supportsReadOnlyCommands: boolean;
+  };
+  telethon?: TelethonChannelConfig | null;
 }
 
 export interface BotConnectionCheckResult {
-  platform: 'telegram' | 'rubika';
+  platform: BotPlatform;
   apiReachable: boolean;
   listenerActive: boolean;
   connectionStatus: SocialChannelConfig['connectionStatus'];
@@ -515,7 +781,7 @@ export interface BotConnectionCheckResult {
 export interface PublicationHistoryItem {
   id: string;
   propertyId: string;
-  platform: 'telegram' | 'rubika';
+  platform: BotPlatform;
   propertyCode: string;
   propertyTitle: string;
   destination: string;
@@ -578,14 +844,61 @@ export interface SeoSettings {
   siteTitleTemplate: string;
   defaultTitle: string;
   defaultDescription: string;
+  defaultKeywords?: string[];
   ogSiteName: string;
+  defaultOgTitle?: string;
+  defaultOgDescription?: string;
   ogDefaultImage: string;
+  propertyTitlePattern?: string;
+  propertyDescriptionPattern?: string;
+  defaultSchemaType?: string;
   enableSchemaMarkup: boolean;
   enableCanonicalUrls: boolean;
   autoGenerateSitemap: boolean;
   robotsTxt: string;
   lastSitemapGeneratedAt: string;
   indexedUrlsCount: number;
+}
+
+export interface SeoAnalysisCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  points: number;
+  max_points: number;
+  suggestion: string;
+}
+
+export interface SeoDuplicateIssue {
+  field: string;
+  code: string;
+  matchTitle: string;
+  message: string;
+}
+
+export interface SeoAnalysisResult {
+  score: number;
+  grade: 'excellent' | 'good' | 'needs_work' | string;
+  titleLength: number;
+  descriptionLength: number;
+  wordCount: number;
+  keywordCount: number;
+  primaryKeywordDensity: number;
+  imagesTotal: number;
+  imagesWithAlt: number;
+  duplicateIssues: SeoDuplicateIssue[];
+  checks: SeoAnalysisCheck[];
+  canonicalEffective: string;
+}
+
+export interface SeoSuggestionResult {
+  seoTitle: string;
+  seoDescription: string;
+  seoKeywords: string[];
+  slug: string;
+  ogTitle: string;
+  ogDescription: string;
+  schemaType: string;
 }
 
 export interface SystemLog {
@@ -1152,7 +1465,8 @@ export type AdTemplateDealType =
   | 'presale'
   | 'rent_mortgage'
   | 'rent'
-  | 'mortgage';
+  | 'mortgage'
+  | 'partnership';
 
 export interface AdTemplateFieldConfig {
   id: string;
@@ -1264,7 +1578,7 @@ export interface ChatbotAdDraft {
 }
 
 export interface BotPreviewResult {
-  platform: 'telegram' | 'rubika';
+  platform: BotPlatform;
   destination: string;
   caption: string;
   templateId: string;

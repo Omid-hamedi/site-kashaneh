@@ -284,12 +284,15 @@ def seed_all_base_data() -> dict[str, int]:
             },
         )
 
+        from apps.bots.models import TelethonAccountConfig
+
         bot_specs = (
             ("telegram", "ربات تلگرام کاشانه"),
             ("rubika", "ربات روبیکا کاشانه"),
+            ("telegram_supplemental", "ربات تلگرام مکمل (Telethon)"),
         )
         for platform, display_name in bot_specs:
-            _, b_created = BotChannelConfig.objects.get_or_create(
+            bot_obj, b_created = BotChannelConfig.objects.get_or_create(
                 platform=platform,
                 defaults={
                     "name": display_name,
@@ -299,6 +302,8 @@ def seed_all_base_data() -> dict[str, int]:
                     "last_report": "در انتظار تنظیم توکن و راه اندازی سرویس دریافت پیام.",
                 },
             )
+            if platform == "telegram_supplemental":
+                TelethonAccountConfig.objects.get_or_create(channel=bot_obj)
             if b_created:
                 summary["bots"] += 1
 

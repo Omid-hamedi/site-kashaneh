@@ -25,7 +25,9 @@ import {
   executeExpressTelegramCall,
   isPlaceholderBotToken,
   resolvePlatformEnvConfig,
+  resolveTelethonRuntimeSecrets,
   sanitizeBotTokenError,
+  sanitizeTelethonError,
   sendRubikaReplyWithButtons,
   telegramHttpJsonRequest,
 } from './server-bots.ts';
@@ -239,11 +241,11 @@ export const GEMINI_CHATBOT_AD_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'publish_ad_draft_to_bot',
-    description: 'انتشار پیش نویس آگهی در تلگرام یا روبیکا فقط در صورت درخواست و تایید صریح مدیر دارای مجوز',
+    description: 'انتشار پیش نویس آگهی در تلگرام، تلگرام مکمل (Telethon) یا روبیکا فقط در صورت درخواست و تایید صریح مدیر دارای مجوز',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        platform: { type: Type.STRING, description: 'telegram یا rubika' },
+        platform: { type: Type.STRING, description: 'telegram، telegram_supplemental یا rubika' },
         draft_id: { type: Type.STRING, description: 'شناسه پیش نویس آگهی' },
         confirm: { type: Type.BOOLEAN, description: 'باید حتما true باشد و کاربر صراحتا تایید کرده باشد' },
       },
@@ -275,10 +277,25 @@ function hasExplicitPublishIntentInMessage(messageText: string, platform: string
   if (platform === 'telegram') {
     return clean.includes('تلگرام') || clean.includes('telegram') || clean.includes('کانال');
   }
+  if (platform === 'telegram_supplemental') {
+    return (
+      clean.includes('تلگرام مکمل') ||
+      clean.includes('telethon') ||
+      clean.includes('مکمل') ||
+      clean.includes('تلگرام') ||
+      clean.includes('کانال')
+    );
+  }
   if (platform === 'rubika') {
     return clean.includes('روبیکا') || clean.includes('rubika') || clean.includes('کانال');
   }
   return false;
+}
+
+function platformFaLabel(platform: BotPlatform): string {
+  if (platform === 'telegram') return 'تلگرام';
+  if (platform === 'telegram_supplemental') return 'تلگرام مکمل (Telethon)';
+  return 'روبیکا';
 }
 
 export async function dispatchExpressBotTextPost(params: {
@@ -297,15 +314,53 @@ export async function dispatchExpressBotTextPost(params: {
 
   const cfg = store.botRuntime[platform];
   const envCfg = resolvePlatformEnvConfig(platform);
+  const telethonSecrets =
+    platform === 'telegram_supplemental'
+      ? resolveTelethonRuntimeSecrets(cfg, proxyAccessor.getEncryptionSecret())
+      : null;
   const destination = (destinationOverride || cfg.destination || envCfg.defaultDestination || '').trim();
   if (!destination) {
     return {
       ok: false,
       status: 400,
-      detail: `مقصد انتشار برای ربات ${platform === 'telegram' ? 'تلگرام' : 'روبیکا'} تنظیم نشده است.`,
+      detail: `مقصد انتشار برای ربات ${platformFaLabel(platform)} تنظیم نشده است.`,
     };
   }
-  if (isPlaceholderBotToken(envCfg.token)) {
+
+  if (platform === 'telegram_supplemental') {
+    if (!telethonSecrets?.credentialsReady) {
+      const job: StoredPublicationJob = {
+        id: `job-${crypto.randomUUID().slice(0, 8)}`,
+        propertyId: propertyId || '',
+        platform,
+        propertyCode: propertyCode || '-',
+        propertyTitle: propertyTitle || 'آگهی تولید شده',
+        destination,
+        status: 'failed',
+        message: 'اطلاعات احراز هویت Telethon (API ID / API Hash و توکن یا Session) تکمیل نشده است.',
+        timestamp: new Date().toISOString(),
+      };
+      store.botPublicationJobs.unshift(job);
+      if (store.botPublicationJobs.length > 150) store.botPublicationJobs.length = 150;
+      return { ok: false, status: 400, detail: job.message, job };
+    }
+    if (telethonSecrets.authMode === 'user_session' || isPlaceholderBotToken(telethonSecrets.botToken)) {
+      const job: StoredPublicationJob = {
+        id: `job-${crypto.randomUUID().slice(0, 8)}`,
+        propertyId: propertyId || '',
+        platform,
+        propertyCode: propertyCode || '-',
+        propertyTitle: propertyTitle || 'آگهی در صف تلگرام مکمل',
+        destination,
+        status: 'queued',
+        message: 'در حالت Session کاربری، انتشار از طریق سرویس مستقل Python Telethon MTProto انجام می شود.',
+        timestamp: new Date().toISOString(),
+      };
+      store.botPublicationJobs.unshift(job);
+      if (store.botPublicationJobs.length > 150) store.botPublicationJobs.length = 150;
+      return { ok: true, externalMessageId: '', destination, job };
+    }
+  } else if (isPlaceholderBotToken(envCfg.token)) {
     const job: StoredPublicationJob = {
       id: `job-${crypto.randomUUID().slice(0, 8)}`,
       propertyId: propertyId || '',
@@ -334,6 +389,26 @@ export async function dispatchExpressBotTextPost(params: {
         fn: (proxyUrl) =>
           telegramHttpJsonRequest<{ ok?: boolean; result?: { message_id?: number } }>({
             path: `/bot${envCfg.token}/sendMessage`,
+            method: 'POST',
+            body: {
+              chat_id: destination,
+              text: caption,
+              disable_web_page_preview: true,
+            },
+            proxyUrl,
+            signal: ctrl.signal,
+          }),
+      });
+      externalId = resp?.data?.result?.message_id ? String(resp.data.result.message_id) : '';
+    } else if (platform === 'telegram_supplemental') {
+      const botToken = telethonSecrets!.botToken;
+      const resp = await executeExpressTelegramCall({
+        operationName: 'publish_ad_telethon_bot_token',
+        idempotent: false,
+        accessor: proxyAccessor,
+        fn: (proxyUrl) =>
+          telegramHttpJsonRequest<{ ok?: boolean; result?: { message_id?: number } }>({
+            path: `/bot${botToken}/sendMessage`,
             method: 'POST',
             body: {
               chat_id: destination,
@@ -379,7 +454,17 @@ export async function dispatchExpressBotTextPost(params: {
     if (store.botPublicationJobs.length > 150) store.botPublicationJobs.length = 150;
     return { ok: true, externalMessageId: externalId, destination, job };
   } catch (err) {
-    const safeErr = sanitizeBotTokenError(err instanceof Error ? err.message : String(err), envCfg.token);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeErr =
+      platform === 'telegram_supplemental' && telethonSecrets
+        ? sanitizeTelethonError(rawMsg, {
+            apiId: telethonSecrets.apiId,
+            apiHash: telethonSecrets.apiHash,
+            botToken: telethonSecrets.botToken,
+            sessionString: telethonSecrets.sessionString,
+            phoneNumber: telethonSecrets.phoneNumber,
+          })
+        : sanitizeBotTokenError(rawMsg, envCfg.token);
     const job: StoredPublicationJob = {
       id: `job-${crypto.randomUUID().slice(0, 8)}`,
       propertyId: propertyId || '',
@@ -850,8 +935,8 @@ export async function executeChatbotAdToolCall(params: {
       };
     }
     const platform = String(args.platform ?? '').trim().toLowerCase();
-    if (platform !== 'telegram' && platform !== 'rubika') {
-      return { result: { ok: false, detail: 'پلتفرم باید telegram یا rubika باشد.' } };
+    if (platform !== 'telegram' && platform !== 'telegram_supplemental' && platform !== 'rubika') {
+      return { result: { ok: false, detail: 'پلتفرم باید telegram، telegram_supplemental یا rubika باشد.' } };
     }
     if (args.confirm !== true || !hasExplicitPublishIntentInMessage(latestUserMessage, platform)) {
       return {

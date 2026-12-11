@@ -1,11 +1,24 @@
-"""DRF serializers enforcing strict field rules (exact 4-field registration, no mass assignment)."""
+"""DRF serializers enforcing strict field rules, custom roles, granular RBAC, and panel layout preferences."""
 from __future__ import annotations
 
 from rest_framework import serializers
 
 from .crypto import normalize_general_phone
-from .models import ADMIN_PERMISSION_KEYS, AdminUser, AuthSession, CustomerUser, UserLoginEvent
-from .permissions import normalize_admin_permissions
+from .models import (
+    ADMIN_PERMISSION_KEYS,
+    AdminPanelPreference,
+    AdminRole,
+    AdminUser,
+    AuthSession,
+    CustomerUser,
+    UserLoginEvent,
+)
+from .permissions import (
+    normalize_admin_permissions,
+    resolve_effective_actions,
+    resolve_effective_crud_matrix,
+    resolve_effective_subsections,
+)
 
 ALLOWED_REGISTER_FIELDS = frozenset({"first_name", "last_name", "phone", "password"})
 
@@ -84,12 +97,76 @@ class AdminTOTPDisableSerializer(serializers.Serializer):
     code = serializers.CharField(min_length=6, max_length=6, trim_whitespace=True)
 
 
+class AdminRoleSerializer(serializers.ModelSerializer):
+    members_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AdminRole
+        fields = (
+            "id",
+            "slug",
+            "name",
+            "description",
+            "is_system",
+            "drawer_permissions",
+            "crud_permissions",
+            "action_permissions",
+            "subsection_permissions",
+            "members_count",
+            "created_at",
+            "updated_at",
+        )
+
+    def get_members_count(self, obj: AdminRole) -> int:
+        annotated = getattr(obj, "members_count_val", None)
+        if annotated is not None:
+            return int(annotated)
+        return obj.admin_users.count()
+
+
+class AdminRoleWriteSerializer(serializers.Serializer):
+    slug = serializers.SlugField(max_length=64, required=False, allow_blank=True)
+    name = serializers.CharField(max_length=120, trim_whitespace=True)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    drawer_permissions = serializers.ListField(
+        child=serializers.ChoiceField(choices=ADMIN_PERMISSION_KEYS),
+        required=False,
+        default=list,
+    )
+    crud_permissions = serializers.DictField(required=False, default=dict)
+    action_permissions = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        required=False,
+        default=list,
+    )
+    subsection_permissions = serializers.DictField(required=False, default=dict)
+
+
+class AdminPanelPreferenceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AdminPanelPreference
+        fields = (
+            "pinned_sections",
+            "layout_config",
+            "updated_at",
+        )
+
+
+class AdminPanelPreferenceWriteSerializer(serializers.Serializer):
+    pinned_sections = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        required=False,
+    )
+    layout_config = serializers.DictField(required=False)
+
+
 class AdminUserWriteSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=64, trim_whitespace=True)
     first_name = serializers.CharField(max_length=80, trim_whitespace=True)
     last_name = serializers.CharField(max_length=80, trim_whitespace=True)
     phone = serializers.CharField(max_length=15, required=False, allow_blank=True, default="")
     role = serializers.ChoiceField(choices=AdminUser.Role.choices, default=AdminUser.Role.EDITOR)
+    custom_role_id = serializers.UUIDField(required=False, allow_null=True)
     password = serializers.CharField(min_length=8, max_length=128, required=False, write_only=True)
     is_active = serializers.BooleanField(default=True)
     permissions = serializers.ListField(
@@ -97,6 +174,7 @@ class AdminUserWriteSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+    granular_permissions = serializers.DictField(required=False, default=dict)
 
     def validate_phone(self, value: str) -> str:
         try:
@@ -132,6 +210,11 @@ class AdminUserPublicSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(read_only=True)
     is_primary_admin = serializers.BooleanField(read_only=True)
     permissions = serializers.SerializerMethodField()
+    custom_role_id = serializers.SerializerMethodField()
+    custom_role_name = serializers.SerializerMethodField()
+    crud_permissions = serializers.SerializerMethodField()
+    action_permissions = serializers.SerializerMethodField()
+    subsection_permissions = serializers.SerializerMethodField()
     totp_enabled = serializers.SerializerMethodField()
 
     class Meta:
@@ -145,7 +228,13 @@ class AdminUserPublicSerializer(serializers.ModelSerializer):
             "phone",
             "role",
             "is_primary_admin",
+            "custom_role_id",
+            "custom_role_name",
             "permissions",
+            "crud_permissions",
+            "action_permissions",
+            "subsection_permissions",
+            "granular_permissions",
             "is_active",
             "totp_enabled",
             "created_at",
@@ -154,6 +243,21 @@ class AdminUserPublicSerializer(serializers.ModelSerializer):
 
     def get_permissions(self, obj: AdminUser) -> list[str]:
         return normalize_admin_permissions(obj)
+
+    def get_custom_role_id(self, obj: AdminUser) -> str | None:
+        return str(obj.custom_role_id) if obj.custom_role_id else None
+
+    def get_custom_role_name(self, obj: AdminUser) -> str | None:
+        return obj.custom_role.name if obj.custom_role_id and obj.custom_role else None
+
+    def get_crud_permissions(self, obj: AdminUser) -> dict[str, dict[str, bool]]:
+        return resolve_effective_crud_matrix(obj)
+
+    def get_action_permissions(self, obj: AdminUser) -> list[str]:
+        return resolve_effective_actions(obj)
+
+    def get_subsection_permissions(self, obj: AdminUser) -> dict[str, list[str]]:
+        return resolve_effective_subsections(obj)
 
     def get_totp_enabled(self, obj: AdminUser) -> bool:
         totp = getattr(obj, "totp_config", None)

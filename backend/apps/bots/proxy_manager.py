@@ -48,6 +48,7 @@ _FORBIDDEN_SERVICE_NAMES = frozenset(
         "celery_worker",
         "celery_beat",
         "telegram_bot",
+        "telegram_supplemental_bot",
         "rubika_bot",
         "metadata",
         "metadata.google.internal",
@@ -60,11 +61,12 @@ _CREDENTIAL_URL_RE = re.compile(r"(https?|socks5h?|socks4a?)://[^:@/\s]+:[^@/\s]
 MTPROTO_COMPATIBILITY_INFO: dict[str, Any] = {
     "protocol": "mtproto",
     "supported": False,
+    "telethon_supported": True,
     "label": "MTProto",
     "reason": (
-        "سرویس ربات تلگرام از ارتباط HTTPS به Bot API (api.telegram.org) و کتابخانه pyTelegramBotAPI استفاده می کند. "
-        "پروکسی MTProto تنها با پروتکل باینری کلاینت MTProto سازگار است و از ترافیک HTTP/HTTPS Bot API پشتیبانی نمی کند؛ "
-        "بنابراین برای ارتباط پایدار ربات، پروتکل های SOCKS5 و HTTP/HTTPS پیاده سازی شده اند."
+        "سرویس ربات اصلی تلگرام از ارتباط HTTPS به Bot API و کتابخانه pyTelegramBotAPI استفاده می کند و با پروکسی MTProto سازگار نیست؛ "
+        "بنابراین برای ربات اصلی تنها پروتکل های SOCKS5 و HTTP/HTTPS مجاز هستند. "
+        "توجه: ربات جدید «تلگرام مکمل (Telethon)» به صورت کامل از پروکسی MTProto نیز پشتیبانی می کند."
     ),
 }
 

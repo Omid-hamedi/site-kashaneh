@@ -47,7 +47,10 @@ from .messages_visibility_views import (
 from .settings_views import (
     AdminCentralConfigMaskedView,
     AdminCommissionConfigView,
+    AdminSeoAnalyzeView,
+    AdminSeoBulkAltView,
     AdminSeoSettingsView,
+    AdminSeoSuggestView,
     AdminSiteSettingsView,
     PublicCommissionCalculateView,
     PublicCommissionConfigView,
@@ -102,6 +105,9 @@ urlpatterns = [
     ),
     path("admin/settings/site/", AdminSiteSettingsView.as_view(), name="admin-settings-site"),
     path("admin/settings/seo/", AdminSeoSettingsView.as_view(), name="admin-settings-seo"),
+    path("admin/seo/analyze/", AdminSeoAnalyzeView.as_view(), name="admin-seo-analyze"),
+    path("admin/seo/suggest/", AdminSeoSuggestView.as_view(), name="admin-seo-suggest"),
+    path("admin/seo/bulk-alt/", AdminSeoBulkAltView.as_view(), name="admin-seo-bulk-alt"),
     path(
         "admin/settings/central/",
         AdminCentralConfigMaskedView.as_view(),

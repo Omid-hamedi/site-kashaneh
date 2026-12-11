@@ -11,6 +11,7 @@ class BotChannelConfig(UUIDTimeStampedModel):
     class Platform(models.TextChoices):
         TELEGRAM = "telegram", "تلگرام"
         RUBIKA = "rubika", "روبیکا"
+        TELEGRAM_SUPPLEMENTAL = "telegram_supplemental", "تلگرام مکمل (Telethon)"
 
     class ConnectionStatus(models.TextChoices):
         CONNECTED = "connected", "متصل"
@@ -19,7 +20,7 @@ class BotChannelConfig(UUIDTimeStampedModel):
         ERROR = "error", "خطا"
         PENDING_CONFIG = "pending_config", "در انتظار پیکربندی"
 
-    platform = models.CharField(max_length=16, choices=Platform.choices, unique=True)
+    platform = models.CharField(max_length=32, choices=Platform.choices, unique=True)
     name = models.CharField(max_length=80)
     enabled = models.BooleanField(default=False)
     connection_status = models.CharField(
@@ -49,6 +50,47 @@ class BotChannelConfig(UUIDTimeStampedModel):
         db_table = "kashaneh_bot_channel_configs"
 
 
+class TelethonAccountConfig(UUIDTimeStampedModel):
+    """Encrypted, isolated Telethon (MTProto) credentials and runtime policy for supplemental Telegram bot."""
+
+    class AuthMode(models.TextChoices):
+        BOT_TOKEN = "bot_token", "ربات Telethon (Bot Token)"
+        USER_SESSION = "user_session", "نشست کاربری (StringSession)"
+
+    class ProxyMode(models.TextChoices):
+        CENTRAL = "central", "استفاده از پروکسی مرکزی"
+        MTPROTO_FIRST = "mtproto_first", "اولویت MTProto و سپس پروکسی مرکزی"
+        DIRECT = "direct", "اتصال مستقیم بدون پروکسی"
+
+    channel = models.OneToOneField(
+        BotChannelConfig,
+        on_delete=models.CASCADE,
+        related_name="telethon_config",
+    )
+    auth_mode = models.CharField(
+        max_length=24, choices=AuthMode.choices, default=AuthMode.BOT_TOKEN
+    )
+    proxy_mode = models.CharField(
+        max_length=24, choices=ProxyMode.choices, default=ProxyMode.CENTRAL
+    )
+    api_id_encrypted = models.TextField(blank=True)
+    api_hash_encrypted = models.TextField(blank=True)
+    session_string_encrypted = models.TextField(blank=True)
+    bot_token_encrypted = models.TextField(blank=True)
+    phone_number_encrypted = models.TextField(blank=True)
+    session_name = models.CharField(max_length=120, default="kashaneh_telegram_supplemental")
+    device_model = models.CharField(max_length=80, default="Kashaneh MTProto Server")
+    system_version = models.CharField(max_length=80, default="Linux")
+    app_version = models.CharField(max_length=40, default="7.0.0")
+    use_large_media_upload = models.BooleanField(default=True)
+    auto_reconnect = models.BooleanField(default=True)
+    flood_sleep_threshold = models.PositiveSmallIntegerField(default=60)
+    last_dc_id = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_telethon_account_configs"
+
+
 class PublicationJob(UUIDTimeStampedModel):
     class Status(models.TextChoices):
         QUEUED = "queued", "در صف ارسال"
@@ -68,7 +110,7 @@ class PublicationJob(UUIDTimeStampedModel):
     )
     property_code_snapshot = models.CharField(max_length=32, db_index=True)
     property_title_snapshot = models.CharField(max_length=220)
-    platform = models.CharField(max_length=16, choices=BotChannelConfig.Platform.choices)
+    platform = models.CharField(max_length=32, choices=BotChannelConfig.Platform.choices)
     destination = models.CharField(max_length=160)
     external_message_id = models.CharField(max_length=160, blank=True)
     status = models.CharField(
@@ -95,6 +137,7 @@ class ExternalServiceProfile(UUIDTimeStampedModel):
 
     class ServiceKey(models.TextChoices):
         TELEGRAM = "telegram", "تلگرام (Bot API)"
+        TELEGRAM_SUPPLEMENTAL = "telegram_supplemental", "تلگرام مکمل (Telethon MTProto)"
         AI_PROVIDERS = "ai_providers", "ارائه دهندگان هوش مصنوعی"
         NESHAN = "neshan", "سرویس نقشه نشان"
         OTHER_MESSENGERS = "other_messengers", "سایر پیام رسان ها"
@@ -134,7 +177,7 @@ class TelegramProxyEndpoint(UUIDTimeStampedModel):
         SOCKS5H = "socks5h", "SOCKS5 (DNS از طریق پروکسی)"
         HTTP = "http", "HTTP Proxy"
         HTTPS = "https", "HTTPS Proxy"
-        MTPROTO = "mtproto", "MTProto (کلاینت تلگرام - عدم پشتیبانی Bot API)"
+        MTPROTO = "mtproto", "MTProto (قابل استفاده در تلگرام مکمل Telethon)"
 
     class HealthStatus(models.TextChoices):
         UNKNOWN = "unknown", "بررسی نشده"

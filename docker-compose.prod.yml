@@ -60,8 +60,8 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
       USE_X_ACCEL_REDIRECT: "true"
-      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
-      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     depends_on:
       db:
         condition: service_healthy
@@ -98,8 +98,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
-      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
-      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: celery -A config worker -l info --concurrency=2
     depends_on:
       db:
@@ -134,8 +134,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
-      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
-      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     depends_on:
       db:
@@ -162,8 +162,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
-      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
-      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
     command: python manage.py run_telegram_bot
     depends_on:
       db:
@@ -171,6 +171,37 @@ services:
       redis:
         condition: service_healthy
     volumes:
+      - logs_data:/app/logs
+    networks:
+      - kashaneh_internal
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  telegram_supplemental_bot:
+    image: kashaneh-backend:${KASHANEH_RELEASE_TAG:-1.0.0}
+    container_name: kashaneh_prod_telegram_supplemental_bot
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DJANGO_ENV: production
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DJANGO_DEBUG: "false"
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,api.neshan.org
+    command: python manage.py run_telegram_supplemental_bot
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - media_data:/app/media
+      - private_media_data:/app/private_media
+      - telethon_session_data:/app/telethon_sessions
       - logs_data:/app/logs
     networks:
       - kashaneh_internal
@@ -291,5 +322,6 @@ volumes:
   private_media_data:
   static_data:
   logs_data:
+  telethon_session_data:
   certbot_www:
   certbot_conf:

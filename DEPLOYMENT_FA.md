@@ -200,7 +200,8 @@ docker compose --env-file backend/.env -f docker-compose.prod.yml ps
 | نام متغیر | کاربرد | وضعیت | محل دریافت / روش تولید |
 | :--- | :--- | :--- | :--- |
 | `BOTS_INTERNAL_SECRET` | کلید داخلی درگاه ربات | اجباری | کلید تصادفی قوی روی سرور |
-| `TELEGRAM_BOT_ENABLED` و `TELEGRAM_BOT_TOKEN` و `TELEGRAM_DEFAULT_CHAT_ID` | انتشار در تلگرام | اختیاری (فعال با توکن واقعی) | `@BotFather` و شناسه کانال مالک |
+| `TELEGRAM_BOT_ENABLED` و `TELEGRAM_BOT_TOKEN` و `TELEGRAM_DEFAULT_CHAT_ID` | ربات اصلی تلگرام (Bot API) | اختیاری (فعال با توکن واقعی) | `@BotFather` و شناسه کانال مالک |
+| `TELEGRAM_SUPPLEMENTAL_*` | ربات تلگرام مکمل (Telethon / MTProto) | اختیاری | `my.telegram.org` (`API_ID`/`API_HASH`) + توکن یا StringSession |
 | `RUBIKA_BOT_ENABLED` و `RUBIKA_BOT_TOKEN` و `RUBIKA_DEFAULT_TARGET_ID` | انتشار در روبیکا | اختیاری (فعال با توکن واقعی) | پنل ربات روبیکای مالک |
 | `BACKUP_DIR` | مسیر ذخیره بکاپ های سرور | اجباری | پیش فرض `/var/backups/kashaneh` |
 | `BACKUP_ENCRYPTION_KEY` | کلید رمزنگاری AES-256-CBC بکاپ | اجباری | کلید مستقل حداقل ۱۶ کاراکتری قوی |
@@ -287,11 +288,12 @@ docker compose --env-file backend/.env -f docker-compose.prod.yml logs --tail=50
 
 ---
 
-## ۹. راه اندازی ربات های تلگرام و روبیکا
+## ۹. راه اندازی ربات های تلگرام، تلگرام مکمل (Telethon) و روبیکا
 
-سرویس ربات ها به صورت آداپتور درون `web` و `celery_worker` اجرا می شود و برای فعال شدن به توکن و شناسه مقصد واقعی مالک نیاز دارد:
-1. **تلگرام**: دریافت توکن از `@BotFather`، عضوکردن ربات به عنوان ادمین کانال و ثبت `TELEGRAM_BOT_ENABLED=true`، `TELEGRAM_BOT_TOKEN` و `TELEGRAM_DEFAULT_CHAT_ID`. در تلگرام ارسال، ویرایش کپشن/متن و حذف پیام در محدوده قوانین تلگرام پشتیبانی می شود.
-2. **روبیکا**: دریافت توکن ربات و شناسه کانال/گروه (`RUBIKA_BOT_ENABLED=true`). مطابق مستندات آداپتور `rubiko`، قابلیت حذف/ویرایش به سطح دسترسی مدیر کانال و نسخه API روبیکا وابسته است.
+سرویس ربات ها در کنار یکدیگر و به صورت ایزوله اجرا می شوند و برای فعال شدن به اعتبارنامه واقعی مالک نیاز دارند:
+1. **تلگرام اصلی (`telegram_bot`)**: دریافت توکن از `@BotFather`، عضوکردن ربات به عنوان ادمین کانال و ثبت `TELEGRAM_BOT_ENABLED=true`، `TELEGRAM_BOT_TOKEN` و `TELEGRAM_DEFAULT_CHAT_ID`. در تلگرام ارسال، ویرایش کپشن/متن و حذف پیام پشتیبانی می شود.
+2. **تلگرام مکمل (`telegram_supplemental_bot` - مبتنی بر Telethon / MTProto)**: دریافت `API_ID` و `API_HASH` از `my.telegram.org` به همراه `BOT_TOKEN` یا `STRING_SESSION` و ثبت در `backend/.env` یا بخش رمزنگاری شده پنل مدیریت. این کانتینر با حجم مجزای `telethon_session_data` در کنار ربات اصلی اجرا شده و از پروکسی های MTProto و SOCKS5/HTTP نیز پشتیبانی می کند.
+3. **روبیکا (`rubika_bot`)**: دریافت توکن ربات و شناسه کانال/گروه (`RUBIKA_BOT_ENABLED=true`). مطابق مستندات آداپتور `rubiko`، قابلیت حذف/ویرایش به سطح دسترسی مدیر کانال و نسخه API روبیکا وابسته است.
 
 ---
 

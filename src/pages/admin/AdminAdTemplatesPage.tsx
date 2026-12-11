@@ -1,17 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
   Copy,
   Eye,
+  Filter,
   History,
   Plus,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
@@ -55,7 +59,17 @@ const DEAL_TYPE_OPTIONS: Array<{ value: AdTemplateDealType; label: string }> = [
   { value: 'rent_mortgage', label: 'رهن و اجاره' },
   { value: 'rent', label: 'فقط اجاره' },
   { value: 'mortgage', label: 'فقط رهن کامل' },
+  { value: 'partnership', label: 'مشارکت در ساخت' },
   { value: 'all', label: 'همه انواع معامله' },
+];
+
+const PROPERTY_DEAL_FILTER_OPTIONS: Array<{ value: DealType | 'all'; label: string }> = [
+  { value: 'all', label: 'همه معاملات' },
+  { value: 'sale', label: 'فروش' },
+  { value: 'presale', label: 'پیش فروش' },
+  { value: 'rent', label: 'رهن و اجاره' },
+  { value: 'mortgage', label: 'رهن کامل' },
+  { value: 'partnership', label: 'مشارکت در ساخت' },
 ];
 
 const DEAL_SCOPE_OPTIONS: Array<{ value: AdTemplateDealScope; label: string }> = [
@@ -74,6 +88,56 @@ function categoryBadgeText(categorySlug: string): string {
   if (!categorySlug) return 'همه دسته ها';
   const match = CATEGORY_OPTIONS.find((item) => item.value === categorySlug);
   return match ? match.label : categoryLabel(categorySlug as PropertyCategorySlug);
+}
+
+export function isDealCompatible(
+  propertyDeal: DealType | string,
+  templateDeal: AdTemplateDealType | string
+): boolean {
+  const pd = (propertyDeal || '').trim().toLowerCase();
+  const td = (templateDeal || '').trim().toLowerCase();
+  if (!td || td === 'all') return true;
+  if (pd === td) return true;
+  if ((pd === 'sale' || pd === 'presale') && td === 'sale_presale') return true;
+  if (pd === 'presale' && td === 'sale') return true;
+  if ((pd === 'rent' || pd === 'mortgage') && td === 'rent_mortgage') return true;
+  return false;
+}
+
+export function isTemplateCompatibleWithProperty(
+  tmpl: AdTemplate,
+  prop: Property | null
+): boolean {
+  if (!prop) return true;
+  const catMatch = !tmpl.categorySlug || tmpl.categorySlug === prop.category;
+  const dealMatch = isDealCompatible(prop.dealType, tmpl.dealType);
+  return catMatch && dealMatch;
+}
+
+function defaultTemplateDealForProperty(deal: DealType): AdTemplateDealType {
+  if (deal === 'sale' || deal === 'presale') return 'sale_presale';
+  if (deal === 'rent') return 'rent_mortgage';
+  if (deal === 'mortgage') return 'rent_mortgage';
+  if (deal === 'partnership') return 'partnership';
+  return 'all';
+}
+
+function scoreTemplateForProperty(tmpl: AdTemplate, prop: Property): number {
+  let score = tmpl.isActive ? 1000 : -1000;
+  if (tmpl.categorySlug === prop.category) score += 250;
+  else if (!tmpl.categorySlug) score += 40;
+
+  if (tmpl.dealType === prop.dealType) score += 160;
+  else if (isDealCompatible(prop.dealType, tmpl.dealType)) score += 110;
+
+  const isKolangi =
+    prop.category === 'land' &&
+    `${prop.title} ${prop.description} ${prop.features.join(' ')}`.includes('کلنگی');
+  if (isKolangi && tmpl.key === 'sale_kolangi') score += 120;
+
+  if (tmpl.isDefault) score += 45;
+  score -= Math.min(90, Math.round((tmpl.sortOrder || 100) / 10));
+  return score;
 }
 
 interface EditorState {
@@ -120,14 +184,20 @@ function templateToEditor(tmpl: AdTemplate): EditorState {
   };
 }
 
-function emptyEditor(): EditorState {
+function emptyEditor(overrides?: {
+  categorySlug?: PropertyCategorySlug | string;
+  dealType?: AdTemplateDealType;
+  name?: string;
+}): EditorState {
+  const deal = overrides?.dealType ?? 'sale_presale';
+  const isRentOrMortgage = deal === 'rent' || deal === 'rent_mortgage' || deal === 'mortgage';
   return {
     mode: 'create',
     key: '',
-    name: '',
+    name: overrides?.name ?? '',
     description: '',
-    categorySlug: 'apartment',
-    dealType: 'sale_presale',
+    categorySlug: overrides?.categorySlug ?? 'apartment',
+    dealType: deal,
     isActive: true,
     isDefault: false,
     isSystemCore: false,
@@ -181,20 +251,67 @@ function emptyEditor(): EditorState {
         booleanFalseText: 'ندارد',
         sourceType: 'auto',
       },
-      {
-        id: 'price',
-        fieldKey: 'price',
-        label: 'قیمت کل',
-        enabled: true,
-        showLabel: true,
-        prefixText: '',
-        suffixText: 'تومان',
-        staticValue: '',
-        dealScope: 'sale_only',
-        booleanTrueText: 'دارد',
-        booleanFalseText: 'ندارد',
-        sourceType: 'auto',
-      },
+      ...(isRentOrMortgage
+        ? [
+            {
+              id: 'deposit',
+              fieldKey: 'deposit',
+              label: 'رهن',
+              enabled: true,
+              showLabel: true,
+              prefixText: '',
+              suffixText: 'تومان',
+              staticValue: '',
+              dealScope: 'rent_only' as AdTemplateDealScope,
+              booleanTrueText: 'دارد',
+              booleanFalseText: 'ندارد',
+              sourceType: 'auto',
+            },
+            {
+              id: 'monthly_rent',
+              fieldKey: 'monthly_rent',
+              label: 'اجاره',
+              enabled: true,
+              showLabel: true,
+              prefixText: '',
+              suffixText: 'تومان',
+              staticValue: '',
+              dealScope: 'rent_only' as AdTemplateDealScope,
+              booleanTrueText: 'دارد',
+              booleanFalseText: 'ندارد',
+              sourceType: 'auto',
+            },
+            {
+              id: 'full_mortgage',
+              fieldKey: 'full_mortgage',
+              label: 'رهن کامل',
+              enabled: true,
+              showLabel: true,
+              prefixText: '',
+              suffixText: 'تومان',
+              staticValue: '',
+              dealScope: 'mortgage_only' as AdTemplateDealScope,
+              booleanTrueText: 'دارد',
+              booleanFalseText: 'ندارد',
+              sourceType: 'auto',
+            },
+          ]
+        : [
+            {
+              id: 'price',
+              fieldKey: 'price',
+              label: 'قیمت کل',
+              enabled: true,
+              showLabel: true,
+              prefixText: '',
+              suffixText: 'تومان',
+              staticValue: '',
+              dealScope: 'sale_only' as AdTemplateDealScope,
+              booleanTrueText: 'دارد',
+              booleanFalseText: 'ندارد',
+              sourceType: 'auto',
+            },
+          ]),
       {
         id: 'office_address',
         fieldKey: 'office_address',
@@ -229,6 +346,7 @@ export function AdminAdTemplatesPage() {
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [filterDeal, setFilterDeal] = useState<string>('all');
   const [filterActiveOnly, setFilterActiveOnly] = useState(false);
+  const [showAllTemplates, setShowAllTemplates] = useState(false);
 
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -238,13 +356,18 @@ export function AdminAdTemplatesPage() {
 
   const [fieldToAdd, setFieldToAdd] = useState<string>('bedrooms');
 
-  // Preview state
+  // Preview state + Searchable Property Picker state
   const [previewPropertyId, setPreviewPropertyId] = useState<string>('');
+  const [propertySearch, setPropertySearch] = useState<string>('');
+  const [propertyFilterCategory, setPropertyFilterCategory] = useState<string>('all');
+  const [propertyFilterDeal, setPropertyFilterDeal] = useState<string>('all');
   const [previewSampleDeal, setPreviewSampleDeal] = useState<string>('auto');
   const [previewIncludePrice, setPreviewIncludePrice] = useState(true);
   const [previewResult, setPreviewResult] = useState<AdTemplatePreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [copiedPreview, setCopiedPreview] = useState(false);
+
+  const previewRequestSeq = useRef(0);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -252,23 +375,35 @@ export function AdminAdTemplatesPage() {
     try {
       const [tmplRes, propsRes] = await Promise.all([
         kashanehApi.listAdTemplates(),
-        kashanehApi.listProperties({ pageSize: 50, includeAllStatuses: true }),
+        kashanehApi.listProperties({ pageSize: 200, includeAllStatuses: true }),
       ]);
       setTemplates(tmplRes.results);
       setFieldCatalog(tmplRes.fieldCatalog);
       setProperties(propsRes.results);
 
-      if (tmplRes.results.length > 0) {
+      if (propsRes.results.length > 0) {
+        const firstProp = propsRes.results[0];
+        setPreviewPropertyId((prev) => prev || firstProp.id);
+
+        if (tmplRes.results.length > 0) {
+          setEditor((prev) => {
+            if (prev?.mode === 'create') return prev;
+            if (prev?.id) {
+              const existing = tmplRes.results.find((t) => t.id === prev.id);
+              if (existing) return templateToEditor(existing);
+            }
+            const compat = tmplRes.results
+              .filter((t) => isTemplateCompatibleWithProperty(t, firstProp))
+              .sort((a, b) => scoreTemplateForProperty(b, firstProp) - scoreTemplateForProperty(a, firstProp));
+            return templateToEditor(compat[0] || tmplRes.results[0]);
+          });
+        }
+      } else if (tmplRes.results.length > 0) {
         setEditor((prev) => {
           if (prev?.mode === 'create') return prev;
-          const match = prev?.id
-            ? tmplRes.results.find((t) => t.id === prev.id)
-            : tmplRes.results[0];
+          const match = prev?.id ? tmplRes.results.find((t) => t.id === prev.id) : tmplRes.results[0];
           return templateToEditor(match || tmplRes.results[0]);
         });
-      }
-      if (propsRes.results.length > 0) {
-        setPreviewPropertyId((prev) => prev || propsRes.results[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در بارگذاری قالب های آگهی');
@@ -299,62 +434,166 @@ export function AdminAdTemplatesPage() {
     }
   }, [activeTab, loadHistory]);
 
+  const selectedPreviewProperty = useMemo(
+    () => properties.find((p) => p.id === previewPropertyId) ?? null,
+    [properties, previewPropertyId]
+  );
+
+  const filteredPreviewProperties = useMemo(() => {
+    const q = propertySearch.trim().toLowerCase();
+    return properties.filter((p) => {
+      if (propertyFilterCategory !== 'all' && p.category !== propertyFilterCategory) {
+        return false;
+      }
+      if (propertyFilterDeal !== 'all' && p.dealType !== propertyFilterDeal) {
+        return false;
+      }
+      if (q) {
+        const hay = `${p.code} ${p.title} ${p.district} ${p.city}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [properties, propertySearch, propertyFilterCategory, propertyFilterDeal]);
+
+  const compatibleTemplatesForProperty = useMemo(() => {
+    if (!selectedPreviewProperty) return templates;
+    return templates
+      .filter((t) => isTemplateCompatibleWithProperty(t, selectedPreviewProperty))
+      .sort(
+        (a, b) =>
+          scoreTemplateForProperty(b, selectedPreviewProperty) -
+          scoreTemplateForProperty(a, selectedPreviewProperty)
+      );
+  }, [templates, selectedPreviewProperty]);
+
   const filteredTemplates = useMemo(() => {
-    return templates.filter((t) => {
+    const useSmartScope = Boolean(selectedPreviewProperty) && !showAllTemplates;
+    const base = useSmartScope ? compatibleTemplatesForProperty : templates;
+    return base.filter((t) => {
       if (filterActiveOnly && !t.isActive) return false;
       if (filterCategory !== 'all' && t.categorySlug !== filterCategory) return false;
       if (filterDeal !== 'all' && t.dealType !== filterDeal) return false;
       return true;
     });
-  }, [templates, filterActiveOnly, filterCategory, filterDeal]);
+  }, [
+    templates,
+    compatibleTemplatesForProperty,
+    selectedPreviewProperty,
+    showAllTemplates,
+    filterActiveOnly,
+    filterCategory,
+    filterDeal,
+  ]);
 
-  const runPreview = useCallback(async (currentEditor: EditorState | null, propId: string, sampleDeal: string, includePrice: boolean) => {
-    if (!currentEditor) return;
-    setPreviewLoading(true);
-    try {
-      const overridePayload: Partial<AdTemplateWritePayload> = {
-        name: currentEditor.name || 'پیش نمایش قالب',
-        categorySlug: currentEditor.categorySlug,
-        dealType: currentEditor.dealType,
-        headerText: currentEditor.headerText,
-        footerText: currentEditor.footerText,
-        dividerText: currentEditor.dividerText,
-        includeContactInfo: currentEditor.includeContactInfo,
-        includeSocialLinks: currentEditor.includeSocialLinks,
-        includeSiteUrl: currentEditor.includeSiteUrl,
-        fieldsConfig: currentEditor.fieldsConfig,
-      };
-      const effectiveSampleDeal =
-        sampleDeal && sampleDeal !== 'auto'
-          ? sampleDeal
-          : currentEditor.dealType === 'mortgage'
-          ? 'mortgage'
-          : currentEditor.dealType === 'rent' || currentEditor.dealType === 'rent_mortgage'
-          ? 'rent'
-          : undefined;
-      const result = await kashanehApi.previewAdTemplate({
-        propertyId: propId || undefined,
-        templateOverride: overridePayload,
-        includePrice,
-        sampleDealType: effectiveSampleDeal,
-      });
-      setPreviewResult(result);
-    } catch (err) {
+  const noCompatibleMatch =
+    Boolean(selectedPreviewProperty) &&
+    compatibleTemplatesForProperty.filter((t) => (filterActiveOnly ? t.isActive : true)).length === 0;
+
+  const isEditorIncompatibleWithProperty = useMemo(() => {
+    if (!editor || !selectedPreviewProperty) return false;
+    const catMatch = !editor.categorySlug || editor.categorySlug === selectedPreviewProperty.category;
+    const dealMatch = isDealCompatible(selectedPreviewProperty.dealType, editor.dealType);
+    return !(catMatch && dealMatch);
+  }, [editor, selectedPreviewProperty]);
+
+  const handleSelectPreviewProperty = (prop: Property | null) => {
+    const nextPropId = prop ? prop.id : '';
+    setPreviewPropertyId(nextPropId);
+    setPreviewSampleDeal('auto');
+    if (!prop) return;
+
+    const matching = templates
+      .filter((t) => isTemplateCompatibleWithProperty(t, prop))
+      .sort((a, b) => scoreTemplateForProperty(b, prop) - scoreTemplateForProperty(a, prop));
+
+    if (matching.length > 0 && editor?.mode !== 'create') {
+      const best = matching.find((t) => t.isActive) || matching[0];
+      setEditor(templateToEditor(best));
       showToast(
-        'خطا در پیش نمایش',
-        err instanceof Error ? err.message : 'امکان تولید پیش نمایش وجود ندارد.',
-        'error'
+        'انتخاب هوشمند قالب و ملک مبنا',
+        `ملک ${prop.code} انتخاب شد و قالب متناسب «${best.name}» بارگذاری گردید.`,
+        'info'
       );
-    } finally {
-      setPreviewLoading(false);
+    } else if (matching.length === 0) {
+      showToast(
+        'قالب منطبق یافت نشد',
+        `برای ${categoryLabel(prop.category)} با معامله ${dealTypeLabel(prop.dealType)} قالب اختصاصی ثبت نشده است.`,
+        'info'
+      );
     }
-  }, [showToast]);
+  };
+
+  const runPreview = useCallback(
+    async (
+      currentEditor: EditorState | null,
+      propId: string,
+      sampleDeal: string,
+      includePrice: boolean
+    ) => {
+      if (!currentEditor) return;
+      const reqId = ++previewRequestSeq.current;
+      setPreviewLoading(true);
+      try {
+        const overridePayload: Partial<AdTemplateWritePayload> = {
+          name: currentEditor.name || 'پیش نمایش قالب',
+          categorySlug: currentEditor.categorySlug,
+          dealType: currentEditor.dealType,
+          headerText: currentEditor.headerText,
+          footerText: currentEditor.footerText,
+          dividerText: currentEditor.dividerText,
+          includeContactInfo: currentEditor.includeContactInfo,
+          includeSocialLinks: currentEditor.includeSocialLinks,
+          includeSiteUrl: currentEditor.includeSiteUrl,
+          fieldsConfig: currentEditor.fieldsConfig,
+        };
+
+        const pickedProp = propId ? properties.find((p) => p.id === propId) : undefined;
+        let effectiveSampleDeal: string | undefined;
+        if (sampleDeal && sampleDeal !== 'auto') {
+          effectiveSampleDeal = sampleDeal;
+        } else if (pickedProp) {
+          effectiveSampleDeal = pickedProp.dealType;
+        } else {
+          effectiveSampleDeal =
+            currentEditor.dealType === 'mortgage'
+              ? 'mortgage'
+              : currentEditor.dealType === 'rent' || currentEditor.dealType === 'rent_mortgage'
+              ? 'rent'
+              : undefined;
+        }
+
+        const result = await kashanehApi.previewAdTemplate({
+          propertyId: propId || undefined,
+          templateOverride: overridePayload,
+          includePrice,
+          sampleDealType: effectiveSampleDeal,
+        });
+        if (reqId === previewRequestSeq.current) {
+          setPreviewResult(result);
+        }
+      } catch (err) {
+        if (reqId === previewRequestSeq.current) {
+          showToast(
+            'خطا در پیش نمایش',
+            err instanceof Error ? err.message : 'امکان تولید پیش نمایش وجود ندارد.',
+            'error'
+          );
+        }
+      } finally {
+        if (reqId === previewRequestSeq.current) {
+          setPreviewLoading(false);
+        }
+      }
+    },
+    [properties, showToast]
+  );
 
   useEffect(() => {
     if (!editor) return;
     const timer = window.setTimeout(() => {
       void runPreview(editor, previewPropertyId, previewSampleDeal, previewIncludePrice);
-    }, 300);
+    }, 110);
     return () => window.clearTimeout(timer);
   }, [editor, previewPropertyId, previewSampleDeal, previewIncludePrice, runPreview]);
 
@@ -541,7 +780,15 @@ export function AdminAdTemplatesPage() {
             size="sm"
             onClick={() => {
               setActiveTab('templates');
-              setEditor(emptyEditor());
+              setEditor(
+                selectedPreviewProperty
+                  ? emptyEditor({
+                      categorySlug: selectedPreviewProperty.category,
+                      dealType: defaultTemplateDealForProperty(selectedPreviewProperty.dealType),
+                      name: `${dealTypeLabel(selectedPreviewProperty.dealType)} ${categoryLabel(selectedPreviewProperty.category)}`,
+                    })
+                  : emptyEditor()
+              );
             }}
           >
             <Plus className="h-4 w-4" />
@@ -552,7 +799,7 @@ export function AdminAdTemplatesPage() {
     >
       <SeoHead
         title="آگهی ها و قالب های انتشار | پنل کاشانه"
-        description="مدیریت متمرکز قالب های آگهی ملک برای تلگرام، روبیکا و چت بات هوشمند کاشانه."
+        description="مدیریت متمرکز قالب های آگهی ملک با پیش نمایش زنده و انتخاب هوشمند قالب برای تلگرام، روبیکا و چت بات هوشمند کاشانه."
       />
 
       {/* Tabs */}
@@ -568,7 +815,7 @@ export function AdminAdTemplatesPage() {
           )}
         >
           <Sparkles className="h-4 w-4" />
-          قالب ها و سازنده فیلد ({toPersianDigits(templates.length)})
+          قالب ها، سازنده فیلد و پیش نمایش زنده ({toPersianDigits(templates.length)})
         </button>
         <button
           type="button"
@@ -589,20 +836,48 @@ export function AdminAdTemplatesPage() {
       {!loading && error && <ErrorState description={error} onRetry={() => void loadAll()} />}
 
       {!loading && !error && activeTab === 'templates' && (
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          {/* Left column: Templates list + Filters */}
-          <div className="space-y-4 xl:col-span-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                فهرست قالب های آگهی
-              </h2>
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-1">
+        <div className="space-y-6">
+          {/* Searchable Base Property Picker + Live Preview Panel (always visible at top for instant feedback) */}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            {/* Searchable Base Property Selector */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 xl:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Search className="h-4 w-4 text-[#C59B27]" />
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#0B1F3A] dark:text-white">
+                      جستجو و انتخاب ملک مبنای پیش نمایش
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      با انتخاب هر ملک، نوع ملک و نوع معامله به صورت خودکار تشخیص داده می شود و بهترین قالب منطبق پیشنهاد و انتخاب می گردد.
+                    </p>
+                  </div>
+                </div>
+                {previewPropertyId && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleSelectPreviewProperty(null)}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    حالت نمونه پیش فرض
+                  </Button>
+                )}
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <Input
+                  label="جستجو بر اساس کد یا عنوان ملک"
+                  placeholder="مثال: APT-1001 یا ولیعصر"
+                  value={propertySearch}
+                  onChange={(e) => setPropertySearch(e.target.value)}
+                />
                 <Select
-                  label="فیلتر دسته بندی"
-                  value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
+                  label="فیلتر نوع ملک"
+                  value={propertyFilterCategory}
+                  onChange={(e) => setPropertyFilterCategory(e.target.value)}
                 >
-                  <option value="all">همه دسته بندی ها</option>
+                  <option value="all">همه نوع املاک</option>
                   {CATEGORY_OPTIONS.filter((c) => c.value).map((c) => (
                     <option key={c.value} value={c.value}>
                       {c.label}
@@ -611,117 +886,383 @@ export function AdminAdTemplatesPage() {
                 </Select>
                 <Select
                   label="فیلتر نوع معامله"
-                  value={filterDeal}
-                  onChange={(e) => setFilterDeal(e.target.value)}
+                  value={propertyFilterDeal}
+                  onChange={(e) => setPropertyFilterDeal(e.target.value)}
                 >
-                  <option value="all">همه معاملات</option>
-                  {DEAL_TYPE_OPTIONS.map((d) => (
+                  {PROPERTY_DEAL_FILTER_OPTIONS.map((d) => (
                     <option key={d.value} value={d.value}>
                       {d.label}
                     </option>
                   ))}
                 </Select>
               </div>
-              <div className="mt-3">
-                <Switch
-                  checked={filterActiveOnly}
-                  onChange={setFilterActiveOnly}
-                  label="فقط قالب های فعال"
-                />
-              </div>
 
-              <div className="mt-4 max-h-[640px] space-y-2.5 overflow-y-auto pl-1">
-                {filteredTemplates.length === 0 ? (
+              {/* Active Base Property Banner */}
+              {selectedPreviewProperty ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C59B27]/50 bg-amber-50/70 px-3.5 py-2.5 dark:border-[#C59B27]/40 dark:bg-[#13294B]/70">
+                  <div className="text-xs">
+                    <span className="font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                      ملک مبنای فعال: {selectedPreviewProperty.code} — {selectedPreviewProperty.title}
+                    </span>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      <Badge variant="navy">{categoryLabel(selectedPreviewProperty.category)}</Badge>
+                      <Badge variant="gold">{dealTypeLabel(selectedPreviewProperty.dealType)}</Badge>
+                      <Badge variant="neutral">{selectedPreviewProperty.district || selectedPreviewProperty.city}</Badge>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    {toPersianDigits(compatibleTemplatesForProperty.length)} قالب منطبق
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-300">
+                  در حال نمایش پیش نمایش با ملک نمونه پیش فرض سیستم (برای فیلتر هوشمند، یک ملک از لیست زیر انتخاب کنید).
+                </div>
+              )}
+
+              {/* Scrollable Search Results */}
+              <div className="mt-3 max-h-56 space-y-1.5 overflow-y-auto pl-1">
+                {filteredPreviewProperties.length === 0 ? (
                   <p className="py-6 text-center text-xs text-slate-500">
-                    قالبی با فیلتر فعلی یافت نشد.
+                    هیچ ملکی با جستجو و فیلتر انتخاب شده یافت نشد.
                   </p>
                 ) : (
-                  filteredTemplates.map((tmpl) => {
-                    const isSelected = editor?.mode === 'edit' && editor.id === tmpl.id;
+                  filteredPreviewProperties.map((prop) => {
+                    const isPicked = prop.id === previewPropertyId;
                     return (
-                      <div
-                        key={tmpl.id}
+                      <button
+                        key={prop.id}
+                        type="button"
+                        onClick={() => handleSelectPreviewProperty(prop)}
                         className={cn(
-                          'rounded-xl border p-3 transition',
-                          isSelected
-                            ? 'border-[#C59B27] bg-amber-50/60 dark:border-[#D4AF37] dark:bg-[#13294B]'
-                            : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-[#060F1D]'
+                          'flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 text-right transition',
+                          isPicked
+                            ? 'border-[#C59B27] bg-amber-50/90 dark:border-[#D4AF37] dark:bg-[#13294B]'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 dark:border-slate-800 dark:bg-[#060F1D]'
                         )}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditor(templateToEditor(tmpl))}
-                            className="flex-1 cursor-pointer text-right"
-                          >
-                            <p className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                              {tmpl.name}
-                            </p>
-                            <p className="mt-0.5 font-mono text-[11px] text-slate-500" dir="ltr">
-                              {tmpl.key}
-                            </p>
-                          </button>
-                          <Badge variant={tmpl.isActive ? 'success' : 'neutral'}>
-                            {tmpl.isActive ? 'فعال' : 'غیرفعال'}
-                          </Badge>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-[#0B1F3A] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-[#C59B27] dark:text-[#060F1D]">
+                              {prop.code}
+                            </span>
+                            <span className="truncate text-xs font-bold text-[#0B1F3A] dark:text-white">
+                              {prop.title}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {categoryLabel(prop.category)} | {dealTypeLabel(prop.dealType)} | {prop.city}
+                            {prop.district ? ` - ${prop.district}` : ''}
+                          </p>
                         </div>
-
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          <Badge variant="navy">{categoryBadgeText(tmpl.categorySlug)}</Badge>
-                          <Badge variant="gold">{dealTypeBadgeText(tmpl.dealType)}</Badge>
-                          {tmpl.isDefault && <Badge variant="success">پیش فرض</Badge>}
-                          {tmpl.isSystemCore && <Badge variant="neutral">پایه سیستم</Badge>}
-                        </div>
-
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2.5 dark:border-slate-800">
-                          <Button
-                            size="sm"
-                            variant={isSelected ? 'gold' : 'outline'}
-                            onClick={() => setEditor(templateToEditor(tmpl))}
-                          >
-                            ویرایش
-                          </Button>
-                          {!tmpl.isDefault && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              isLoading={settingDefaultId === tmpl.id}
-                              onClick={() => void handleSetDefault(tmpl)}
-                            >
-                              <Star className="h-3.5 w-3.5" />
-                              پیش فرض
-                            </Button>
+                        <span
+                          className={cn(
+                            'shrink-0 rounded-lg px-2 py-1 text-[10px] font-bold',
+                            isPicked
+                              ? 'bg-[#C59B27] text-[#060F1D]'
+                              : 'bg-white text-slate-600 dark:bg-[#0B172A] dark:text-slate-300'
                           )}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleDuplicate(tmpl)}
-                          >
-                            تکثیر
-                          </Button>
-                          {!tmpl.isSystemCore && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="text-rose-600 hover:bg-rose-50 dark:text-rose-400"
-                              onClick={() => setDeleteTarget(tmpl)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
+                        >
+                          {isPicked ? 'انتخاب شده' : 'انتخاب'}
+                        </span>
+                      </button>
                     );
                   })
                 )}
               </div>
             </div>
+
+            {/* Live Real-Time Preview Output */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 xl:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Eye className="h-5 w-5 text-[#C59B27]" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#0B1F3A] dark:text-white">
+                      پیش نمایش زنده خروجی نهایی آگهی
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      بروزرسانی آنی با تغییر قالب، فیلدها یا ملک مبنا و محافظت خودکار از اطلاعات محرمانه
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void runPreview(editor, previewPropertyId, previewSampleDeal, previewIncludePrice)
+                    }
+                    isLoading={previewLoading}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    بروزرسانی
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="gold"
+                    disabled={!previewResult?.renderedText}
+                    onClick={() => void handleCopyPreview()}
+                  >
+                    {copiedPreview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedPreview ? 'کپی شد' : 'کپی متن آگهی'}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Select
+                  label="حالت تست نوع معامله"
+                  value={previewSampleDeal}
+                  onChange={(e) => setPreviewSampleDeal(e.target.value)}
+                >
+                  <option value="auto">خودکار (بر اساس ملک مبنای انتخابی)</option>
+                  <option value="sale">فروش</option>
+                  <option value="presale">پیش فروش</option>
+                  <option value="rent">رهن و اجاره</option>
+                  <option value="mortgage">رهن کامل</option>
+                  <option value="partnership">مشارکت در ساخت</option>
+                </Select>
+                <div className="flex items-end pb-2">
+                  <Switch
+                    checked={previewIncludePrice}
+                    onChange={setPreviewIncludePrice}
+                    label="نمایش قیمت در آگهی"
+                  />
+                </div>
+              </div>
+
+              {isEditorIncompatibleWithProperty && selectedPreviewProperty && editor && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    توجه: قالب در حال ویرایش («{editor.name || 'بدون نام'}» - {categoryBadgeText(editor.categorySlug)} /{' '}
+                    {dealTypeBadgeText(editor.dealType)}) با نوع ملک یا معامله ملک مبنا ({selectedPreviewProperty.code}) هم خوانی کامل ندارد.
+                  </span>
+                </div>
+              )}
+
+              <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
+                {previewResult ? (
+                  <>
+                    <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap font-sans text-xs leading-7 text-slate-800 dark:text-slate-100">
+                      {previewResult.renderedText}
+                    </pre>
+                    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800">
+                      <span>
+                        ملک مبنا: {previewResult.propertyCode || 'نمونه'} ({previewResult.propertyTitle || '-'})
+                      </span>
+                      <span>معامله رندر شده: {dealTypeLabel(previewResult.dealMode as DealType)}</span>
+                      <span>فیلدهای درج شده: {toPersianDigits(previewResult.usedFields.length)}</span>
+                      {previewResult.skippedFields.length > 0 && (
+                        <span>
+                          فیلدهای حذف شده (خالی یا نامتناسب): {previewResult.skippedFields.join('، ')}
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="py-10 text-center text-xs text-slate-500">
+                    در حال آماده سازی پیش نمایش زنده...
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
 
-          {/* Right column: Editor + Live Preview */}
-          <div className="space-y-6 xl:col-span-8">
-            {editor ? (
-              <>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            {/* Left column: Smart-filtered Templates list */}
+            <div className="space-y-4 xl:col-span-4">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0B172A]">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+                    فهرست قالب های آگهی
+                  </h2>
+                  {selectedPreviewProperty && (
+                    <Badge variant={showAllTemplates ? 'neutral' : 'gold'}>
+                      {showAllTemplates ? 'نمایش دستی همه' : 'فیلتر هوشمند فعال'}
+                    </Badge>
+                  )}
+                </div>
+
+                {selectedPreviewProperty && (
+                  <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0B1F3A] dark:text-[#D4AF37]">
+                      <Filter className="h-3.5 w-3.5" />
+                      <span>
+                        تطبیق خودکار با: {categoryLabel(selectedPreviewProperty.category)} -{' '}
+                        {dealTypeLabel(selectedPreviewProperty.dealType)}
+                      </span>
+                    </div>
+                    <Switch
+                      checked={showAllTemplates}
+                      onChange={setShowAllTemplates}
+                      label="نمایش همه قالب ها (غیرمرتبط هم نمایش داده شوند)"
+                    />
+                  </div>
+                )}
+
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-1">
+                  <Select
+                    label="فیلتر دسته بندی"
+                    value={filterCategory}
+                    onChange={(e) => setFilterCategory(e.target.value)}
+                  >
+                    <option value="all">همه دسته بندی ها</option>
+                    {CATEGORY_OPTIONS.filter((c) => c.value).map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    label="فیلتر نوع معامله"
+                    value={filterDeal}
+                    onChange={(e) => setFilterDeal(e.target.value)}
+                  >
+                    <option value="all">همه معاملات</option>
+                    {DEAL_TYPE_OPTIONS.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="mt-3">
+                  <Switch
+                    checked={filterActiveOnly}
+                    onChange={setFilterActiveOnly}
+                    label="فقط قالب های فعال"
+                  />
+                </div>
+
+                {noCompatibleMatch && !showAllTemplates && selectedPreviewProperty && (
+                  <div className="mt-3 space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <p>
+                        هیچ قالبی متناسب با «{categoryLabel(selectedPreviewProperty.category)}» و معامله «
+                        {dealTypeLabel(selectedPreviewProperty.dealType)}» یافت نشد.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" onClick={() => setShowAllTemplates(true)}>
+                        نمایش همه قالب ها
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="gold"
+                        onClick={() =>
+                          setEditor(
+                            emptyEditor({
+                              categorySlug: selectedPreviewProperty.category,
+                              dealType: defaultTemplateDealForProperty(selectedPreviewProperty.dealType),
+                              name: `${dealTypeLabel(selectedPreviewProperty.dealType)} ${categoryLabel(selectedPreviewProperty.category)}`,
+                            })
+                          )
+                        }
+                      >
+                        ساخت قالب متناسب
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-4 max-h-[640px] space-y-2.5 overflow-y-auto pl-1">
+                  {filteredTemplates.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-slate-500">
+                      قالبی با فیلتر فعلی یافت نشد.
+                    </p>
+                  ) : (
+                    filteredTemplates.map((tmpl) => {
+                      const isSelected = editor?.mode === 'edit' && editor.id === tmpl.id;
+                      const isMatch = isTemplateCompatibleWithProperty(tmpl, selectedPreviewProperty);
+                      return (
+                        <div
+                          key={tmpl.id}
+                          className={cn(
+                            'rounded-xl border p-3 transition',
+                            isSelected
+                              ? 'border-[#C59B27] bg-amber-50/60 dark:border-[#D4AF37] dark:bg-[#13294B]'
+                              : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-[#060F1D]'
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditor(templateToEditor(tmpl))}
+                              className="flex-1 cursor-pointer text-right"
+                            >
+                              <p className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+                                {tmpl.name}
+                              </p>
+                              <p className="mt-0.5 font-mono text-[11px] text-slate-500" dir="ltr">
+                                {tmpl.key}
+                              </p>
+                            </button>
+                            <Badge variant={tmpl.isActive ? 'success' : 'neutral'}>
+                              {tmpl.isActive ? 'فعال' : 'غیرفعال'}
+                            </Badge>
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <Badge variant="navy">{categoryBadgeText(tmpl.categorySlug)}</Badge>
+                            <Badge variant="gold">{dealTypeBadgeText(tmpl.dealType)}</Badge>
+                            {tmpl.isDefault && <Badge variant="success">پیش فرض</Badge>}
+                            {tmpl.isSystemCore && <Badge variant="neutral">پایه سیستم</Badge>}
+                            {selectedPreviewProperty && !isMatch && (
+                              <Badge variant="danger">نامرتبط با ملک مبنا</Badge>
+                            )}
+                          </div>
+
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2.5 dark:border-slate-800">
+                            <Button
+                              size="sm"
+                              variant={isSelected ? 'gold' : 'outline'}
+                              onClick={() => setEditor(templateToEditor(tmpl))}
+                            >
+                              ویرایش
+                            </Button>
+                            {!tmpl.isDefault && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                isLoading={settingDefaultId === tmpl.id}
+                                onClick={() => void handleSetDefault(tmpl)}
+                              >
+                                <Star className="h-3.5 w-3.5" />
+                                پیش فرض
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleDuplicate(tmpl)}
+                            >
+                              تکثیر
+                            </Button>
+                            {!tmpl.isSystemCore && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-rose-600 hover:bg-rose-50 dark:text-rose-400"
+                                onClick={() => setDeleteTarget(tmpl)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Right column: Template Editor + Field Builder */}
+            <div className="space-y-6 xl:col-span-8">
+              {editor ? (
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
                     <div>
@@ -771,7 +1312,11 @@ export function AdminAdTemplatesPage() {
                       disabled={editor.isSystemCore && editor.mode === 'edit'}
                       onChange={(e) => setEditor({ ...editor, key: e.target.value })}
                       placeholder="custom_apartment_vip"
-                      hint={editor.isSystemCore ? 'شناسه قالب پایه سیستم ثابت است' : 'اختیاری (در صورت خالی بودن خودکار ساخته می شود)'}
+                      hint={
+                        editor.isSystemCore
+                          ? 'شناسه قالب پایه سیستم ثابت است'
+                          : 'اختیاری (در صورت خالی بودن خودکار ساخته می شود)'
+                      }
                     />
                     <Select
                       label="دسته بندی ملک"
@@ -922,7 +1467,10 @@ export function AdminAdTemplatesPage() {
                                 <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-lg bg-[#0B1F3A] px-1.5 text-[11px] font-bold text-white tabular-nums dark:bg-[#C59B27] dark:text-[#060F1D]">
                                   {toPersianDigits(idx + 1)}
                                 </span>
-                                <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-300" dir="ltr">
+                                <span
+                                  className="font-mono text-xs font-bold text-slate-600 dark:text-slate-300"
+                                  dir="ltr"
+                                >
                                   {field.fieldKey}
                                 </span>
                                 <Switch
@@ -1036,107 +1584,12 @@ export function AdminAdTemplatesPage() {
                     </div>
                   </div>
                 </div>
-
-                {/* Live Preview Panel */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <Eye className="h-5 w-5 text-[#C59B27]" />
-                      <div>
-                        <h3 className="text-sm font-extrabold text-[#0B1F3A] dark:text-white">
-                          پیش نمایش زنده خروجی نهایی آگهی
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          حذف خودکار فیلدهای غیرمرتبط با نوع معامله و جلوگیری از نشت اطلاعات محرمانه در لحظه بررسی می شود.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          void runPreview(editor, previewPropertyId, previewSampleDeal, previewIncludePrice)
-                        }
-                        isLoading={previewLoading}
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        بروزرسانی پیش نمایش
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="gold"
-                        disabled={!previewResult?.renderedText}
-                        onClick={() => void handleCopyPreview()}
-                      >
-                        {copiedPreview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                        {copiedPreview ? 'کپی شد' : 'کپی متن آگهی'}
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <Select
-                      label="ملک مبنای پیش نمایش"
-                      value={previewPropertyId}
-                      onChange={(e) => setPreviewPropertyId(e.target.value)}
-                    >
-                      <option value="">ملک نمونه پیش فرض</option>
-                      {properties.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.code} - {p.title}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select
-                      label="حالت تست نوع معامله"
-                      value={previewSampleDeal}
-                      onChange={(e) => setPreviewSampleDeal(e.target.value)}
-                    >
-                      <option value="auto">مطابق قالب یا ملک</option>
-                      <option value="sale">فروش</option>
-                      <option value="presale">پیش فروش</option>
-                      <option value="rent">رهن و اجاره</option>
-                      <option value="mortgage">رهن کامل</option>
-                    </Select>
-                    <div className="flex items-end pb-2">
-                      <Switch
-                        checked={previewIncludePrice}
-                        onChange={setPreviewIncludePrice}
-                        label="نمایش قیمت در آگهی"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
-                    {previewResult ? (
-                      <>
-                        <pre className="whitespace-pre-wrap font-sans text-xs leading-7 text-slate-800 dark:text-slate-100">
-                          {previewResult.renderedText}
-                        </pre>
-                        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3 text-[11px] text-slate-500 dark:border-slate-800">
-                          <span>حالت معامله رندر شده: {dealTypeLabel(previewResult.dealMode as DealType)}</span>
-                          <span>فیلدهای درج شده: {toPersianDigits(previewResult.usedFields.length)}</span>
-                          {previewResult.skippedFields.length > 0 && (
-                            <span>
-                              فیلدهای رد شده (خالی یا نامتناسب): {previewResult.skippedFields.join('، ')}
-                            </span>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <p className="py-8 text-center text-xs text-slate-500">
-                        در حال آماده سازی پیش نمایش...
-                      </p>
-                    )}
-                  </div>
+              ) : (
+                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-[#0B172A]">
+                  یک قالب را از ستون سمت راست برای ویرایش انتخاب کنید یا قالب جدید بسازید.
                 </div>
-              </>
-            ) : (
-              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-[#0B172A]">
-                یک قالب را از ستون سمت راست برای ویرایش انتخاب کنید یا قالب جدید بسازید.
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}

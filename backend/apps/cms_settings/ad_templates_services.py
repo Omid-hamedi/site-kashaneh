@@ -398,7 +398,7 @@ DEFAULT_AD_TEMPLATES: tuple[dict[str, Any], ...] = (
 )
 
 VALID_DEAL_SCOPES = {"all", "sale_only", "rent_only", "mortgage_only"}
-VALID_TEMPLATE_DEAL_TYPES = {"all", "sale_presale", "sale", "presale", "rent_mortgage", "rent", "mortgage"}
+VALID_TEMPLATE_DEAL_TYPES = {"all", "sale_presale", "sale", "presale", "rent_mortgage", "rent", "mortgage", "partnership"}
 
 
 def _orm_ready() -> bool:
@@ -663,6 +663,8 @@ def _deal_matches_template(prop_deal: str, tmpl_deal: str) -> bool:
     if td == "rent" and pd == "rent":
         return True
     if td == "mortgage" and pd == "mortgage":
+        return True
+    if td == "partnership" and pd == "partnership":
         return True
     return False
 

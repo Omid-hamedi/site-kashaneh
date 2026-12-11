@@ -1,4 +1,4 @@
-"""Domain services for customer auth, independent admin auth, OTP, TOTP, and sessions."""
+"""Domain services for customer auth, independent admin auth, custom RBAC roles, panel preferences, OTP, TOTP, and sessions."""
 from __future__ import annotations
 
 import secrets
@@ -7,6 +7,7 @@ from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.text import slugify
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 
 from apps.audit.models import AuditLog
@@ -30,8 +31,13 @@ from .crypto import (
     verify_totp_code,
 )
 from .models import (
+    ADMIN_ACTION_KEYS,
+    ADMIN_CRUD_ACTIONS,
     ADMIN_PERMISSION_KEYS,
+    ADMIN_SUBSECTION_CATALOG,
+    AdminPanelPreference,
     AdminRecoveryCode,
+    AdminRole,
     AdminTOTPConfig,
     AdminUser,
     AuthSession,
@@ -59,10 +65,11 @@ def _write_audit(
     action: str,
     details: str,
     ip: str | None = None,
+    module: str = "auth",
 ) -> None:
     AuditLog.objects.create(
         level=level,
-        module="auth",
+        module=module,
         actor_type=actor_type,
         actor_label=actor_label,
         action=action,
@@ -468,7 +475,7 @@ def login_admin(
     clean_username = username.strip().lower()
     now = timezone.now()
 
-    admin = AdminUser.objects.filter(username=clean_username).first()
+    admin = AdminUser.objects.select_related("custom_role").filter(username=clean_username).first()
     if not admin:
         _write_audit(
             level="warning",
@@ -700,6 +707,217 @@ def _sanitize_permissions_list(raw_perms: list[str] | None) -> list[str]:
     return result
 
 
+def _sanitize_crud_permissions(raw_crud: Any) -> dict[str, dict[str, bool]]:
+    if not isinstance(raw_crud, dict):
+        return {}
+    allowed_keys = set(ADMIN_PERMISSION_KEYS)
+    cleaned: dict[str, dict[str, bool]] = {}
+    for key, val in raw_crud.items():
+        if key not in allowed_keys or not isinstance(val, dict):
+            continue
+        cleaned[key] = {
+            act: bool(val.get(act, True))
+            for act in ADMIN_CRUD_ACTIONS
+        }
+    return cleaned
+
+
+def _sanitize_action_permissions(raw_actions: Any) -> list[str]:
+    if not isinstance(raw_actions, list):
+        return []
+    allowed = set(ADMIN_ACTION_KEYS)
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw_actions:
+        key = str(item).strip()
+        if key in allowed and key not in seen:
+            seen.add(key)
+            result.append(key)
+    return result
+
+
+def _sanitize_subsection_permissions(raw_subs: Any) -> dict[str, list[str]]:
+    if not isinstance(raw_subs, dict):
+        return {}
+    cleaned: dict[str, list[str]] = {}
+    for key, valid_subs in ADMIN_SUBSECTION_CATALOG.items():
+        if key in raw_subs and isinstance(raw_subs[key], list):
+            allowed = set(valid_subs)
+            cleaned[key] = [s for s in valid_subs if s in set(raw_subs[key]) & allowed]
+    return cleaned
+
+
+def _sanitize_granular_permissions(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, Any] = {}
+    if "useCustomDrawers" in raw:
+        cleaned["useCustomDrawers"] = bool(raw["useCustomDrawers"])
+    if "inheritRoleDrawers" in raw:
+        cleaned["inheritRoleDrawers"] = bool(raw["inheritRoleDrawers"])
+    if "crud" in raw:
+        cleaned["crud"] = _sanitize_crud_permissions(raw.get("crud"))
+    if "actions" in raw and isinstance(raw.get("actions"), list):
+        cleaned["actions"] = _sanitize_action_permissions(raw.get("actions"))
+    if "actionOverrides" in raw and isinstance(raw.get("actionOverrides"), dict):
+        cleaned["actionOverrides"] = {
+            k: bool(v)
+            for k, v in raw["actionOverrides"].items()
+            if k in set(ADMIN_ACTION_KEYS) and isinstance(v, bool)
+        }
+    if "subsections" in raw:
+        cleaned["subsections"] = _sanitize_subsection_permissions(raw.get("subsections"))
+    return cleaned
+
+
+def ensure_default_system_roles() -> None:
+    defaults = [
+        {
+            "slug": "property_manager",
+            "name": "مدیر فایل و آگهی ها",
+            "description": "مدیریت کامل فایل های ملکی، قالب های انتشار آگهی، کدگذاری و کتابخانه رسانه",
+            "drawer_permissions": ["overview", "properties", "ad_templates", "saved_locations", "coding", "content", "panel_layout"],
+            "action_permissions": ["batch_media_delete", "publish_bot"],
+        },
+        {
+            "slug": "seo_content_specialist",
+            "name": "کارشناس سئو و محتوا",
+            "description": "مدیریت محتوای صفحات، آرشیو رسانه و مرکز سئو بدون دسترسی به اطلاعات محرمانه",
+            "drawer_permissions": ["overview", "content", "settings", "messages", "panel_layout"],
+            "crud_permissions": {
+                "settings": {"view": True, "create": True, "edit": True, "delete": False},
+                "content": {"view": True, "create": True, "edit": True, "delete": False},
+            },
+            "action_permissions": ["manage_seo"],
+        },
+        {
+            "slug": "advisor_viewer",
+            "name": "کارشناس مشاور (مشاهده و ثبت فایل)",
+            "description": "ثبت فایل جدید و پیگیری درخواست مشتریان بدون دسترسی حذف",
+            "drawer_permissions": ["overview", "properties", "requests", "saved_locations", "panel_layout"],
+            "crud_permissions": {
+                "properties": {"view": True, "create": True, "edit": True, "delete": False},
+                "requests": {"view": True, "create": False, "edit": True, "delete": False},
+            },
+            "action_permissions": [],
+        },
+    ]
+    for item in defaults:
+        AdminRole.objects.get_or_create(
+            slug=item["slug"],
+            defaults={
+                "name": item["name"],
+                "description": item["description"],
+                "is_system": True,
+                "drawer_permissions": item["drawer_permissions"],
+                "crud_permissions": item.get("crud_permissions", {}),
+                "action_permissions": item.get("action_permissions", []),
+                "subsection_permissions": {},
+            },
+        )
+
+
+def list_admin_roles() -> list[AdminRole]:
+    ensure_default_system_roles()
+    return list(AdminRole.objects.all().order_by("-is_system", "name"))
+
+
+def create_or_update_admin_role(
+    *,
+    actor: AdminUser,
+    name: str,
+    slug: str = "",
+    description: str = "",
+    drawer_permissions: list[str] | None = None,
+    crud_permissions: dict[str, Any] | None = None,
+    action_permissions: list[str] | None = None,
+    subsection_permissions: dict[str, Any] | None = None,
+    role_id: str | None = None,
+) -> AdminRole:
+    if actor.role != AdminUser.Role.SUPER_ADMIN:
+        raise PermissionDenied("فقط مدیر اصلی سامانه مجاز به تعریف یا ویرایش نقش ها است.")
+    clean_name = name.strip()
+    if not clean_name:
+        raise ValidationError({"name": "عنوان نقش الزامی است."})
+
+    cleaned_drawers = _sanitize_permissions_list(drawer_permissions)
+    cleaned_crud = _sanitize_crud_permissions(crud_permissions or {})
+    cleaned_actions = _sanitize_action_permissions(action_permissions or [])
+    cleaned_subs = _sanitize_subsection_permissions(subsection_permissions or {})
+
+    if role_id:
+        role_obj = AdminRole.objects.filter(id=role_id).first()
+        if not role_obj:
+            raise ValidationError({"id": "نقش مورد نظر یافت نشد."})
+        if AdminRole.objects.exclude(id=role_obj.id).filter(name=clean_name).exists():
+            raise ValidationError({"name": "نقشی با این عنوان قبلا ثبت شده است."})
+        role_obj.name = clean_name
+        role_obj.description = description.strip()
+        role_obj.drawer_permissions = cleaned_drawers
+        role_obj.crud_permissions = cleaned_crud
+        role_obj.action_permissions = cleaned_actions
+        role_obj.subsection_permissions = cleaned_subs
+        role_obj.save()
+        _write_audit(
+            level="info",
+            actor_type="admin",
+            actor_label=actor.username,
+            action=f"بروزرسانی نقش سفارشی {role_obj.name}",
+            details=f"drawers={len(cleaned_drawers)}, actions={len(cleaned_actions)}",
+            module="rbac",
+        )
+        return role_obj
+
+    base_slug = slugify(slug or clean_name, allow_unicode=False) or f"role-{secrets.token_hex(3)}"
+    candidate = base_slug[:64]
+    while AdminRole.objects.filter(slug=candidate).exists():
+        candidate = f"{base_slug[:54]}-{secrets.token_hex(2)}"
+    if AdminRole.objects.filter(name=clean_name).exists():
+        raise ValidationError({"name": "نقشی با این عنوان قبلا ثبت شده است."})
+
+    role_obj = AdminRole.objects.create(
+        slug=candidate,
+        name=clean_name,
+        description=description.strip(),
+        is_system=False,
+        drawer_permissions=cleaned_drawers,
+        crud_permissions=cleaned_crud,
+        action_permissions=cleaned_actions,
+        subsection_permissions=cleaned_subs,
+    )
+    _write_audit(
+        level="info",
+        actor_type="admin",
+        actor_label=actor.username,
+        action=f"ایجاد نقش سفارشی {role_obj.name}",
+        details=f"slug={role_obj.slug}, drawers={len(cleaned_drawers)}",
+        module="rbac",
+    )
+    return role_obj
+
+
+def delete_admin_role(*, actor: AdminUser, role_id: str) -> None:
+    if actor.role != AdminUser.Role.SUPER_ADMIN:
+        raise PermissionDenied("فقط مدیر اصلی سامانه مجاز به حذف نقش ها است.")
+    role_obj = AdminRole.objects.filter(id=role_id).first()
+    if not role_obj:
+        raise ValidationError({"id": "نقش مورد نظر یافت نشد."})
+    if role_obj.is_system:
+        raise PermissionDenied("نقش های پایه سامانه قابل حذف نیستند اما قابل ویرایش هستند.")
+    if role_obj.admin_users.exists():
+        raise ValidationError({"detail": "این نقش به یک یا چند حساب مدیر اختصاص یافته است. ابتدا نقش کاربران مرتبط را تغییر دهید."})
+    role_name = role_obj.name
+    role_obj.delete()
+    _write_audit(
+        level="warning",
+        actor_type="admin",
+        actor_label=actor.username,
+        action=f"حذف نقش سفارشی {role_name}",
+        details=f"role_id={role_id}",
+        module="rbac",
+    )
+
+
 def create_or_update_admin_account(
     *,
     actor: AdminUser,
@@ -711,6 +929,8 @@ def create_or_update_admin_account(
     password: str | None = None,
     is_active: bool = True,
     permissions: list[str] | None = None,
+    custom_role_id: str | None = None,
+    granular_permissions: dict[str, Any] | None = None,
     target_id: str | None = None,
 ) -> AdminUser:
     if actor.role != AdminUser.Role.SUPER_ADMIN:
@@ -719,6 +939,12 @@ def create_or_update_admin_account(
     clean_username = username.strip().lower()
     if role not in AdminUser.Role.values:
         raise ValidationError({"role": "نقش مدیریتی نامعتبر است."})
+
+    resolved_custom_role: AdminRole | None = None
+    if custom_role_id:
+        resolved_custom_role = AdminRole.objects.filter(id=custom_role_id).first()
+        if not resolved_custom_role:
+            raise ValidationError({"custom_role_id": "نقش سفارشی انتخاب شده یافت نشد."})
 
     if target_id:
         admin = AdminUser.objects.filter(id=target_id).first()
@@ -731,13 +957,21 @@ def create_or_update_admin_account(
             if not is_active or role != AdminUser.Role.SUPER_ADMIN:
                 raise PermissionDenied("حساب مدیر اصلی سامانه قابل غیرفعال سازی یا تغییر نقش نیست.")
             cleaned_perms = list(ADMIN_PERMISSION_KEYS)
+            resolved_custom_role = None
+            cleaned_granular: dict[str, Any] = {}
         else:
             if role == AdminUser.Role.SUPER_ADMIN:
                 raise ValidationError({"role": "امکان ارتقای مدیر فرعی به مدیر اصلی دوم وجود ندارد."})
-            cleaned_perms = (
-                _sanitize_permissions_list(permissions)
-                if permissions is not None
-                else list(admin.permissions or [])
+            if permissions is not None:
+                cleaned_perms = _sanitize_permissions_list(permissions)
+            elif resolved_custom_role is not None:
+                cleaned_perms = _sanitize_permissions_list(resolved_custom_role.drawer_permissions)
+            else:
+                cleaned_perms = list(admin.permissions or [])
+            cleaned_granular = (
+                _sanitize_granular_permissions(granular_permissions)
+                if granular_permissions is not None
+                else dict(admin.granular_permissions or {})
             )
 
         admin.username = clean_username
@@ -747,6 +981,9 @@ def create_or_update_admin_account(
         admin.role = role
         admin.is_active = is_active
         admin.permissions = cleaned_perms
+        if custom_role_id is not None or admin.role == AdminUser.Role.SUPER_ADMIN:
+            admin.custom_role = resolved_custom_role
+        admin.granular_permissions = cleaned_granular
         if password:
             admin.set_password(password)
         admin.save()
@@ -759,14 +996,20 @@ def create_or_update_admin_account(
             actor_type="admin",
             actor_label=actor.username,
             action=f"ویرایش حساب مدیر {admin.username}",
-            details=f"role={admin.role}, is_active={admin.is_active}, perms={len(cleaned_perms)}",
+            details=f"role={admin.role}, custom_role={admin.custom_role.slug if admin.custom_role else '-'}, perms={len(cleaned_perms)}",
+            module="rbac",
         )
         return admin
 
     if role == AdminUser.Role.SUPER_ADMIN:
         raise ValidationError({"role": "حساب های جدید فقط به عنوان مدیر یا اپراتور فرعی ایجاد می شوند."})
 
-    cleaned_perms = _sanitize_permissions_list(permissions)
+    cleaned_perms = (
+        _sanitize_permissions_list(permissions)
+        if permissions is not None and len(permissions) > 0
+        else _sanitize_permissions_list(resolved_custom_role.drawer_permissions if resolved_custom_role else permissions)
+    )
+    cleaned_granular = _sanitize_granular_permissions(granular_permissions or {})
     max_admins = load_central_config().max_admin_accounts
     with transaction.atomic():
         if AdminUser.objects.select_for_update().count() >= max_admins:
@@ -783,7 +1026,9 @@ def create_or_update_admin_account(
             last_name=last_name.strip(),
             phone=phone.strip(),
             role=role,
+            custom_role=resolved_custom_role,
             permissions=cleaned_perms,
+            granular_permissions=cleaned_granular,
             is_active=is_active,
         )
         admin.set_password(password)
@@ -794,7 +1039,8 @@ def create_or_update_admin_account(
         actor_type="admin",
         actor_label=actor.username,
         action=f"ایجاد حساب مدیر جدید {admin.username}",
-        details=f"role={admin.role}, perms={len(cleaned_perms)}",
+        details=f"role={admin.role}, custom_role={resolved_custom_role.slug if resolved_custom_role else '-'}, perms={len(cleaned_perms)}",
+        module="rbac",
     )
     return admin
 
@@ -821,4 +1067,111 @@ def delete_admin_account(*, actor: AdminUser, target_id: str) -> None:
         actor_label=actor.username,
         action=f"حذف حساب مدیر فرعی {username}",
         details=f"deleted_admin_id={target_id}",
+        module="rbac",
     )
+
+
+def _default_layout_config() -> dict[str, Any]:
+    return {
+        "order": [],
+        "hiddenSections": [],
+        "groups": [],
+    }
+
+
+def _sanitize_layout_config(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return _default_layout_config()
+    allowed = set(ADMIN_PERMISSION_KEYS)
+    order: list[str] = []
+    seen_order: set[str] = set()
+    for item in (raw.get("order") or []):
+        k = str(item).strip()
+        if k in allowed and k not in seen_order:
+            seen_order.add(k)
+            order.append(k)
+
+    # Guardrail: never allow hiding "panel_layout" so admin never locks out layout settings
+    hidden: list[str] = []
+    seen_hidden: set[str] = set()
+    for item in (raw.get("hiddenSections") or raw.get("hidden_sections") or []):
+        k = str(item).strip()
+        if k in allowed and k != "panel_layout" and k not in seen_hidden:
+            seen_hidden.add(k)
+            hidden.append(k)
+
+    groups: list[dict[str, Any]] = []
+    seen_group_ids: set[str] = set()
+    for idx, g in enumerate(raw.get("groups") or []):
+        if not isinstance(g, dict):
+            continue
+        title = str(g.get("title") or "").strip()[:80]
+        if not title:
+            continue
+        gid = str(g.get("id") or f"grp-{idx + 1}").strip()[:40]
+        if gid in seen_group_ids:
+            continue
+        seen_group_ids.add(gid)
+        section_keys: list[str] = []
+        seen_sk: set[str] = set()
+        for sk in (g.get("sectionKeys") or g.get("section_keys") or []):
+            s = str(sk).strip()
+            if s in allowed and s not in seen_sk:
+                seen_sk.add(s)
+                section_keys.append(s)
+        groups.append(
+            {
+                "id": gid,
+                "title": title,
+                "sectionKeys": section_keys,
+                "collapsed": bool(g.get("collapsed", False)),
+            }
+        )
+
+    return {
+        "order": order,
+        "hiddenSections": hidden,
+        "groups": groups,
+    }
+
+
+def get_or_create_panel_preferences(admin: AdminUser) -> AdminPanelPreference:
+    pref, _ = AdminPanelPreference.objects.get_or_create(
+        admin_user=admin,
+        defaults={
+            "pinned_sections": [],
+            "layout_config": _default_layout_config(),
+        },
+    )
+    return pref
+
+
+def update_panel_preferences(
+    *,
+    admin: AdminUser,
+    pinned_sections: list[str] | None = None,
+    layout_config: dict[str, Any] | None = None,
+) -> AdminPanelPreference:
+    pref = get_or_create_panel_preferences(admin)
+    allowed = set(ADMIN_PERMISSION_KEYS)
+    if pinned_sections is not None:
+        cleaned_pins: list[str] = []
+        seen: set[str] = set()
+        for item in pinned_sections:
+            k = str(item).strip()
+            if k in allowed and k not in seen:
+                seen.add(k)
+                cleaned_pins.append(k)
+        pref.pinned_sections = cleaned_pins[:24]
+    if layout_config is not None:
+        pref.layout_config = _sanitize_layout_config(layout_config)
+    pref.save()
+    return pref
+
+
+def reset_panel_preferences(*, admin: AdminUser) -> AdminPanelPreference:
+    pref = get_or_create_panel_preferences(admin)
+    pref.pinned_sections = []
+    pref.layout_config = _default_layout_config()
+    pref.save()
+    return pref

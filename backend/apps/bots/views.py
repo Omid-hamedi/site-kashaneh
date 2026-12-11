@@ -36,7 +36,7 @@ class AdminBotConfigListView(APIView):
     permission_classes = [HasAdminPermission.for_keys("bots")]
 
     def get(self, request):
-        configs = BotChannelConfig.objects.all().order_by("platform")
+        configs = BotChannelConfig.objects.select_related("telethon_config").all().order_by("platform")
         return Response(
             {
                 "bots": BotChannelConfigSerializer(configs, many=True).data,
@@ -49,18 +49,124 @@ class AdminBotConfigDetailView(APIView):
     authentication_classes = [AdminJWTAuthentication]
     permission_classes = [HasAdminPermission.for_keys("bots")]
 
+    def get(self, request, platform: str):
+        cfg = get_object_or_404(
+            BotChannelConfig.objects.select_related("telethon_config"), platform=platform
+        )
+        return Response(BotChannelConfigSerializer(cfg).data)
+
     def patch(self, request, platform: str):
-        cfg = get_object_or_404(BotChannelConfig, platform=platform)
-        serializer = BotChannelConfigSerializer(cfg, data=request.data, partial=True)
+        from .models import TelethonAccountConfig
+        from .proxy_manager import encrypt_proxy_password
+        from .serializers import TelethonCredentialsUpdateSerializer
+        from .telethon_service import TelethonValidationError, validate_telethon_credentials_input
+
+        cfg = get_object_or_404(
+            BotChannelConfig.objects.select_related("telethon_config"), platform=platform
+        )
+        raw_data = request.data if isinstance(request.data, dict) else {}
+        serializer = BotChannelConfigSerializer(cfg, data=raw_data, partial=True)
         serializer.is_valid(raise_exception=True)
+
+        telethon_payload = raw_data.get("telethon")
+        updated_secret_flags: list[str] = []
+        if (
+            platform == BotChannelConfig.Platform.TELEGRAM_SUPPLEMENTAL
+            and isinstance(telethon_payload, dict)
+        ):
+            t_serializer = TelethonCredentialsUpdateSerializer(data=telethon_payload, partial=True)
+            t_serializer.is_valid(raise_exception=True)
+            td = t_serializer.validated_data
+            telethon_cfg, _ = TelethonAccountConfig.objects.get_or_create(channel=cfg)
+
+            try:
+                checked = validate_telethon_credentials_input(
+                    auth_mode=td.get("auth_mode", telethon_cfg.auth_mode),
+                    proxy_mode=td.get("proxy_mode", telethon_cfg.proxy_mode),
+                    api_id=td.get("api_id", ""),
+                    api_hash=td.get("api_hash", ""),
+                    bot_token=td.get("bot_token", ""),
+                    session_string=td.get("session_string", ""),
+                    phone_number=td.get("phone_number", ""),
+                    flood_sleep_threshold=td.get(
+                        "flood_sleep_threshold", telethon_cfg.flood_sleep_threshold
+                    ),
+                )
+            except TelethonValidationError as exc:
+                return Response(
+                    {"detail": exc.message, "field": f"telethon.{exc.field}"},
+                    status=400,
+                )
+
+            if "auth_mode" in td:
+                telethon_cfg.auth_mode = checked["auth_mode"]
+            if "proxy_mode" in td:
+                telethon_cfg.proxy_mode = checked["proxy_mode"]
+            if "session_name" in td:
+                telethon_cfg.session_name = str(td["session_name"]).strip()
+            if "device_model" in td:
+                telethon_cfg.device_model = str(td["device_model"]).strip()
+            if "system_version" in td:
+                telethon_cfg.system_version = str(td["system_version"]).strip()
+            if "app_version" in td:
+                telethon_cfg.app_version = str(td["app_version"]).strip()
+            if "use_large_media_upload" in td:
+                telethon_cfg.use_large_media_upload = bool(td["use_large_media_upload"])
+            if "auto_reconnect" in td:
+                telethon_cfg.auto_reconnect = bool(td["auto_reconnect"])
+            if "flood_sleep_threshold" in td:
+                telethon_cfg.flood_sleep_threshold = checked["flood_sleep_threshold"]
+
+            if td.get("clear_all_credentials"):
+                telethon_cfg.api_id_encrypted = ""
+                telethon_cfg.api_hash_encrypted = ""
+                telethon_cfg.bot_token_encrypted = ""
+                telethon_cfg.session_string_encrypted = ""
+                telethon_cfg.phone_number_encrypted = ""
+                updated_secret_flags.append("cleared_all")
+            else:
+                if td.get("clear_bot_token"):
+                    telethon_cfg.bot_token_encrypted = ""
+                    updated_secret_flags.append("cleared_bot_token")
+                if td.get("clear_session_string"):
+                    telethon_cfg.session_string_encrypted = ""
+                    updated_secret_flags.append("cleared_session")
+                if td.get("clear_phone_number"):
+                    telethon_cfg.phone_number_encrypted = ""
+                    updated_secret_flags.append("cleared_phone")
+
+            if checked["api_id"]:
+                telethon_cfg.api_id_encrypted = encrypt_proxy_password(checked["api_id"])
+                updated_secret_flags.append("api_id")
+            if checked["api_hash"]:
+                telethon_cfg.api_hash_encrypted = encrypt_proxy_password(checked["api_hash"])
+                updated_secret_flags.append("api_hash")
+            if checked["bot_token"]:
+                telethon_cfg.bot_token_encrypted = encrypt_proxy_password(checked["bot_token"])
+                updated_secret_flags.append("bot_token")
+            if checked["session_string"]:
+                telethon_cfg.session_string_encrypted = encrypt_proxy_password(checked["session_string"])
+                updated_secret_flags.append("session_string")
+            if checked["phone_number"]:
+                telethon_cfg.phone_number_encrypted = encrypt_proxy_password(checked["phone_number"])
+                updated_secret_flags.append("phone_number")
+
+            telethon_cfg.save()
+            cfg.refresh_from_db()
+
         updated = serializer.save()
+        if hasattr(updated, "_evaluated_runtime_status"):
+            delattr(updated, "_evaluated_runtime_status")
         AuditLog.objects.create(
             level=AuditLog.Level.INFO,
             module="bots",
             actor_type="admin",
             actor_label=request.user.account.username,
             action=f"تغییر تنظیمات ربات {platform}",
-            details=f"enabled={updated.enabled}; destination={updated.destination}",
+            details=(
+                f"enabled={updated.enabled}; destination={updated.destination}; "
+                f"telethon_updated_fields={','.join(updated_secret_flags) or 'none'}"
+            ),
         )
         return Response(BotChannelConfigSerializer(updated).data)
 

@@ -216,29 +216,96 @@ def upload_library_media(
         raise
 
 
+def get_media_dependencies(*, media: PropertyMedia) -> dict[str, Any]:
+    """Inspect all property and CMS references to a media asset before deletion."""
+    linked_properties: list[dict[str, Any]] = []
+    if media.property_id and media.property:
+        p = media.property
+        linked_properties.append(
+            {
+                "id": str(p.id),
+                "code": p.code,
+                "title": p.title,
+                "category": p.category.slug if p.category_id else "",
+                "deal_type": p.deal_type,
+                "status": p.status,
+            }
+        )
+
+    cms_references: list[str] = []
+    try:
+        from apps.cms_settings.models import AboutContactConfig, HeroSlide, SiteSettings
+
+        media_id_str = str(media.id)
+        for slide in HeroSlide.objects.filter(image_url__icontains=media_id_str):
+            cms_references.append(f"اسلایدر صفحه اصلی: {slide.title}")
+        settings_obj = SiteSettings.objects.filter(singleton_key="default").first()
+        if settings_obj and media_id_str in (settings_obj.brand_logo_url or ""):
+            cms_references.append("لوگوی اصلی برند سایت")
+        about_obj = AboutContactConfig.objects.filter(singleton_key="default").first()
+        if about_obj and (
+            media_id_str in (about_obj.about_office_image_url or "")
+            or media_id_str in (about_obj.about_management_image_url or "")
+        ):
+            cms_references.append("تصاویر صفحه درباره ما")
+    except Exception:
+        pass
+
+    has_active_links = any(item.get("status") == Property.Status.ACTIVE for item in linked_properties)
+    usage_count = len(linked_properties) + len(cms_references)
+    return {
+        "media_id": str(media.id),
+        "usage_count": usage_count,
+        "has_active_links": has_active_links,
+        "linked_properties": linked_properties,
+        "cms_references": cms_references,
+        "can_delete_without_force": usage_count == 0,
+    }
+
+
 def update_media_metadata(
     *,
     media: PropertyMedia,
     actor: AdminUser,
     title: str | None = None,
     alt_text: str | None = None,
+    property_code: str | None = None,
 ) -> PropertyMedia:
-    """Update display title and alt text without altering physical storage keys or URL."""
+    """Update display title, alt text, and optional property link without altering storage keys."""
     with transaction.atomic():
-        locked = PropertyMedia.objects.select_for_update().get(id=media.id)
+        locked = PropertyMedia.objects.select_for_update().select_related("property").get(id=media.id)
+        update_fields = ["updated_at"]
         if title is not None:
             locked.title = title.strip()[:180]
+            update_fields.append("title")
         if alt_text is not None:
             locked.alt_text = alt_text.strip()[:220]
-        locked.save(update_fields=["title", "alt_text", "updated_at"])
+            update_fields.append("alt_text")
+        if property_code is not None:
+            clean_code = property_code.strip()
+            if not clean_code:
+                locked.property = None
+                if locked.scope == PropertyMedia.Scope.PROPERTY:
+                    locked.scope = PropertyMedia.Scope.LIBRARY
+                locked.is_primary = False
+                update_fields.extend(["property", "scope", "is_primary"])
+            else:
+                prop = Property.objects.filter(code__iexact=clean_code).first()
+                if not prop:
+                    raise ValidationError({"property_code": f"ملکی با کد «{clean_code}» یافت نشد."})
+                locked.property = prop
+                locked.scope = PropertyMedia.Scope.PROPERTY
+                update_fields.extend(["property", "scope"])
+        locked.save(update_fields=list(dict.fromkeys(update_fields)))
         AuditLog.objects.create(
             level=AuditLog.Level.INFO,
             module="media",
             actor_type="admin",
             actor_label=actor.username,
-            action="بروزرسانی عنوان رسانه بدون تغییر مسیر فایل",
+            action="بروزرسانی مشخصات رسانه بدون تغییر مسیر فایل",
             details=f"media_id={locked.id}",
         )
+    invalidate_property_caches()
     return locked
 
 
@@ -436,8 +503,20 @@ def reorder_property_media(*, prop: Property, actor: AdminUser, media_ids: list[
     return list(PropertyMedia.objects.filter(property=prop).order_by("sort_order", "created_at"))
 
 
-def delete_property_media(*, media: PropertyMedia, actor: AdminUser) -> None:
-    """Delete DB record and physical files strictly in lockstep; fails loudly if disk unlink fails."""
+def delete_property_media(
+    *, media: PropertyMedia, actor: AdminUser, force_unlink: bool = False
+) -> None:
+    """Delete DB record and physical files with strict dependency guardrails unless force_unlink=True."""
+    deps = get_media_dependencies(media=media)
+    if deps["has_active_links"] and not force_unlink:
+        linked_codes = "، ".join(p["code"] for p in deps["linked_properties"])
+        raise ValidationError(
+            {
+                "detail": f"این فایل در آگهی فعال ({linked_codes}) استفاده شده است. برای حذف، ابتدا اتصال فایل را لغو یا تایید نهایی کنید.",
+                "code": "MEDIA_IN_USE",
+            }
+        )
+
     with transaction.atomic():
         locked = PropertyMedia.objects.select_for_update().select_related("property").get(id=media.id)
         prop = locked.property
@@ -451,7 +530,7 @@ def delete_property_media(*, media: PropertyMedia, actor: AdminUser) -> None:
             actor_type="admin",
             actor_label=actor.username,
             action=f"حذف فیزیکی رسانه {target_label}",
-            details=f"media_id={locked.id}",
+            details=f"media_id={locked.id}, force_unlink={force_unlink}",
         )
         locked.delete()
 
@@ -471,3 +550,58 @@ def delete_property_media(*, media: PropertyMedia, actor: AdminUser) -> None:
                 next_img.save(update_fields=["is_primary", "updated_at"])
 
     invalidate_property_caches()
+
+
+def batch_media_operation(
+    *,
+    actor: AdminUser,
+    action: str,
+    media_ids: list[Any],
+    alt_text: str = "",
+    property_code: str = "",
+    force_unlink: bool = False,
+) -> dict[str, Any]:
+    items = list(PropertyMedia.objects.select_related("property", "property__category").filter(id__in=media_ids))
+    if not items:
+        raise ValidationError({"media_ids": "هیچ رسانه معتبری انتخاب نشده است."})
+
+    if action == "update_alt":
+        updated_ids: list[str] = []
+        for item in items:
+            update_media_metadata(media=item, actor=actor, alt_text=alt_text)
+            updated_ids.append(str(item.id))
+        return {"action": action, "updated_count": len(updated_ids), "updated_ids": updated_ids}
+
+    if action == "link_property":
+        updated_ids = []
+        for item in items:
+            update_media_metadata(media=item, actor=actor, property_code=property_code)
+            updated_ids.append(str(item.id))
+        return {"action": action, "updated_count": len(updated_ids), "updated_ids": updated_ids}
+
+    if action == "delete":
+        deleted_ids: list[str] = []
+        blocked: list[dict[str, Any]] = []
+        for item in items:
+            deps = get_media_dependencies(media=item)
+            if deps["has_active_links"] and not force_unlink:
+                blocked.append({"id": str(item.id), "title": item.title, "linked_properties": deps["linked_properties"]})
+                continue
+            delete_property_media(media=item, actor=actor, force_unlink=force_unlink)
+            deleted_ids.append(str(item.id))
+        if blocked and not deleted_ids:
+            raise ValidationError(
+                {
+                    "detail": "برخی فایل های انتخابی به آگهی های فعال متصل هستند و بدون لغو اتصال حذف نمی شوند.",
+                    "code": "MEDIA_BATCH_IN_USE",
+                }
+            )
+        return {
+            "action": action,
+            "deleted_count": len(deleted_ids),
+            "deleted_ids": deleted_ids,
+            "blocked": blocked,
+        }
+
+    raise ValidationError({"action": "عملیات گروهی نامعتبر است."})
+

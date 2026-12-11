@@ -20,6 +20,7 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
     token_configured = serializers.SerializerMethodField()
     polling_active = serializers.SerializerMethodField()
     capabilities = serializers.SerializerMethodField()
+    telethon = serializers.SerializerMethodField()
 
     class Meta:
         model = BotChannelConfig
@@ -50,6 +51,7 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "last_error_at",
             "last_error_message",
             "capabilities",
+            "telethon",
             "updated_at",
         )
         read_only_fields = (
@@ -69,6 +71,7 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "last_message_replied_at",
             "last_error_at",
             "last_error_message",
+            "telethon",
             "updated_at",
         )
 
@@ -108,9 +111,7 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
         return bool(self._get_eval(obj)["env_enabled"])
 
     def get_token_configured(self, obj: BotChannelConfig) -> bool:
-        cfg = load_central_config()
-        p_cfg = getattr(cfg, obj.platform, None)
-        return bool(p_cfg and not is_placeholder_value(p_cfg.token_or_secret))
+        return bool(self._get_eval(obj)["token_configured"])
 
     def get_polling_active(self, obj: BotChannelConfig) -> bool:
         return bool(self._get_eval(obj)["listener_active"])
@@ -118,6 +119,42 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
     def get_capabilities(self, obj: BotChannelConfig) -> dict:
         cap = PLATFORM_CAPABILITIES.get(obj.platform)
         return asdict(cap) if cap else {}
+
+    def get_telethon(self, obj: BotChannelConfig) -> dict | None:
+        if obj.platform != BotChannelConfig.Platform.TELEGRAM_SUPPLEMENTAL:
+            return None
+        from .telethon_service import mask_telethon_config_for_admin
+
+        cfg = load_central_config()
+        telethon_cfg = getattr(obj, "telethon_config", None)
+        return mask_telethon_config_for_admin(telethon_cfg, cfg.telegram_supplemental)
+
+
+class TelethonCredentialsUpdateSerializer(serializers.Serializer):
+    auth_mode = serializers.ChoiceField(choices=["bot_token", "user_session"], required=False)
+    proxy_mode = serializers.ChoiceField(
+        choices=["central", "mtproto_first", "direct"], required=False
+    )
+    api_id = serializers.CharField(max_length=32, required=False, allow_blank=True, write_only=True)
+    api_hash = serializers.CharField(max_length=128, required=False, allow_blank=True, write_only=True)
+    bot_token = serializers.CharField(max_length=256, required=False, allow_blank=True, write_only=True)
+    session_string = serializers.CharField(
+        max_length=2048, required=False, allow_blank=True, write_only=True
+    )
+    phone_number = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, write_only=True
+    )
+    session_name = serializers.CharField(max_length=80, required=False, allow_blank=False)
+    device_model = serializers.CharField(max_length=80, required=False, allow_blank=False)
+    system_version = serializers.CharField(max_length=60, required=False, allow_blank=False)
+    app_version = serializers.CharField(max_length=40, required=False, allow_blank=False)
+    use_large_media_upload = serializers.BooleanField(required=False)
+    auto_reconnect = serializers.BooleanField(required=False)
+    flood_sleep_threshold = serializers.IntegerField(min_value=0, max_value=300, required=False)
+    clear_all_credentials = serializers.BooleanField(required=False, default=False)
+    clear_bot_token = serializers.BooleanField(required=False, default=False)
+    clear_session_string = serializers.BooleanField(required=False, default=False)
+    clear_phone_number = serializers.BooleanField(required=False, default=False)
 
 
 class PublicationJobSerializer(serializers.ModelSerializer):

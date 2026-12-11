@@ -55,7 +55,19 @@ class SeoSettings(UUIDTimeStampedModel):
     site_title_template = models.CharField(max_length=160, default="{title} | املاک کاشانه")
     default_title = models.CharField(max_length=160, default="املاک کاشانه | سامانه هوشمند املاک تبریز")
     default_description = models.TextField(blank=True)
+    default_keywords = models.JSONField(default=list, blank=True)
     og_site_name = models.CharField(max_length=120, default="املاک کاشانه")
+    default_og_title = models.CharField(max_length=160, blank=True)
+    default_og_description = models.TextField(blank=True)
+    og_default_image = models.CharField(max_length=500, blank=True)
+    property_title_pattern = models.CharField(
+        max_length=200,
+        default="{deal_type} {category} {area} متری در {district} {city} | املاک کاشانه",
+    )
+    property_description_pattern = models.TextField(
+        default="{deal_type} {category} با کد {code} در محدوده {district} {city}. {price_text}. برای مشاهده تصاویر و جزییات کامل کلیک کنید."
+    )
+    default_schema_type = models.CharField(max_length=48, default="RealEstateAgent")
     enable_schema_markup = models.BooleanField(default=True)
     enable_canonical_urls = models.BooleanField(default=True)
     auto_generate_sitemap = models.BooleanField(default=True)

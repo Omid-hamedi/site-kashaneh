@@ -1,7 +1,7 @@
-"""DRF API views for customer auth, independent admin auth, TOTP, sessions, and RBAC."""
+"""DRF API views for customer auth, independent admin auth, custom RBAC roles, panel preferences, TOTP, and sessions."""
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -9,8 +9,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from apps.audit.models import AuditLog
+
 from .authentication import AdminJWTAuthentication, CustomerJWTAuthentication
-from .models import AdminUser, AuthSession, OTPChallenge, UserLoginEvent
+from .models import AdminRole, AdminUser, AuthSession, OTPChallenge, UserLoginEvent
 from .permissions import (
     HasAdminPermission,
     IsAdminAuthenticated,
@@ -19,6 +21,10 @@ from .permissions import (
 )
 from .serializers import (
     AdminLoginSerializer,
+    AdminPanelPreferenceSerializer,
+    AdminPanelPreferenceWriteSerializer,
+    AdminRoleSerializer,
+    AdminRoleWriteSerializer,
     AdminTOTPDisableSerializer,
     AdminTOTPVerifySerializer,
     AdminUserPublicSerializer,
@@ -38,9 +44,13 @@ from .serializers import (
 from .services import (
     confirm_customer_password_reset,
     create_or_update_admin_account,
+    create_or_update_admin_role,
     delete_admin_account,
+    delete_admin_role,
     disable_admin_totp,
     enable_admin_totp,
+    get_or_create_panel_preferences,
+    list_admin_roles,
     login_admin,
     login_customer_with_otp,
     login_customer_with_password,
@@ -48,8 +58,10 @@ from .services import (
     refresh_scoped_token,
     register_customer,
     request_otp_challenge,
+    reset_panel_preferences,
     revoke_auth_session,
     setup_admin_totp,
+    update_panel_preferences,
     verify_customer_registration_phone,
 )
 
@@ -287,7 +299,7 @@ class AdminSessionVerifyView(APIView):
     permission_classes = [IsAdminAuthenticated]
 
     def get(self, request):
-        account = request.user.account
+        account = AdminUser.objects.select_related("custom_role").get(id=request.user.account.id)
         return Response(
             {
                 "authenticated": True,
@@ -363,7 +375,7 @@ class AdminAccountsCollectionView(APIView):
     permission_classes = [IsSuperAdmin]
 
     def get(self, request):
-        admins = AdminUser.objects.all().order_by("-created_at")
+        admins = AdminUser.objects.select_related("custom_role").all().order_by("-created_at")
         return Response(AdminUserPublicSerializer(admins, many=True).data)
 
     def post(self, request):
@@ -379,7 +391,9 @@ class AdminAccountsCollectionView(APIView):
             role=d.get("role", AdminUser.Role.EDITOR),
             password=d.get("password"),
             is_active=d.get("is_active", True),
-            permissions=d.get("permissions", []),
+            permissions=d.get("permissions"),
+            custom_role_id=str(d["custom_role_id"]) if d.get("custom_role_id") else None,
+            granular_permissions=d.get("granular_permissions"),
         )
         return Response(AdminUserPublicSerializer(admin).data, status=status.HTTP_201_CREATED)
 
@@ -392,12 +406,15 @@ class AdminAccountDetailView(APIView):
         serializer = AdminUserWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
-        target = AdminUser.objects.filter(id=admin_id).first()
+        target = AdminUser.objects.select_related("custom_role").filter(id=admin_id).first()
         if not target:
             return Response(
                 {"error": {"code": "NOT_FOUND", "message": "حساب مدیر یافت نشد.", "field_errors": {}}},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        custom_role_param: str | None = None
+        if "custom_role_id" in d:
+            custom_role_param = str(d["custom_role_id"]) if d["custom_role_id"] else ""
         updated = create_or_update_admin_account(
             actor=request.user.account,
             target_id=str(target.id),
@@ -409,12 +426,126 @@ class AdminAccountDetailView(APIView):
             password=d.get("password"),
             is_active=d.get("is_active", target.is_active),
             permissions=d["permissions"] if "permissions" in d else None,
+            custom_role_id=custom_role_param,
+            granular_permissions=d["granular_permissions"] if "granular_permissions" in d else None,
         )
         return Response(AdminUserPublicSerializer(updated).data)
 
     def delete(self, request, admin_id):
         delete_admin_account(actor=request.user.account, target_id=str(admin_id))
         return Response({"deleted": True, "id": str(admin_id)})
+
+
+class AdminRoleCollectionView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [IsSuperAdmin]
+
+    def get(self, request):
+        list_admin_roles()
+        roles = AdminRole.objects.annotate(members_count_val=Count("admin_users")).order_by(
+            "-is_system", "name"
+        )
+        return Response({"results": AdminRoleSerializer(roles, many=True).data})
+
+    def post(self, request):
+        serializer = AdminRoleWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        role_obj = create_or_update_admin_role(
+            actor=request.user.account,
+            name=d["name"],
+            slug=d.get("slug", ""),
+            description=d.get("description", ""),
+            drawer_permissions=d.get("drawer_permissions", []),
+            crud_permissions=d.get("crud_permissions", {}),
+            action_permissions=d.get("action_permissions", []),
+            subsection_permissions=d.get("subsection_permissions", {}),
+        )
+        return Response(AdminRoleSerializer(role_obj).data, status=status.HTTP_201_CREATED)
+
+
+class AdminRoleDetailView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [IsSuperAdmin]
+
+    def patch(self, request, role_id):
+        serializer = AdminRoleWriteSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        existing = AdminRole.objects.filter(id=role_id).first()
+        if not existing:
+            return Response({"detail": "نقش مورد نظر یافت نشد."}, status=status.HTTP_404_NOT_FOUND)
+        role_obj = create_or_update_admin_role(
+            actor=request.user.account,
+            role_id=str(role_id),
+            name=d.get("name", existing.name),
+            slug=d.get("slug", existing.slug),
+            description=d.get("description", existing.description),
+            drawer_permissions=d.get("drawer_permissions", existing.drawer_permissions),
+            crud_permissions=d.get("crud_permissions", existing.crud_permissions),
+            action_permissions=d.get("action_permissions", existing.action_permissions),
+            subsection_permissions=d.get("subsection_permissions", existing.subsection_permissions),
+        )
+        return Response(AdminRoleSerializer(role_obj).data)
+
+    def delete(self, request, role_id):
+        delete_admin_role(actor=request.user.account, role_id=str(role_id))
+        return Response({"deleted": True, "id": str(role_id)})
+
+
+class AdminRoleAuditListView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [IsSuperAdmin]
+
+    def get(self, request):
+        logs = AuditLog.objects.filter(module__in=["rbac", "auth"]).order_by("-created_at")[:100]
+        results = [
+            {
+                "id": str(log.id),
+                "level": log.level,
+                "module": log.module,
+                "actor_label": log.actor_label,
+                "action": log.action,
+                "details": log.details,
+                "created_at": log.created_at.isoformat(),
+            }
+            for log in logs
+        ]
+        return Response({"results": results})
+
+
+class AdminPanelPreferenceView(APIView):
+    """Per-admin independent sidebar pinning, ordering, grouping, and visibility preferences."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [IsAdminAuthenticated]
+
+    def get(self, request):
+        pref = get_or_create_panel_preferences(request.user.account)
+        return Response(AdminPanelPreferenceSerializer(pref).data)
+
+    def put(self, request):
+        serializer = AdminPanelPreferenceWriteSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        pref = update_panel_preferences(
+            admin=request.user.account,
+            pinned_sections=d.get("pinned_sections"),
+            layout_config=d.get("layout_config"),
+        )
+        return Response(AdminPanelPreferenceSerializer(pref).data)
+
+    def patch(self, request):
+        return self.put(request)
+
+
+class AdminPanelPreferenceResetView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [IsAdminAuthenticated]
+
+    def post(self, request):
+        pref = reset_panel_preferences(admin=request.user.account)
+        return Response(AdminPanelPreferenceSerializer(pref).data)
 
 
 class AdminUserLoginEventListView(APIView):

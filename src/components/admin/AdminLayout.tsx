@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   BarChart3,
   Bell,
   Bot,
@@ -11,17 +12,22 @@ import {
   ExternalLink,
   EyeOff,
   FileText,
+  FolderOpen,
   Globe,
   Hash,
   Home,
   Inbox,
   LayoutDashboard,
+  LayoutGrid,
   Lock,
   LogOut,
   MapPin,
   Megaphone,
   Menu,
   Moon,
+  Pin,
+  PinOff,
+  Search,
   Send,
   Settings,
   ShieldAlert,
@@ -29,6 +35,7 @@ import {
   Sparkles,
   Sun,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -40,12 +47,13 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatDateTimeFa, roleLabel } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
-import type { AdminPermissionKey, SystemLog } from '../../types/kashaneh';
+import type { AdminPanelPreferences, AdminPermissionKey, SystemLog } from '../../types/kashaneh';
 import { BrandEmblem, useSiteBrand } from '../layout/BrandEmblem';
 
-type RoutePermissionRequirement = AdminPermissionKey | 'primary_only';
+export type RoutePermissionRequirement = AdminPermissionKey | 'primary_only';
 
-interface AdminNavItem {
+export interface AdminNavItem {
+  id: string;
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -54,15 +62,16 @@ interface AdminNavItem {
   sectionKey?: string;
 }
 
-const ADMIN_NAV: AdminNavItem[] = [
-  { to: '/admin/dashboard', label: 'داشبورد', icon: LayoutDashboard, end: true, permission: 'overview', sectionKey: 'admin_overview' },
-  { to: '/admin/properties', label: 'مدیریت املاک و فایل ها', icon: Building2, end: false, permission: 'properties', sectionKey: 'admin_properties' },
-  { to: '/admin/saved-locations', label: 'مکان های ذخیره شده', icon: MapPin, end: true, permission: 'saved_locations', sectionKey: 'admin_saved_locations' },
-  { to: '/admin/private-information', label: 'اطلاعات محرمانه', icon: Lock, end: true, permission: 'confidential', sectionKey: 'admin_confidential' },
-  { to: '/admin/categories', label: 'انواع ملک و کدگذاری', icon: Hash, end: true, permission: 'coding', sectionKey: 'admin_coding' },
-  { to: '/admin/reports', label: 'آمار و گزارش ها', icon: BarChart3, end: true, permission: 'reports', sectionKey: 'admin_reports' },
-  { to: '/admin/homepage', label: 'مدیریت صفحه اصلی', icon: Home, end: true, permission: 'content', sectionKey: 'admin_homepage' },
+export const ADMIN_NAV: AdminNavItem[] = [
+  { id: 'dashboard', to: '/admin/dashboard', label: 'داشبورد', icon: LayoutDashboard, end: true, permission: 'overview', sectionKey: 'admin_overview' },
+  { id: 'properties', to: '/admin/properties', label: 'مدیریت املاک و فایل ها', icon: Building2, end: false, permission: 'properties', sectionKey: 'admin_properties' },
+  { id: 'saved_locations', to: '/admin/saved-locations', label: 'مکان های ذخیره شده', icon: MapPin, end: true, permission: 'saved_locations', sectionKey: 'admin_saved_locations' },
+  { id: 'private_information', to: '/admin/private-information', label: 'اطلاعات محرمانه', icon: Lock, end: true, permission: 'confidential', sectionKey: 'admin_confidential' },
+  { id: 'categories', to: '/admin/categories', label: 'انواع ملک و کدگذاری', icon: Hash, end: true, permission: 'coding', sectionKey: 'admin_coding' },
+  { id: 'reports', to: '/admin/reports', label: 'آمار و گزارش ها', icon: BarChart3, end: true, permission: 'reports', sectionKey: 'admin_reports' },
+  { id: 'homepage', to: '/admin/homepage', label: 'مدیریت صفحه اصلی', icon: Home, end: true, permission: 'content', sectionKey: 'admin_homepage' },
   {
+    id: 'about_contact',
     to: '/admin/about-contact-settings',
     label: 'تنظیمات درباره ما و تماس با ما',
     icon: FileText,
@@ -70,11 +79,12 @@ const ADMIN_NAV: AdminNavItem[] = [
     permission: 'content',
     sectionKey: 'admin_about_contact',
   },
-  { to: '/admin/messages', label: 'مدیریت پیام ها', icon: Megaphone, end: true, permission: 'messages', sectionKey: 'admin_messages' },
-  { to: '/admin/visibility', label: 'پنهان کردن', icon: EyeOff, end: true, permission: 'visibility', sectionKey: 'admin_visibility' },
-  { to: '/admin/ads', label: 'آگهی ها و قالب های انتشار', icon: Sparkles, end: false, permission: 'ad_templates', sectionKey: 'admin_ads' },
-  { to: '/admin/integrations', label: 'ارتباطات، شبکه ها و ربات ها', icon: Send, end: false, permission: 'bots', sectionKey: 'admin_integrations' },
+  { id: 'messages', to: '/admin/messages', label: 'مدیریت پیام ها', icon: Megaphone, end: true, permission: 'messages', sectionKey: 'admin_messages' },
+  { id: 'visibility', to: '/admin/visibility', label: 'پنهان کردن', icon: EyeOff, end: true, permission: 'visibility', sectionKey: 'admin_visibility' },
+  { id: 'ads', to: '/admin/ads', label: 'آگهی ها و قالب های انتشار', icon: Sparkles, end: false, permission: 'ad_templates', sectionKey: 'admin_ads' },
+  { id: 'integrations', to: '/admin/integrations', label: 'ارتباطات، شبکه ها و ربات ها', icon: Send, end: false, permission: 'bots', sectionKey: 'admin_integrations' },
   {
+    id: 'external_connections',
     to: '/admin/external-connections',
     label: 'مدیریت ارتباطات خارجی',
     icon: Globe,
@@ -82,22 +92,51 @@ const ADMIN_NAV: AdminNavItem[] = [
     permission: 'bots',
     sectionKey: 'admin_external_connections',
   },
-  { to: '/admin/chatbot', label: 'تنظیمات چت بات', icon: Bot, end: true, permission: 'chatbot', sectionKey: 'admin_chatbot' },
-  { to: '/admin/customer-requests', label: 'ثبت درخواست مشتری', icon: Inbox, end: false, permission: 'requests', sectionKey: 'admin_requests' },
-  { to: '/admin/user-logins', label: 'ورود کاربران', icon: Users, end: true, permission: 'user_logins', sectionKey: 'admin_user_logins' },
-  { to: '/admin/settings', label: 'تنظیمات عمومی سامانه', icon: Settings, end: true, permission: 'settings', sectionKey: 'admin_settings' },
-  { to: '/admin/users', label: 'حساب ها و امنیت مدیران', icon: ShieldCheck, end: false, permission: 'primary_only' },
+  { id: 'chatbot', to: '/admin/chatbot', label: 'تنظیمات چت بات', icon: Bot, end: true, permission: 'chatbot', sectionKey: 'admin_chatbot' },
+  { id: 'customer_requests', to: '/admin/customer-requests', label: 'ثبت درخواست مشتری', icon: Inbox, end: false, permission: 'requests', sectionKey: 'admin_requests' },
+  { id: 'user_logins', to: '/admin/user-logins', label: 'ورود کاربران', icon: Users, end: true, permission: 'user_logins', sectionKey: 'admin_user_logins' },
+  { id: 'panel_layout', to: '/admin/panel-layout', label: 'مدیریت چیدمان پنل', icon: LayoutGrid, end: true, permission: 'panel_layout', sectionKey: 'admin_panel_layout' },
+  { id: 'settings', to: '/admin/settings', label: 'تنظیمات عمومی سامانه', icon: Settings, end: true, permission: 'settings', sectionKey: 'admin_settings' },
+  { id: 'users', to: '/admin/users', label: 'حساب ها و امنیت مدیران', icon: ShieldCheck, end: false, permission: 'primary_only' },
 ];
 
-const SUPPLEMENTAL_LINKS: Array<{
+interface SupplementalToolItem {
   to: string;
   label: string;
+  icon: React.ComponentType<{ className?: string }>;
   anyOf: RoutePermissionRequirement[];
-}> = [
-  { to: '/admin/seo', label: 'سئو', anyOf: ['content'] },
-  { to: '/admin/logs', label: 'لاگ سیستم', anyOf: ['settings'] },
-  { to: '/admin/security', label: 'امنیت و نشست ها', anyOf: ['primary_only'] },
-  { to: '/admin/media', label: 'رسانه ها', anyOf: ['content', 'properties'] },
+}
+
+interface SupplementalCategory {
+  id: string;
+  title: string;
+  items: SupplementalToolItem[];
+}
+
+const SUPPLEMENTAL_CATEGORIES: SupplementalCategory[] = [
+  {
+    id: 'content_seo',
+    title: 'محتوا و سئو',
+    items: [
+      { to: '/admin/seo', label: 'مرکز سئو و نقشه سایت', icon: Search, anyOf: ['content'] },
+      { to: '/admin/media', label: 'آرشیو عکس و ویدیو', icon: FolderOpen, anyOf: ['content', 'properties'] },
+    ],
+  },
+  {
+    id: 'system_security',
+    title: 'سیستم و امنیت',
+    items: [
+      { to: '/admin/logs', label: 'لاگ های سامانه', icon: Activity, anyOf: ['settings'] },
+      { to: '/admin/security', label: 'امنیت و نشست ها', icon: ShieldAlert, anyOf: ['primary_only'] },
+    ],
+  },
+  {
+    id: 'personalization',
+    title: 'شخصی سازی پنل',
+    items: [
+      { to: '/admin/panel-layout', label: 'چیدمان و سنجاق بخش ها', icon: LayoutGrid, anyOf: ['panel_layout'] },
+    ],
+  },
 ];
 
 function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[] | null {
@@ -144,6 +183,7 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   if (pathname.startsWith('/admin/chatbot')) return ['chatbot'];
   if (pathname.startsWith('/admin/customer-requests')) return ['requests'];
   if (pathname.startsWith('/admin/user-logins')) return ['user_logins'];
+  if (pathname.startsWith('/admin/panel-layout')) return ['panel_layout'];
   if (pathname.startsWith('/admin/settings') || pathname.startsWith('/admin/logs')) {
     return ['settings'];
   }
@@ -152,6 +192,16 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   }
   return null;
 }
+
+const DEFAULT_PREFERENCES: AdminPanelPreferences = {
+  pinnedDrawers: [],
+  layoutConfig: {
+    order: [],
+    hiddenSections: [],
+    groups: [],
+    drawerGroups: {},
+  },
+};
 
 export function AdminLayout({
   title,
@@ -179,11 +229,25 @@ export function AdminLayout({
   const { isVisibleCurrentViewport } = useSiteExperience();
   const location = useLocation();
   const navigate = useNavigate();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(false);
+  const [toolsDrawerOpen, setToolsDrawerOpen] = useState(() =>
+    ['/admin/seo', '/admin/media', '/admin/logs', '/admin/security'].some((p) =>
+      location.pathname.startsWith(p)
+    )
+  );
+  const [openToolCategories, setOpenToolCategories] = useState<Record<string, boolean>>({
+    content_seo: true,
+    system_security: true,
+    personalization: false,
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [notifOpen, setNotifOpen] = useState(false);
   const [recentLogs, setRecentLogs] = useState<SystemLog[]>([]);
+  const [panelPrefs, setPanelPrefs] = useState<AdminPanelPreferences>(DEFAULT_PREFERENCES);
+  const [updatingPin, setUpdatingPin] = useState<string | null>(null);
 
   const canViewLogs = hasPermission('settings');
 
@@ -199,20 +263,83 @@ export function AdminLayout({
     }
   }, [location.pathname, verifyAdminSession, canViewLogs]);
 
+  useEffect(() => {
+    if (!canAccessAdmin) return;
+    let active = true;
+    void kashanehApi
+      .getPanelPreferences()
+      .then((prefs) => {
+        if (active) setPanelPrefs(prefs);
+      })
+      .catch(() => {
+        if (active) setPanelPrefs(DEFAULT_PREFERENCES);
+      });
+
+    const handlePrefsUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<AdminPanelPreferences>).detail;
+      if (detail) setPanelPrefs(detail);
+    };
+    window.addEventListener('kashaneh:panel-preferences-updated', handlePrefsUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('kashaneh:panel-preferences-updated', handlePrefsUpdate);
+    };
+  }, [canAccessAdmin, user?.id]);
+
+  // Step 1: Strict RBAC filtering BEFORE applying any personal ordering, pinning, or grouping
   const permittedNavItems = useMemo(
     () => ADMIN_NAV.filter((item) => hasPermission(item.permission)),
     [hasPermission]
   );
 
-  const visibleNavItems = useMemo(
+  // Step 2: Global visibility filtering
+  const viewportPermittedNavItems = useMemo(
     () =>
       permittedNavItems.filter(
         (item) =>
           !item.sectionKey ||
           item.sectionKey === 'admin_visibility' ||
+          item.sectionKey === 'admin_panel_layout' ||
           isVisibleCurrentViewport(item.sectionKey)
       ),
     [permittedNavItems, isVisibleCurrentViewport]
+  );
+
+  // Step 3: Apply per-admin custom order and personal hiddenSections ONLY over permitted drawers
+  const orderedPermittedItems = useMemo(() => {
+    const order = panelPrefs.layoutConfig.order ?? [];
+    if (order.length === 0) return viewportPermittedNavItems;
+    const rank = new Map<string, number>();
+    order.forEach((key, idx) => rank.set(key, idx));
+    return [...viewportPermittedNavItems].sort((a, b) => {
+      const ra = rank.get(a.to) ?? rank.get(a.id) ?? 9999;
+      const rb = rank.get(b.to) ?? rank.get(b.id) ?? 9999;
+      if (ra !== rb) return ra - rb;
+      return viewportPermittedNavItems.indexOf(a) - viewportPermittedNavItems.indexOf(b);
+    });
+  }, [viewportPermittedNavItems, panelPrefs.layoutConfig.order]);
+
+  const hiddenPersonalSet = useMemo(
+    () => new Set(panelPrefs.layoutConfig.hiddenSections ?? []),
+    [panelPrefs.layoutConfig.hiddenSections]
+  );
+
+  const visibleNavItems = useMemo(
+    () =>
+      orderedPermittedItems.filter(
+        (item) =>
+          item.to === '/admin/panel-layout' ||
+          (!hiddenPersonalSet.has(item.to) && !hiddenPersonalSet.has(item.id))
+      ),
+    [orderedPermittedItems, hiddenPersonalSet]
+  );
+
+  const pinnedSet = useMemo(() => new Set(panelPrefs.pinnedDrawers ?? []), [panelPrefs.pinnedDrawers]);
+
+  // Strict RBAC invariant: pinned list is intersected with permitted visible drawers
+  const pinnedNavItems = useMemo(
+    () => visibleNavItems.filter((item) => pinnedSet.has(item.to) || pinnedSet.has(item.id)),
+    [visibleNavItems, pinnedSet]
   );
 
   const primaryAdminHiddenNavItems = useMemo(
@@ -222,15 +349,46 @@ export function AdminLayout({
             (item) =>
               item.sectionKey &&
               item.sectionKey !== 'admin_visibility' &&
+              item.sectionKey !== 'admin_panel_layout' &&
               !isVisibleCurrentViewport(item.sectionKey)
           )
         : [],
     [isPrimaryAdmin, permittedNavItems, isVisibleCurrentViewport]
   );
 
-  const visibleSupplementalLinks = useMemo(
+  // Custom group layout calculation (only over visible permitted drawers)
+  const groupedSections = useMemo(() => {
+    const customGroups = panelPrefs.layoutConfig.groups ?? [];
+    const drawerGroups = panelPrefs.layoutConfig.drawerGroups ?? {};
+    const validGroupIds = new Set(customGroups.map((g) => g.id));
+
+    const ungrouped: AdminNavItem[] = [];
+    const byGroup = new Map<string, AdminNavItem[]>();
+    for (const g of customGroups) byGroup.set(g.id, []);
+
+    for (const item of visibleNavItems) {
+      const gid = drawerGroups[item.to] ?? drawerGroups[item.id];
+      if (gid && validGroupIds.has(gid)) {
+        byGroup.get(gid)!.push(item);
+      } else {
+        ungrouped.push(item);
+      }
+    }
+
+    return {
+      ungrouped,
+      groups: customGroups
+        .map((g) => ({ ...g, items: byGroup.get(g.id) ?? [] }))
+        .filter((g) => g.items.length > 0),
+    };
+  }, [visibleNavItems, panelPrefs.layoutConfig.groups, panelPrefs.layoutConfig.drawerGroups]);
+
+  const visibleSupplementalCategories = useMemo(
     () =>
-      SUPPLEMENTAL_LINKS.filter((item) => item.anyOf.some((perm) => hasPermission(perm))),
+      SUPPLEMENTAL_CATEGORIES.map((cat) => ({
+        ...cat,
+        items: cat.items.filter((item) => item.anyOf.some((perm) => hasPermission(perm))),
+      })).filter((cat) => cat.items.length > 0),
     [hasPermission]
   );
 
@@ -245,6 +403,33 @@ export function AdminLayout({
     if (!routeRequiredPermissions) return true;
     return routeRequiredPermissions.some((perm) => hasPermission(perm));
   }, [canAccessAdmin, user, isPrimaryAdmin, routeRequiredPermissions, hasPermission]);
+
+  const handleTogglePin = useCallback(
+    async (e: React.MouseEvent, item: AdminNavItem) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = item.to;
+      const current = panelPrefs.pinnedDrawers ?? [];
+      const isPinned = current.includes(key) || current.includes(item.id);
+      const nextPinned = isPinned
+        ? current.filter((x) => x !== key && x !== item.id)
+        : [...current, key];
+      setUpdatingPin(key);
+      try {
+        const updated = await kashanehApi.updatePanelPreferences({ pinnedDrawers: nextPinned });
+        setPanelPrefs(updated);
+      } catch (err) {
+        showToast(
+          'خطا در ذخیره سنجاق',
+          err instanceof Error ? err.message : 'بروزرسانی سنجاق انجام نشد.',
+          'error'
+        );
+      } finally {
+        setUpdatingPin(null);
+      }
+    },
+    [panelPrefs.pinnedDrawers, showToast]
+  );
 
   if (!isAuthenticated) {
     return <Navigate to="/admin/login" state={{ from: location.pathname }} replace />;
@@ -289,7 +474,55 @@ export function AdminLayout({
     navigate('/admin/login');
   };
 
-  const firstPermittedPath = visibleNavItems[0]?.to || '/';
+  const firstPermittedPath = visibleNavItems[0]?.to || viewportPermittedNavItems[0]?.to || '/';
+
+  const renderDrawerRow = (item: AdminNavItem, isDesktopCollapsed: boolean, compact = false) => {
+    const Icon = item.icon;
+    const isDashboardRoot = item.to === '/admin/dashboard' && location.pathname === '/admin';
+    const isPinned = pinnedSet.has(item.to) || pinnedSet.has(item.id);
+
+    return (
+      <div key={`${compact ? 'pin-' : ''}${item.to}`} className="group relative flex items-center gap-1">
+        <NavLink
+          to={item.to}
+          end={item.end}
+          title={isDesktopCollapsed ? item.label : undefined}
+          onClick={() => setSidebarOpen(false)}
+          className={({ isActive }) =>
+            cn(
+              'flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 transition-colors whitespace-nowrap',
+              compact ? 'py-2 text-xs font-medium' : 'py-2.5 text-sm font-medium',
+              isDesktopCollapsed && 'justify-center px-2',
+              isActive || isDashboardRoot
+                ? 'bg-[#C59B27] text-[#060F1D] font-bold shadow-xs'
+                : 'text-slate-200 hover:bg-white/10 hover:text-white'
+            )
+          }
+        >
+          <Icon className="h-4 w-4 shrink-0" />
+          {!isDesktopCollapsed && <span className="truncate">{item.label}</span>}
+        </NavLink>
+
+        {!isDesktopCollapsed && (
+          <button
+            type="button"
+            disabled={updatingPin === item.to}
+            onClick={(e) => void handleTogglePin(e, item)}
+            title={isPinned ? 'حذف از سنجاق شده ها' : 'سنجاق به بالای پنل'}
+            aria-label={isPinned ? `برداشتن سنجاق ${item.label}` : `سنجاق ${item.label}`}
+            className={cn(
+              'shrink-0 cursor-pointer rounded-lg p-1.5 transition',
+              isPinned
+                ? 'text-[#E2C265] hover:bg-white/10'
+                : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-white/10 hover:text-white focus:opacity-100'
+            )}
+          >
+            {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const renderSidebarContent = (isDesktopCollapsed: boolean) => (
     <div className="flex min-h-full flex-col justify-between bg-[#0B1F3A] text-white">
@@ -335,38 +568,75 @@ export function AdminLayout({
           </button>
         </div>
 
-        <nav aria-label="بخش های مجاز مدیریت" className="space-y-1 p-3">
+        {/* Pinned Drawers Zone */}
+        {!isDesktopCollapsed && pinnedNavItems.length > 0 && (
+          <div className="mx-3 mt-3 rounded-xl border border-[#C59B27]/35 bg-[#C59B27]/10 p-2.5">
+            <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-bold text-[#E2C265]">
+              <span className="flex items-center gap-1.5">
+                <Pin className="h-3.5 w-3.5" />
+                بخش های سنجاق شده
+              </span>
+              <span className="rounded-full bg-[#C59B27]/25 px-1.5 py-0.5 text-[10px]">
+                {pinnedNavItems.length}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {pinnedNavItems.map((item) => renderDrawerRow(item, false, true))}
+            </div>
+          </div>
+        )}
+
+        <nav aria-label="بخش های مجاز مدیریت" className="space-y-2 p-3">
           {visibleNavItems.length > 0 ? (
-            visibleNavItems.map((item) => {
-              const Icon = item.icon;
-              const isDashboardRoot =
-                item.to === '/admin/dashboard' && location.pathname === '/admin';
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  title={isDesktopCollapsed ? item.label : undefined}
-                  onClick={() => setSidebarOpen(false)}
-                  className={({ isActive }) =>
-                    cn(
-                      'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap',
-                      isDesktopCollapsed && 'justify-center px-2',
-                      isActive || isDashboardRoot
-                        ? 'bg-[#C59B27] text-[#060F1D] font-bold shadow-xs'
-                        : 'text-slate-200 hover:bg-white/10 hover:text-white'
-                    )
-                  }
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!isDesktopCollapsed && <span className="truncate">{item.label}</span>}
-                </NavLink>
-              );
-            })
+            <>
+              {groupedSections.ungrouped.length > 0 && (
+                <div className="space-y-1">
+                  {groupedSections.ungrouped.map((item) =>
+                    renderDrawerRow(item, isDesktopCollapsed)
+                  )}
+                </div>
+              )}
+
+              {groupedSections.groups.map((grp) => {
+                const isGroupCollapsed = Boolean(collapsedGroups[grp.id]);
+                return (
+                  <div
+                    key={grp.id}
+                    className="rounded-xl border border-white/10 bg-white/[0.03] p-1.5"
+                  >
+                    {!isDesktopCollapsed && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({
+                            ...prev,
+                            [grp.id]: !isGroupCollapsed,
+                          }))
+                        }
+                        className="mb-1 flex w-full cursor-pointer items-center justify-between px-2 py-1 text-[11px] font-bold text-[#E2C265] hover:text-white"
+                      >
+                        <span className="truncate">{grp.title}</span>
+                        <ChevronDown
+                          className={cn(
+                            'h-3.5 w-3.5 shrink-0 transition-transform',
+                            isGroupCollapsed && 'rotate-180'
+                          )}
+                        />
+                      </button>
+                    )}
+                    {(!isGroupCollapsed || isDesktopCollapsed) && (
+                      <div className="space-y-1">
+                        {grp.items.map((item) => renderDrawerRow(item, isDesktopCollapsed))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </>
           ) : (
             !isDesktopCollapsed && (
               <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-200">
-                هنوز هیچ بخش مدیریتی برای این حساب فعال نشده است. با مدیر اصلی تماس بگیرید.
+                هنوز هیچ بخش مدیریتی برای این حساب فعال یا نمایان نیست.
               </div>
             )
           )}
@@ -419,19 +689,78 @@ export function AdminLayout({
           </div>
         )}
 
-        {!isDesktopCollapsed && visibleSupplementalLinks.length > 0 && (
-          <div className="mx-3 mt-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300">
-            <p className="font-semibold text-[#E2C265]">ابزارهای تکمیلی پنل</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {visibleSupplementalLinks.map((item, idx) => (
-                <React.Fragment key={item.to}>
-                  {idx > 0 && <span>·</span>}
-                  <Link to={item.to} className="underline hover:text-white">
-                    {item.label}
-                  </Link>
-                </React.Fragment>
-              ))}
-            </div>
+        {/* Categorized Collapsible Supplemental Tools Drawer */}
+        {!isDesktopCollapsed && visibleSupplementalCategories.length > 0 && (
+          <div className="mx-3 mt-2 overflow-hidden rounded-xl border border-white/10 bg-white/5 text-xs text-slate-300">
+            <button
+              type="button"
+              onClick={() => setToolsDrawerOpen((prev) => !prev)}
+              aria-expanded={toolsDrawerOpen}
+              className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-right transition hover:bg-white/5"
+            >
+              <span className="flex items-center gap-2 font-bold text-[#E2C265]">
+                <Wrench className="h-3.5 w-3.5" />
+                <span>ابزارهای تکمیلی پنل</span>
+              </span>
+              <ChevronDown
+                className={cn(
+                  'h-3.5 w-3.5 text-slate-300 transition-transform',
+                  toolsDrawerOpen && 'rotate-180'
+                )}
+              />
+            </button>
+
+            {toolsDrawerOpen && (
+              <div className="space-y-2 border-t border-white/10 p-2">
+                {visibleSupplementalCategories.map((cat) => {
+                  const catOpen = openToolCategories[cat.id] !== false;
+                  return (
+                    <div key={cat.id} className="rounded-lg bg-[#08162C]/70 p-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenToolCategories((prev) => ({
+                            ...prev,
+                            [cat.id]: !catOpen,
+                          }))
+                        }
+                        className="flex w-full cursor-pointer items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white"
+                      >
+                        <span>{cat.title}</span>
+                        <ChevronDown
+                          className={cn('h-3 w-3 transition-transform', catOpen && 'rotate-180')}
+                        />
+                      </button>
+                      {catOpen && (
+                        <div className="mt-1 space-y-1">
+                          {cat.items.map((tool) => {
+                            const ToolIcon = tool.icon;
+                            return (
+                              <NavLink
+                                key={tool.to}
+                                to={tool.to}
+                                onClick={() => setSidebarOpen(false)}
+                                className={({ isActive }) =>
+                                  cn(
+                                    'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition',
+                                    isActive
+                                      ? 'bg-[#C59B27] font-bold text-[#060F1D]'
+                                      : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                                  )
+                                }
+                              >
+                                <ToolIcon className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">{tool.label}</span>
+                              </NavLink>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -441,7 +770,11 @@ export function AdminLayout({
           <div className="mb-3">
             <p className="truncate text-sm font-semibold text-white">{user.fullName}</p>
             <p className="text-xs text-[#E2C265]">
-              {isPrimaryAdmin ? 'مدیر اصلی سامانه' : `${roleLabel(user.role)} (مدیر فرعی)`}
+              {isPrimaryAdmin
+                ? 'مدیر اصلی سامانه'
+                : user.customRoleName
+                  ? `${user.customRoleName} (${roleLabel(user.role)})`
+                  : `${roleLabel(user.role)} (مدیر فرعی)`}
             </p>
           </div>
         )}

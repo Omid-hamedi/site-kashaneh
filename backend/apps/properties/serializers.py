@@ -101,6 +101,15 @@ class PropertyPublicSerializer(serializers.ModelSerializer):
             "public_longitude",
             "coordinates",
             "description",
+            "seo_title",
+            "seo_description",
+            "seo_keywords",
+            "og_title",
+            "og_description",
+            "og_image_url",
+            "canonical_url",
+            "schema_type",
+            "no_index",
             "dynamic_fields",
             "media",
             "views_count",
@@ -210,6 +219,18 @@ class PropertyWriteSerializer(serializers.Serializer):
         max_digits=9, decimal_places=6, required=False, allow_null=True
     )
     location_selected = serializers.BooleanField(required=False)
+    slug = serializers.CharField(max_length=180, required=False, allow_blank=True)
+    seo_title = serializers.CharField(max_length=160, required=False, allow_blank=True, default="")
+    seo_description = serializers.CharField(required=False, allow_blank=True, default="")
+    seo_keywords = serializers.ListField(
+        child=serializers.CharField(max_length=80), required=False, default=list
+    )
+    og_title = serializers.CharField(max_length=160, required=False, allow_blank=True, default="")
+    og_description = serializers.CharField(required=False, allow_blank=True, default="")
+    og_image_url = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    canonical_url = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    schema_type = serializers.CharField(max_length=48, required=False, allow_blank=True, default="RealEstateListing")
+    no_index = serializers.BooleanField(required=False, default=False)
     price_change_note = serializers.CharField(max_length=255, required=False, allow_blank=True)
     status_reason = serializers.CharField(max_length=255, required=False, allow_blank=True)
 

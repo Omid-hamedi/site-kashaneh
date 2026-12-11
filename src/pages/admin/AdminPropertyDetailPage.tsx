@@ -58,7 +58,7 @@ export function AdminPropertyDetailPage() {
   // Bot preview & publish dialog state
   const [botModalOpen, setBotModalOpen] = useState(false);
   const [adTemplates, setAdTemplates] = useState<AdTemplate[]>([]);
-  const [botPlatform, setBotPlatform] = useState<'telegram' | 'rubika'>('telegram');
+  const [botPlatform, setBotPlatform] = useState<'telegram' | 'telegram_supplemental' | 'rubika'>('telegram');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [botDestination, setBotDestination] = useState<string>('');
   const [botCaption, setBotCaption] = useState<string>('');
@@ -121,7 +121,7 @@ export function AdminPropertyDetailPage() {
 
   const loadBotPreview = async (
     propId: string,
-    platform: 'telegram' | 'rubika',
+    platform: 'telegram' | 'telegram_supplemental' | 'rubika',
     templateId: string
   ) => {
     setLoadingPreview(true);
@@ -173,7 +173,13 @@ export function AdminPropertyDetailPage() {
       setBotModalOpen(false);
       showToast(
         'درخواست انتشار ثبت شد',
-        `وضعیت انتشار در ${botPlatform === 'telegram' ? 'تلگرام' : 'روبیکا'}: ${publishStatusLabel(job.status)}`,
+        `وضعیت انتشار در ${
+          botPlatform === 'telegram'
+            ? 'تلگرام'
+            : botPlatform === 'telegram_supplemental'
+              ? 'تلگرام مکمل (Telethon)'
+              : 'روبیکا'
+        }: ${publishStatusLabel(job.status)}`,
         job.status === 'failed' ? 'error' : 'success'
       );
     } catch (err) {
@@ -552,13 +558,20 @@ export function AdminPropertyDetailPage() {
                 label="بستر انتشار"
                 value={botPlatform}
                 onChange={(e) => {
-                  const nextPlat = e.target.value === 'rubika' ? 'rubika' : 'telegram';
+                  const val = e.target.value;
+                  const nextPlat =
+                    val === 'rubika'
+                      ? 'rubika'
+                      : val === 'telegram_supplemental'
+                        ? 'telegram_supplemental'
+                        : 'telegram';
                   setBotPlatform(nextPlat);
                   setBotDestination('');
                   void loadBotPreview(property.id, nextPlat, selectedTemplateId);
                 }}
               >
                 <option value="telegram">تلگرام</option>
+                <option value="telegram_supplemental">تلگرام مکمل (Telethon)</option>
                 <option value="rubika">روبیکا</option>
               </Select>
 
@@ -632,7 +645,12 @@ export function AdminPropertyDetailPage() {
                 onClick={() => void handlePublishToBot()}
               >
                 <Send className="h-4 w-4" />
-                تایید و انتشار در {botPlatform === 'telegram' ? 'تلگرام' : 'روبیکا'}
+                تایید و انتشار در{' '}
+                {botPlatform === 'telegram'
+                  ? 'تلگرام'
+                  : botPlatform === 'telegram_supplemental'
+                    ? 'تلگرام مکمل (Telethon)'
+                    : 'روبیکا'}
               </Button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-"""URL routes for customer and independent admin authentication (/api/v1/)."""
+"""URL routes for customer and independent admin authentication, custom RBAC roles, and panel preferences (/api/v1/)."""
 from __future__ import annotations
 
 from django.urls import path
@@ -8,7 +8,12 @@ from .views import (
     AdminAccountsCollectionView,
     AdminLoginView,
     AdminLogoutView,
+    AdminPanelPreferenceResetView,
+    AdminPanelPreferenceView,
     AdminRefreshTokenView,
+    AdminRoleAuditListView,
+    AdminRoleCollectionView,
+    AdminRoleDetailView,
     AdminSessionListView,
     AdminSessionRevokeView,
     AdminSessionVerifyView,
@@ -66,6 +71,19 @@ admin_auth_urlpatterns = [
         "admin/accounts/<uuid:admin_id>/",
         AdminAccountDetailView.as_view(),
         name="admin-account-detail",
+    ),
+    path("admin/roles/", AdminRoleCollectionView.as_view(), name="admin-roles"),
+    path("admin/roles/audit/", AdminRoleAuditListView.as_view(), name="admin-roles-audit"),
+    path(
+        "admin/roles/<uuid:role_id>/",
+        AdminRoleDetailView.as_view(),
+        name="admin-role-detail",
+    ),
+    path("admin/panel-preferences/", AdminPanelPreferenceView.as_view(), name="admin-panel-preferences"),
+    path(
+        "admin/panel-preferences/reset/",
+        AdminPanelPreferenceResetView.as_view(),
+        name="admin-panel-preferences-reset",
     ),
     path("admin/user-logins/", AdminUserLoginEventListView.as_view(), name="admin-user-logins"),
 ]

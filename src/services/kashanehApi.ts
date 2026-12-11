@@ -45,9 +45,12 @@ import type {
   AdTemplateFieldConfig,
   AdTemplatePreviewResult,
   AdTemplateWritePayload,
+  AdminCrudAction,
   AdminOverviewStats,
+  AdminPanelPreferences,
   AdminPermissionKey,
   AdminSecuritySession,
+  AdminStandaloneActionKey,
   AndroidAppDownloadConfig,
   AndroidAppDownloadStats,
   AndroidAppTrackAction,
@@ -63,6 +66,7 @@ import type {
   AnnouncementWritePayload,
   AuthSession,
   BotConnectionCheckResult,
+  BotPlatform,
   BotPreviewResult,
   CategoryInfo,
   ChatbotAdDraft,
@@ -78,20 +82,30 @@ import type {
   ChatbotTestResult,
   ChatbotUsageLogItem,
   CodeHistoryEntry,
+  CodingDependencyInfo,
+  CodingTemplate,
   ConfidentialAccessLog,
+  CrudGrantMap,
+  CustomAdminRole,
   CustomerAdRequest,
   CustomerRequestStatus,
   DealType,
   ExternalConnectionEvent,
   ExternalConnectionsOverview,
   ExternalServiceProfile,
+  GranularPermissionsPayload,
   HomepageConfig,
   LocationItem,
   MediaAsset,
+  MediaBatchActionResult,
+  MediaDependencyInfo,
+  MediaLinkedProperty,
   MtprotoSupportInfo,
   NeshanReverseResult,
   NeshanSearchResult,
+  NextPropertyCodePreview,
   PaginatedResponse,
+  PanelLayoutGroup,
   Property,
   PropertyConfidentialInfo,
   PropertyFilters,
@@ -103,8 +117,11 @@ import type {
   ProxyProtocolCapability,
   PublicationHistoryItem,
   PublishJobStatus,
+  RoleAuditLogItem,
   SavedLocationItem,
+  SeoAnalysisResult,
   SeoSettings,
+  SeoSuggestionResult,
   SiteSettings,
   SocialChannelConfig,
   SystemLog,
@@ -113,6 +130,8 @@ import type {
   TelegramProxyProbeResult,
   TelegramProxyProtocol,
   TelegramProxyWritePayload,
+  TelethonChannelConfig,
+  TelethonWritePayload,
   UiVisibilityCategory,
   UiVisibilityCategoryOption,
   UiVisibilityRule,
@@ -122,7 +141,7 @@ import type {
   UserLoginEventSummary,
   UserRole,
 } from '../types/kashaneh';
-import { ADMIN_PERMISSION_KEYS } from '../types/kashaneh';
+import { ADMIN_ACTION_KEYS, ADMIN_PERMISSION_KEYS } from '../types/kashaneh';
 
 const STORAGE_KEYS = {
   properties: 'kashaneh_properties_v3',
@@ -346,6 +365,37 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
     isFeatured: Boolean(raw.is_featured ?? raw.isFeatured),
     viewsCount: Number(raw.views_count ?? raw.viewsCount ?? 0) || 0,
     expiresAt: raw.expires_at ? String(raw.expires_at) : undefined,
+    seoTitle: raw.seo_title ? String(raw.seo_title) : raw.seoTitle ? String(raw.seoTitle) : undefined,
+    seoDescription: raw.seo_description
+      ? String(raw.seo_description)
+      : raw.seoDescription
+      ? String(raw.seoDescription)
+      : undefined,
+    seoKeywords: Array.isArray(raw.seo_keywords ?? raw.seoKeywords)
+      ? ((raw.seo_keywords ?? raw.seoKeywords) as unknown[]).map((k) => String(k)).filter(Boolean)
+      : undefined,
+    ogTitle: raw.og_title ? String(raw.og_title) : raw.ogTitle ? String(raw.ogTitle) : undefined,
+    ogDescription: raw.og_description
+      ? String(raw.og_description)
+      : raw.ogDescription
+      ? String(raw.ogDescription)
+      : undefined,
+    ogImageUrl: raw.og_image_url
+      ? String(raw.og_image_url)
+      : raw.ogImageUrl
+      ? String(raw.ogImageUrl)
+      : undefined,
+    canonicalUrl: raw.canonical_url
+      ? String(raw.canonical_url)
+      : raw.canonicalUrl
+      ? String(raw.canonicalUrl)
+      : undefined,
+    schemaType: raw.schema_type
+      ? String(raw.schema_type)
+      : raw.schemaType
+      ? String(raw.schemaType)
+      : undefined,
+    noIndex: Boolean(raw.no_index ?? raw.noIndex ?? false),
     createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
     updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
   };
@@ -2035,6 +2085,16 @@ export const kashanehApi = {
         longitude: hasPickedCoords ? payload.coordinates!.lng : null,
         description: payload.description ?? '',
         expires_at: payload.expiresAt ?? null,
+        slug: payload.slug ?? '',
+        seo_title: payload.seoTitle ?? '',
+        seo_description: payload.seoDescription ?? '',
+        seo_keywords: payload.seoKeywords ?? [],
+        og_title: payload.ogTitle ?? '',
+        og_description: payload.ogDescription ?? '',
+        og_image_url: payload.ogImageUrl ?? '',
+        canonical_url: payload.canonicalUrl ?? '',
+        schema_type: payload.schemaType ?? 'RealEstateListing',
+        no_index: Boolean(payload.noIndex),
       };
       if (payload.id) {
         const raw = await drfFetch<Record<string, unknown>>(
@@ -2129,6 +2189,17 @@ export const kashanehApi = {
       },
       ...history,
     ]);
+    void sameOriginFetch('/api/v1/admin/coding/allocate/', {
+      method: 'POST',
+      body: JSON.stringify({
+        category: created.category,
+        prefix: created.prefix,
+        code: created.code,
+        propertyId: created.id,
+        propertyTitle: created.title,
+        actor,
+      }),
+    }).catch(() => {});
     return created;
   },
 
@@ -2349,130 +2420,495 @@ export const kashanehApi = {
     );
   },
 
-  // ---------------- CODING & CATEGORIES ----------------
+  // ---------------- CODING, PREFIXES & TEMPLATES ----------------
   async listPrefixConfigs(): Promise<PropertyTypePrefixConfig[]> {
-    if (isRemoteBackendConfigured()) {
-      const rawList = await drfFetch<Array<Record<string, unknown>>>(
-        '/api/v1/admin/coding/prefixes/'
-      );
-      return rawList.map((item) => ({
+    const fetchList = isRemoteBackendConfigured()
+      ? drfFetch<Array<Record<string, unknown>>>('/api/v1/admin/coding/prefixes/')
+      : sameOriginFetch<Array<Record<string, unknown>>>('/api/v1/admin/coding/prefixes/');
+    try {
+      const rawList = await fetchList;
+      const normalized: PropertyTypePrefixConfig[] = rawList.map((item) => ({
         id: String(item.id ?? item.prefix ?? ''),
         prefix: String(item.prefix ?? ''),
         category: String(item.category_slug ?? item.category ?? ''),
         title: String(item.title_fa ?? item.title ?? ''),
         digitsCount: Number(item.digits_count ?? item.digitsCount ?? 4) || 4,
         nextSequence: Number(item.next_sequence ?? item.nextSequence ?? 1001) || 1001,
+        separator: String(item.separator ?? '-'),
+        pattern: String(item.pattern ?? '{PREFIX}{SEP}{SEQ}'),
+        suffix: String(item.suffix ?? ''),
+        includeYear:
+          item.include_year === undefined
+            ? Boolean(item.includeYear ?? false)
+            : Boolean(item.include_year),
+        description: String(item.description ?? ''),
+        templateId:
+          item.template_id ?? item.templateId ? String(item.template_id ?? item.templateId) : null,
+        sampleCode: item.sample_code ?? item.sampleCode ? String(item.sample_code ?? item.sampleCode) : undefined,
+        usageCount:
+          item.usage_count !== undefined || item.usageCount !== undefined
+            ? Number(item.usage_count ?? item.usageCount ?? 0)
+            : undefined,
         isActive: item.is_active === undefined ? Boolean(item.isActive ?? true) : Boolean(item.is_active),
+        createdAt: item.created_at ? String(item.created_at) : item.createdAt ? String(item.createdAt) : undefined,
+        updatedAt: item.updated_at ? String(item.updated_at) : item.updatedAt ? String(item.updatedAt) : undefined,
       }));
+      writeStorage(STORAGE_KEYS.prefixes, normalized);
+      return normalized;
+    } catch (err) {
+      if (isRemoteBackendConfigured()) throw err;
+      return readStorage<PropertyTypePrefixConfig[]>(STORAGE_KEYS.prefixes, INITIAL_PREFIX_CONFIGS);
     }
-    return readStorage<PropertyTypePrefixConfig[]>(STORAGE_KEYS.prefixes, INITIAL_PREFIX_CONFIGS);
   },
 
   async updatePrefixConfig(
-    prefix: PropertyPrefix,
+    idOrPrefix: string,
     patch: Partial<PropertyTypePrefixConfig>
   ): Promise<PropertyTypePrefixConfig[]> {
+    const body: Record<string, unknown> = {};
+    if (patch.prefix !== undefined) body.prefix = patch.prefix;
+    if (patch.category !== undefined) body.category_slug = patch.category;
+    if (patch.title !== undefined) body.title_fa = patch.title;
+    if (patch.digitsCount !== undefined) body.digits_count = patch.digitsCount;
+    if (patch.nextSequence !== undefined) body.next_sequence = patch.nextSequence;
+    if (patch.separator !== undefined) body.separator = patch.separator;
+    if (patch.pattern !== undefined) body.pattern = patch.pattern;
+    if (patch.suffix !== undefined) body.suffix = patch.suffix;
+    if (patch.includeYear !== undefined) body.include_year = patch.includeYear;
+    if (patch.description !== undefined) body.description = patch.description;
+    if (patch.templateId !== undefined) body.template_id = patch.templateId;
+    if (patch.isActive !== undefined) body.is_active = patch.isActive;
+
+    const endpoint = `/api/v1/admin/coding/prefixes/${encodeURIComponent(String(idOrPrefix))}/`;
     if (isRemoteBackendConfigured()) {
-      const body: Record<string, unknown> = {};
-      if (patch.prefix !== undefined) body.prefix = patch.prefix;
-      if (patch.title !== undefined) body.title_fa = patch.title;
-      if (patch.digitsCount !== undefined) body.digits_count = patch.digitsCount;
-      if (patch.nextSequence !== undefined) body.next_sequence = patch.nextSequence;
-      if (patch.isActive !== undefined) body.is_active = patch.isActive;
-      await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/coding/prefixes/${encodeURIComponent(String(prefix))}/`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(body),
-        }
-      );
-      return this.listPrefixConfigs();
+      await drfFetch<Record<string, unknown>>(endpoint, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+    } else {
+      await sameOriginFetch<Record<string, unknown>>(endpoint, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
     }
-    const list = readStorage<PropertyTypePrefixConfig[]>(
-      STORAGE_KEYS.prefixes,
-      INITIAL_PREFIX_CONFIGS
-    );
-    const next = list.map((item) => (item.prefix === prefix ? { ...item, ...patch } : item));
-    writeStorage(STORAGE_KEYS.prefixes, next);
-    appendLocalLog('info', 'coding', 'مدیر سیستم', `تغییر الگوی کد ${prefix}`, 'تنظیمات کدگذاری ذخیره شد.');
-    return next;
+    return this.listPrefixConfigs();
   },
 
   async addPrefixConfig(payload: {
     prefix: string;
+    category?: string;
     title: string;
     digitsCount: number;
     nextSequence: number;
+    separator?: string;
+    pattern?: string;
+    suffix?: string;
+    includeYear?: boolean;
+    description?: string;
+    templateId?: string | null;
+    isActive?: boolean;
   }): Promise<PropertyTypePrefixConfig[]> {
+    const cleanPrefix = payload.prefix.trim().toUpperCase();
+    const cleanCategory = (payload.category || cleanPrefix).trim().toLowerCase();
+    const body = {
+      prefix: cleanPrefix,
+      category_slug: cleanCategory,
+      title_fa: payload.title.trim(),
+      digits_count: payload.digitsCount,
+      next_sequence: payload.nextSequence,
+      separator: payload.separator ?? '-',
+      pattern: payload.pattern ?? '{PREFIX}{SEP}{SEQ}',
+      suffix: payload.suffix ?? '',
+      include_year: Boolean(payload.includeYear),
+      description: payload.description ?? '',
+      template_id: payload.templateId ?? null,
+      is_active: payload.isActive !== false,
+    };
     if (isRemoteBackendConfigured()) {
-      const cleanPrefix = payload.prefix.trim().toUpperCase();
       await drfFetch<Record<string, unknown>>('/api/v1/admin/coding/prefixes/', {
         method: 'POST',
-        body: JSON.stringify({
-          prefix: cleanPrefix,
-          category_slug: cleanPrefix.toLowerCase(),
-          title_fa: payload.title.trim(),
-          digits_count: payload.digitsCount,
-          next_sequence: payload.nextSequence,
-        }),
+        body: JSON.stringify(body),
       });
-      return this.listPrefixConfigs();
+    } else {
+      await sameOriginFetch<Record<string, unknown>>('/api/v1/admin/coding/prefixes/', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
     }
-    const list = readStorage<PropertyTypePrefixConfig[]>(
-      STORAGE_KEYS.prefixes,
-      INITIAL_PREFIX_CONFIGS
-    );
-    const cleanPrefix = payload.prefix.trim().toUpperCase();
-    if (list.some((item) => item.prefix === cleanPrefix)) {
-      throw new ApiRequestError('این پیشوند قبلا ثبت شده است.', 400);
-    }
-    const created: PropertyTypePrefixConfig = {
-      id: `cat-${Date.now()}`,
-      prefix: cleanPrefix,
-      category: cleanPrefix.toLowerCase(),
-      title: payload.title.trim(),
-      digitsCount: payload.digitsCount,
-      nextSequence: payload.nextSequence,
-      isActive: true,
-    };
-    const next = [...list, created];
-    writeStorage(STORAGE_KEYS.prefixes, next);
-    appendLocalLog('info', 'coding', 'مدیر سیستم', `افزودن نوع و پیشوند ${cleanPrefix}`, payload.title);
-    return next;
+    return this.listPrefixConfigs();
   },
 
-  async listCodeHistory(): Promise<CodeHistoryEntry[]> {
+  async getPrefixDependencies(idOrPrefix: string): Promise<CodingDependencyInfo> {
+    const endpoint = `/api/v1/admin/coding/prefixes/${encodeURIComponent(idOrPrefix)}/dependencies/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const rawProps = Array.isArray(raw.linkedProperties ?? raw.linked_properties)
+      ? ((raw.linkedProperties ?? raw.linked_properties) as Array<Record<string, unknown>>)
+      : [];
+    return {
+      id: String(raw.id ?? ''),
+      prefix: String(raw.prefix ?? ''),
+      categorySlug: String(raw.categorySlug ?? raw.category_slug ?? ''),
+      title: String(raw.title ?? raw.title_fa ?? ''),
+      isActive: raw.isActive !== undefined ? Boolean(raw.isActive) : Boolean(raw.is_active ?? true),
+      totalPropertiesCount: Number(raw.totalPropertiesCount ?? raw.total_properties_count ?? 0),
+      activePropertiesCount: Number(raw.activePropertiesCount ?? raw.active_properties_count ?? 0),
+      registryCount: Number(raw.registryCount ?? raw.registry_count ?? 0),
+      hasDependencies: Boolean(raw.hasDependencies ?? raw.has_dependencies ?? false),
+      canDeleteDirectly: Boolean(raw.canDeleteDirectly ?? raw.can_delete_directly ?? true),
+      linkedProperties: rawProps.map((p) => ({
+        id: String(p.id ?? ''),
+        code: String(p.code ?? ''),
+        title: String(p.title ?? ''),
+        status: String(p.status ?? ''),
+        category: String(p.category ?? ''),
+      })),
+    };
+  },
+
+  async deletePrefixConfig(
+    idOrPrefix: string,
+    options?: { safeDetach?: boolean }
+  ): Promise<{ configs: PropertyTypePrefixConfig[]; preservedPropertiesCount: number }> {
+    const query = options?.safeDetach ? '?safe_detach=true' : '';
+    const endpoint = `/api/v1/admin/coding/prefixes/${encodeURIComponent(idOrPrefix)}/${query}`;
+    const res = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
+    const configs = await this.listPrefixConfigs();
+    return {
+      configs,
+      preservedPropertiesCount: Number(
+        res.preservedPropertiesCount ?? res.preserved_properties_count ?? 0
+      ),
+    };
+  },
+
+  async listCodingTemplates(): Promise<CodingTemplate[]> {
+    const endpoint = '/api/v1/admin/coding/templates/';
+    const rawList = isRemoteBackendConfigured()
+      ? await drfFetch<Array<Record<string, unknown>>>(endpoint)
+      : await sameOriginFetch<Array<Record<string, unknown>>>(endpoint);
+    return rawList.map((t) => ({
+      id: String(t.id ?? ''),
+      key: String(t.key ?? ''),
+      name: String(t.name ?? ''),
+      description: String(t.description ?? ''),
+      prefixSuggestion: String(t.prefixSuggestion ?? t.prefix_suggestion ?? 'OFC'),
+      categorySlug: String(t.categorySlug ?? t.category_slug ?? ''),
+      titleSuggestion: String(t.titleSuggestion ?? t.title_suggestion ?? ''),
+      separator: String(t.separator ?? '-'),
+      pattern: String(t.pattern ?? '{PREFIX}{SEP}{SEQ}'),
+      digitsCount: Number(t.digitsCount ?? t.digits_count ?? 4) || 4,
+      startSequence: Number(t.startSequence ?? t.start_sequence ?? 1001) || 1001,
+      suffix: String(t.suffix ?? ''),
+      includeYear: Boolean(t.includeYear ?? t.include_year ?? false),
+      isSystemDefault: Boolean(t.isSystemDefault ?? t.is_system_default ?? false),
+      isActive: t.isActive !== undefined ? Boolean(t.isActive) : Boolean(t.is_active ?? true),
+      sampleCode: String(t.sampleCode ?? t.sample_code ?? ''),
+      createdAt: String(t.createdAt ?? t.created_at ?? new Date().toISOString()),
+      updatedAt: String(t.updatedAt ?? t.updated_at ?? new Date().toISOString()),
+    }));
+  },
+
+  async createCodingTemplate(payload: {
+    name: string;
+    description?: string;
+    prefixSuggestion: string;
+    categorySlug?: string;
+    titleSuggestion?: string;
+    separator: string;
+    pattern: string;
+    digitsCount: number;
+    startSequence: number;
+    suffix?: string;
+    includeYear?: boolean;
+    isActive?: boolean;
+  }): Promise<CodingTemplate[]> {
+    const body = {
+      name: payload.name.trim(),
+      description: payload.description?.trim() ?? '',
+      prefix_suggestion: payload.prefixSuggestion.trim().toUpperCase(),
+      category_slug: (payload.categorySlug || payload.prefixSuggestion).trim().toLowerCase(),
+      title_suggestion: payload.titleSuggestion?.trim() ?? '',
+      separator: payload.separator,
+      pattern: payload.pattern,
+      digits_count: payload.digitsCount,
+      start_sequence: payload.startSequence,
+      suffix: payload.suffix?.trim().toUpperCase() ?? '',
+      include_year: Boolean(payload.includeYear),
+      is_active: payload.isActive !== false,
+    };
     if (isRemoteBackendConfigured()) {
-      const rawList = await drfFetch<Array<Record<string, unknown>>>(
-        '/api/v1/admin/coding/history/'
-      );
+      await drfFetch<Record<string, unknown>>('/api/v1/admin/coding/templates/', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } else {
+      await sameOriginFetch<Record<string, unknown>>('/api/v1/admin/coding/templates/', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    }
+    return this.listCodingTemplates();
+  },
+
+  async updateCodingTemplate(
+    templateId: string,
+    payload: Partial<{
+      name: string;
+      description: string;
+      prefixSuggestion: string;
+      categorySlug: string;
+      titleSuggestion: string;
+      separator: string;
+      pattern: string;
+      digitsCount: number;
+      startSequence: number;
+      suffix: string;
+      includeYear: boolean;
+      isActive: boolean;
+    }>
+  ): Promise<CodingTemplate[]> {
+    const body: Record<string, unknown> = {};
+    if (payload.name !== undefined) body.name = payload.name.trim();
+    if (payload.description !== undefined) body.description = payload.description.trim();
+    if (payload.prefixSuggestion !== undefined) body.prefix_suggestion = payload.prefixSuggestion.trim().toUpperCase();
+    if (payload.categorySlug !== undefined) body.category_slug = payload.categorySlug.trim().toLowerCase();
+    if (payload.titleSuggestion !== undefined) body.title_suggestion = payload.titleSuggestion.trim();
+    if (payload.separator !== undefined) body.separator = payload.separator;
+    if (payload.pattern !== undefined) body.pattern = payload.pattern;
+    if (payload.digitsCount !== undefined) body.digits_count = payload.digitsCount;
+    if (payload.startSequence !== undefined) body.start_sequence = payload.startSequence;
+    if (payload.suffix !== undefined) body.suffix = payload.suffix.trim().toUpperCase();
+    if (payload.includeYear !== undefined) body.include_year = Boolean(payload.includeYear);
+    if (payload.isActive !== undefined) body.is_active = Boolean(payload.isActive);
+
+    const endpoint = `/api/v1/admin/coding/templates/${encodeURIComponent(templateId)}/`;
+    if (isRemoteBackendConfigured()) {
+      await drfFetch<Record<string, unknown>>(endpoint, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+    } else {
+      await sameOriginFetch<Record<string, unknown>>(endpoint, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+    }
+    return this.listCodingTemplates();
+  },
+
+  async deleteCodingTemplate(templateId: string): Promise<CodingTemplate[]> {
+    const endpoint = `/api/v1/admin/coding/templates/${encodeURIComponent(templateId)}/`;
+    if (isRemoteBackendConfigured()) {
+      await drfFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
+    } else {
+      await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
+    }
+    return this.listCodingTemplates();
+  },
+
+  async getNextPropertyCodePreview(params: {
+    category?: string;
+    prefix?: string;
+  }): Promise<NextPropertyCodePreview> {
+    const qs = new URLSearchParams();
+    if (params.category?.trim()) qs.set('category', params.category.trim());
+    if (params.prefix?.trim()) qs.set('prefix', params.prefix.trim());
+    const endpoint = `/api/v1/admin/coding/next-code/${qs.toString() ? `?${qs.toString()}` : ''}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return {
+      id: raw.id ? String(raw.id) : undefined,
+      prefix: String(raw.prefix ?? ''),
+      categorySlug: String(raw.categorySlug ?? raw.category_slug ?? ''),
+      title: raw.title ?? raw.title_fa ? String(raw.title ?? raw.title_fa) : undefined,
+      digitsCount: raw.digitsCount ?? raw.digits_count ? Number(raw.digitsCount ?? raw.digits_count) : undefined,
+      nextSequence: Number(raw.nextSequence ?? raw.next_sequence ?? 1001),
+      separator: raw.separator !== undefined ? String(raw.separator) : undefined,
+      pattern: raw.pattern ? String(raw.pattern) : undefined,
+      suffix: raw.suffix !== undefined ? String(raw.suffix) : undefined,
+      includeYear:
+        raw.includeYear !== undefined || raw.include_year !== undefined
+          ? Boolean(raw.includeYear ?? raw.include_year)
+          : undefined,
+      isActive:
+        raw.isActive !== undefined || raw.is_active !== undefined
+          ? Boolean(raw.isActive ?? raw.is_active)
+          : undefined,
+      code: String(raw.code ?? ''),
+      configured: Boolean(raw.configured ?? true),
+    };
+  },
+
+  async listCodeHistory(search?: string): Promise<CodeHistoryEntry[]> {
+    const q = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    const endpoint = `/api/v1/admin/coding/history/${q}`;
+    try {
+      const rawList = isRemoteBackendConfigured()
+        ? await drfFetch<Array<Record<string, unknown>>>(endpoint)
+        : await sameOriginFetch<Array<Record<string, unknown>>>(endpoint);
       return rawList.map((entry, idx) => ({
         id: String(entry.id ?? `ch-${idx}`),
         code: String(entry.code ?? ''),
         prefix: String(entry.prefix ?? ''),
+        sequenceNumber:
+          entry.sequence_number !== undefined || entry.sequenceNumber !== undefined
+            ? Number(entry.sequence_number ?? entry.sequenceNumber)
+            : undefined,
+        propertyId: entry.property_id ?? entry.propertyId ? String(entry.property_id ?? entry.propertyId) : undefined,
         propertyTitle: String(entry.property_title_snapshot ?? entry.propertyTitle ?? ''),
         createdAt: String(entry.created_at ?? entry.createdAt ?? new Date().toISOString()),
         createdBy: String(entry.allocated_by_username ?? entry.createdBy ?? 'system'),
       }));
+    } catch (err) {
+      if (isRemoteBackendConfigured()) throw err;
+      return readStorage<CodeHistoryEntry[]>(STORAGE_KEYS.codeHistory, INITIAL_CODE_HISTORY);
     }
-    return readStorage<CodeHistoryEntry[]>(STORAGE_KEYS.codeHistory, INITIAL_CODE_HISTORY);
   },
 
-  // ---------------- MEDIA (REAL SERVER UPLOAD, REPLACE, RENAME, DELETE) ----------------
+  // ---------------- MEDIA (REAL SERVER UPLOAD, FILTERS, DEPENDENCIES, DOWNLOAD, BATCH) ----------------
   async listMedia(filters?: {
     scope?: string;
     mediaType?: string;
+    propertyCode?: string;
+    category?: string;
+    dealType?: string;
+    propertyStatus?: string;
     q?: string;
   }): Promise<MediaAsset[]> {
     const params = new URLSearchParams();
     if (filters?.scope && filters.scope !== 'all') params.set('scope', filters.scope);
     if (filters?.mediaType && filters.mediaType !== 'all') params.set('mediaType', filters.mediaType);
+    if (filters?.propertyCode?.trim()) params.set('propertyCode', filters.propertyCode.trim());
+    if (filters?.category && filters.category !== 'all') params.set('category', filters.category);
+    if (filters?.dealType && filters.dealType !== 'all') params.set('dealType', filters.dealType);
+    if (filters?.propertyStatus && filters.propertyStatus !== 'all') {
+      params.set('propertyStatus', filters.propertyStatus);
+    }
     if (filters?.q?.trim()) params.set('q', filters.q.trim());
     const query = params.toString();
-    const raw = await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>(
-      `/api/v1/admin/media/${query ? `?${query}` : ''}`
-    );
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ results?: Array<Record<string, unknown>> }>(
+          `/api/v1/admin/media/${query ? `?${query}` : ''}`
+        )
+      : await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>(
+          `/api/v1/admin/media/${query ? `?${query}` : ''}`
+        );
     return (raw.results ?? []).map(normalizeMediaAsset);
+  },
+
+  async getMediaDependencies(id: string): Promise<MediaDependencyInfo> {
+    const endpoint = `/api/v1/admin/media/${encodeURIComponent(id)}/dependencies/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const linkedRaw = Array.isArray(raw.linkedProperties ?? raw.linked_properties)
+      ? ((raw.linkedProperties ?? raw.linked_properties) as Array<Record<string, unknown>>)
+      : [];
+    const linkedProperties: MediaLinkedProperty[] = linkedRaw.map((p) => ({
+      id: String(p.id ?? ''),
+      code: String(p.code ?? ''),
+      title: String(p.title ?? ''),
+      category: String(p.category ?? ''),
+      dealType: String(p.dealType ?? p.deal_type ?? ''),
+      status: String(p.status ?? 'active'),
+    }));
+    const cmsUsages = Array.isArray(raw.cmsUsages ?? raw.cms_usages)
+      ? ((raw.cmsUsages ?? raw.cms_usages) as unknown[]).map((x) => String(x))
+      : [];
+    const activeCount = Number(
+      raw.activeCount ?? raw.active_count ?? linkedProperties.filter((p) => p.status === 'active').length
+    );
+    return {
+      id: String(raw.id ?? id),
+      title: String(raw.title ?? ''),
+      url: String(raw.url ?? ''),
+      linkedProperties,
+      cmsUsages,
+      usageCount: Number(raw.usageCount ?? raw.usage_count ?? linkedProperties.length + cmsUsages.length),
+      activeCount,
+      hasBlockingDependencies: Boolean(
+        raw.hasBlockingDependencies ?? raw.has_blocking_dependencies ?? (activeCount > 0 || cmsUsages.length > 0)
+      ),
+    };
+  },
+
+  async downloadMediaOriginal(asset: MediaAsset): Promise<void> {
+    const base = isRemoteBackendConfigured() ? getApiBaseUrl() : '';
+    const token = getStoredAccessToken();
+    const endpoint = `${base}/api/v1/admin/media/${encodeURIComponent(asset.id)}/download/`;
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(endpoint, { headers });
+    if (!response.ok) {
+      throw new ApiRequestError('امکان دانلود فایل اصلی وجود ندارد.', response.status);
+    }
+    const blob = await response.blob();
+    const ext = asset.url.split('.').pop()?.split('?')[0] || (asset.mediaType === 'video' ? 'mp4' : 'jpg');
+    const filename = `${(asset.title || asset.id).replace(/[^\w\u0600-\u06FF.-]+/g, '_')}.${ext}`;
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  },
+
+  async batchMediaAction(payload: {
+    action: 'delete' | 'update_alt' | 'link_property';
+    mediaIds: string[];
+    alt?: string;
+    propertyCode?: string;
+    forceUnlink?: boolean;
+  }): Promise<MediaBatchActionResult> {
+    const endpoint = '/api/v1/admin/media/batch/';
+    const body = {
+      action: payload.action,
+      media_ids: payload.mediaIds,
+      mediaIds: payload.mediaIds,
+      alt: payload.alt,
+      property_code: payload.propertyCode,
+      propertyCode: payload.propertyCode,
+      force_unlink: Boolean(payload.forceUnlink),
+      forceUnlink: Boolean(payload.forceUnlink),
+    };
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+    const unlinkedUrls = Array.isArray(raw.unlinkedUrls ?? raw.unlinked_urls)
+      ? ((raw.unlinkedUrls ?? raw.unlinked_urls) as unknown[]).map((u) => String(u))
+      : [];
+    if (unlinkedUrls.length > 0 && !isRemoteBackendConfigured()) {
+      const props = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
+      const nextProps = props.map((p) => ({
+        ...p,
+        images: p.images.filter((img) => !unlinkedUrls.includes(img.url)),
+        videoUrl: p.videoUrl && unlinkedUrls.includes(p.videoUrl) ? undefined : p.videoUrl,
+      }));
+      writeStorage(STORAGE_KEYS.properties, nextProps);
+      void syncCatalogSnapshot(nextProps);
+    }
+    return {
+      action: String(raw.action ?? payload.action) as MediaBatchActionResult['action'],
+      updatedCount: Number(raw.updatedCount ?? raw.updated_count ?? 0),
+      deletedCount: Number(raw.deletedCount ?? raw.deleted_count ?? 0),
+      deletedIds: Array.isArray(raw.deletedIds ?? raw.deleted_ids)
+        ? ((raw.deletedIds ?? raw.deleted_ids) as unknown[]).map((x) => String(x))
+        : [],
+      unlinkedUrls,
+    };
   },
 
   async uploadMediaFile(
@@ -2506,13 +2942,22 @@ export const kashanehApi = {
     id: string,
     patch: { title?: string; alt?: string; propertyCode?: string }
   ): Promise<MediaAsset> {
-    const raw = await sameOriginFetch<Record<string, unknown>>(
-      `/api/v1/admin/media/${encodeURIComponent(id)}/`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      }
-    );
+    const body: Record<string, unknown> = { ...patch };
+    if (patch.propertyCode !== undefined) {
+      body.property_code = patch.propertyCode;
+    }
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(`/api/v1/admin/media/${encodeURIComponent(id)}/`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(
+          `/api/v1/admin/media/${encodeURIComponent(id)}/`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(body),
+          }
+        );
     return normalizeMediaAsset(raw);
   },
 
@@ -2537,13 +2982,31 @@ export const kashanehApi = {
     return normalizeMediaAsset(raw);
   },
 
-  async deleteMedia(id: string): Promise<void> {
-    await sameOriginFetch(`/api/v1/admin/media/${encodeURIComponent(id)}/`, {
-      method: 'DELETE',
-    });
+  async deleteMedia(id: string, forceUnlink = false): Promise<void> {
+    const query = forceUnlink ? '?force_unlink=true' : '';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(
+          `/api/v1/admin/media/${encodeURIComponent(id)}/${query}`,
+          { method: 'DELETE' }
+        )
+      : await sameOriginFetch<Record<string, unknown>>(
+          `/api/v1/admin/media/${encodeURIComponent(id)}/${query}`,
+          { method: 'DELETE' }
+        );
+    const unlinkedUrl = raw?.unlinkedUrl ?? raw?.unlinked_url;
+    if (typeof unlinkedUrl === 'string' && unlinkedUrl && !isRemoteBackendConfigured()) {
+      const props = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
+      const nextProps = props.map((p) => ({
+        ...p,
+        images: p.images.filter((img) => img.url !== unlinkedUrl),
+        videoUrl: p.videoUrl === unlinkedUrl ? undefined : p.videoUrl,
+      }));
+      writeStorage(STORAGE_KEYS.properties, nextProps);
+      void syncCatalogSnapshot(nextProps);
+    }
   },
 
-  // ---------------- USERS & ADMIN ACCOUNTS & SECURITY ----------------
+  // ---------------- USERS, CUSTOM RBAC ROLES & PANEL LAYOUT PREFERENCES ----------------
   async listUsers(): Promise<UserAccount[]> {
     const rawList = isRemoteBackendConfigured()
       ? await drfFetch<Array<Record<string, unknown>>>('/api/v1/admin/accounts/')
@@ -2558,7 +3021,9 @@ export const kashanehApi = {
     username: string;
     phone: string;
     role: UserRole;
+    customRoleId?: string | null;
     permissions?: AdminPermissionKey[];
+    granularPermissions?: GranularPermissionsPayload;
     password?: string;
     isActive: boolean;
   }): Promise<UserAccount> {
@@ -2575,6 +3040,12 @@ export const kashanehApi = {
       };
       if (payload.permissions !== undefined) {
         body.permissions = payload.permissions;
+      }
+      if (payload.customRoleId !== undefined) {
+        body.custom_role_id = payload.customRoleId;
+      }
+      if (payload.granularPermissions !== undefined) {
+        body.granular_permissions = payload.granularPermissions;
       }
       if (payload.password && payload.password.trim().length >= 8) {
         body.password = payload.password.trim();
@@ -2601,6 +3072,10 @@ export const kashanehApi = {
       isActive: payload.isActive,
       permissions: payload.permissions ?? [],
     };
+    if (payload.customRoleId !== undefined) body.customRoleId = payload.customRoleId;
+    if (payload.granularPermissions !== undefined) {
+      body.granularPermissions = payload.granularPermissions;
+    }
     if (payload.password && payload.password.trim()) {
       body.password = payload.password.trim();
     }
@@ -2626,7 +3101,13 @@ export const kashanehApi = {
 
   async updateUserAccess(
     id: string,
-    patch: { role?: UserRole; isActive?: boolean; permissions?: AdminPermissionKey[] }
+    patch: {
+      role?: UserRole;
+      isActive?: boolean;
+      permissions?: AdminPermissionKey[];
+      customRoleId?: string | null;
+      granularPermissions?: GranularPermissionsPayload;
+    }
   ): Promise<UserAccount> {
     if (isRemoteBackendConfigured()) {
       const body: Record<string, unknown> = {};
@@ -2638,6 +3119,12 @@ export const kashanehApi = {
       }
       if (patch.permissions !== undefined) {
         body.permissions = patch.permissions;
+      }
+      if (patch.customRoleId !== undefined) {
+        body.custom_role_id = patch.customRoleId;
+      }
+      if (patch.granularPermissions !== undefined) {
+        body.granular_permissions = patch.granularPermissions;
       }
       const raw = await drfFetch<Record<string, unknown>>(`/api/v1/admin/accounts/${id}/`, {
         method: 'PATCH',
@@ -2655,6 +3142,12 @@ export const kashanehApi = {
     }
     if (patch.permissions !== undefined) {
       body.permissions = patch.permissions;
+    }
+    if (patch.customRoleId !== undefined) {
+      body.customRoleId = patch.customRoleId;
+    }
+    if (patch.granularPermissions !== undefined) {
+      body.granularPermissions = patch.granularPermissions;
     }
     const raw = await sameOriginFetch<Record<string, unknown>>(`/api/v1/admin/accounts/${id}/`, {
       method: 'PATCH',
@@ -2674,6 +3167,120 @@ export const kashanehApi = {
       });
     }
     appendLocalLog('warning', 'auth', 'مدیر اصلی', 'حذف حساب مدیر فرعی', id);
+  },
+
+  async listAdminRoles(): Promise<{
+    results: CustomAdminRole[];
+    subsectionCatalog: Record<string, string[]>;
+  }> {
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>('/api/v1/admin/roles/')
+      : await sameOriginFetch<Record<string, unknown>>('/api/v1/admin/roles/');
+    const results = Array.isArray(raw.results)
+      ? (raw.results as Array<Record<string, unknown>>).map(normalizeCustomRole)
+      : [];
+    const subsectionCatalog =
+      (raw.subsectionCatalog ?? raw.subsection_catalog ?? {}) as Record<string, string[]>;
+    return { results, subsectionCatalog };
+  },
+
+  async saveAdminRole(payload: {
+    id?: string;
+    name: string;
+    key?: string;
+    description?: string;
+    permissions: AdminPermissionKey[];
+    crudPermissions: Record<string, CrudGrantMap>;
+    actionPermissions: Record<AdminStandaloneActionKey, boolean>;
+    subsectionPermissions?: Record<string, Record<string, boolean>>;
+    isActive?: boolean;
+  }): Promise<CustomAdminRole> {
+    const body = {
+      name: payload.name,
+      key: payload.key,
+      description: payload.description ?? '',
+      permissions: payload.permissions,
+      crud_permissions: payload.crudPermissions,
+      crudPermissions: payload.crudPermissions,
+      action_permissions: payload.actionPermissions,
+      actionPermissions: payload.actionPermissions,
+      subsection_permissions: payload.subsectionPermissions ?? {},
+      subsectionPermissions: payload.subsectionPermissions ?? {},
+      is_active: payload.isActive ?? true,
+      isActive: payload.isActive ?? true,
+    };
+    const endpoint = payload.id ? `/api/v1/admin/roles/${payload.id}/` : '/api/v1/admin/roles/';
+    const method = payload.id ? 'PATCH' : 'POST';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method, body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method,
+          body: JSON.stringify(body),
+        });
+    return normalizeCustomRole(raw);
+  },
+
+  async deleteAdminRole(id: string): Promise<void> {
+    const endpoint = `/api/v1/admin/roles/${encodeURIComponent(id)}/`;
+    if (isRemoteBackendConfigured()) {
+      await drfFetch(endpoint, { method: 'DELETE' });
+    } else {
+      await sameOriginFetch(endpoint, { method: 'DELETE' });
+    }
+  },
+
+  async listRoleAuditLogs(): Promise<RoleAuditLogItem[]> {
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ results?: Array<Record<string, unknown>> }>('/api/v1/admin/roles/audit/')
+      : await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>('/api/v1/admin/roles/audit/');
+    return (raw.results ?? []).map((item, idx) => ({
+      id: String(item.id ?? `rlog-${idx}`),
+      timestamp: String(item.timestamp ?? item.created_at ?? new Date().toISOString()),
+      actor: String(item.actor ?? item.actor_label ?? 'مدیر'),
+      action: String(item.action ?? ''),
+      target: String(item.target ?? item.details ?? ''),
+      details: String(item.details ?? ''),
+    }));
+  },
+
+  async getPanelPreferences(): Promise<AdminPanelPreferences> {
+    const endpoint = '/api/v1/admin/panel-preferences/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return normalizePanelPreferences(raw);
+  },
+
+  async updatePanelPreferences(patch: Partial<AdminPanelPreferences>): Promise<AdminPanelPreferences> {
+    const endpoint = '/api/v1/admin/panel-preferences/';
+    const body = {
+      pinned_drawers: patch.pinnedDrawers,
+      pinnedDrawers: patch.pinnedDrawers,
+      layout_config: patch.layoutConfig,
+      layoutConfig: patch.layoutConfig,
+    };
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+    const normalized = normalizePanelPreferences(raw);
+    window.dispatchEvent(new CustomEvent('kashaneh:panel-preferences-updated', { detail: normalized }));
+    return normalized;
+  },
+
+  async resetPanelPreferences(): Promise<AdminPanelPreferences> {
+    const endpoint = '/api/v1/admin/panel-preferences/reset/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST' });
+    const normalized = normalizePanelPreferences(raw);
+    window.dispatchEvent(new CustomEvent('kashaneh:panel-preferences-updated', { detail: normalized }));
+    return normalized;
   },
 
   async listAdminSecuritySessions(): Promise<AdminSecuritySession[]> {
@@ -2728,11 +3335,11 @@ export const kashanehApi = {
 
   async updateSocialChannel(
     id: string,
-    patch: Partial<SocialChannelConfig>
+    patch: Partial<SocialChannelConfig> & { telethonPatch?: TelethonWritePayload }
   ): Promise<SocialChannelConfig> {
     let platform = patch.platform;
     if (!platform) {
-      if (id === 'telegram' || id === 'rubika') {
+      if (id === 'telegram' || id === 'rubika' || id === 'telegram_supplemental') {
         platform = id;
       } else {
         const all = await this.listSocialChannels();
@@ -2757,6 +3364,49 @@ export const kashanehApi = {
     }
     if (patch.commands !== undefined) {
       body.commands_config = patch.commands;
+    }
+    if (patch.telethonPatch && platform === 'telegram_supplemental') {
+      const tp = patch.telethonPatch;
+      const tBody: Record<string, unknown> = {};
+      if (tp.authMode !== undefined) tBody.auth_mode = tp.authMode;
+      if (tp.proxyMode !== undefined) tBody.proxy_mode = tp.proxyMode;
+      if (tp.apiId !== undefined && tp.apiId.trim()) tBody.api_id = tp.apiId.trim();
+      if (tp.apiHash !== undefined && tp.apiHash.trim()) tBody.api_hash = tp.apiHash.trim();
+      if (tp.botToken !== undefined && tp.botToken.trim()) tBody.bot_token = tp.botToken.trim();
+      if (tp.sessionString !== undefined && tp.sessionString.trim()) {
+        tBody.session_string = tp.sessionString.trim();
+      }
+      if (tp.phoneNumber !== undefined && tp.phoneNumber.trim()) {
+        tBody.phone_number = tp.phoneNumber.trim();
+      }
+      if (tp.sessionName !== undefined && tp.sessionName.trim()) {
+        tBody.session_name = tp.sessionName.trim();
+      }
+      if (tp.deviceModel !== undefined && tp.deviceModel.trim()) {
+        tBody.device_model = tp.deviceModel.trim();
+      }
+      if (tp.systemVersion !== undefined && tp.systemVersion.trim()) {
+        tBody.system_version = tp.systemVersion.trim();
+      }
+      if (tp.appVersion !== undefined && tp.appVersion.trim()) {
+        tBody.app_version = tp.appVersion.trim();
+      }
+      if (tp.useLargeMediaUpload !== undefined) {
+        tBody.use_large_media_upload = tp.useLargeMediaUpload;
+      }
+      if (tp.autoReconnect !== undefined) {
+        tBody.auto_reconnect = tp.autoReconnect;
+      }
+      if (tp.floodSleepThreshold !== undefined) {
+        tBody.flood_sleep_threshold = tp.floodSleepThreshold;
+      }
+      if (tp.clearAllCredentials) tBody.clear_all_credentials = true;
+      if (tp.clearBotToken) tBody.clear_bot_token = true;
+      if (tp.clearSessionString) tBody.clear_session_string = true;
+      if (tp.clearPhoneNumber) tBody.clear_phone_number = true;
+      if (Object.keys(tBody).length > 0) {
+        body.telethon = tBody;
+      }
     }
 
     if (isRemoteBackendConfigured()) {
@@ -2785,16 +3435,17 @@ export const kashanehApi = {
       }
     }
 
+    const { telethonPatch: _omitSecrets, ...safePatch } = patch;
     const list = readStorage<SocialChannelConfig[]>(STORAGE_KEYS.social, INITIAL_SOCIAL_CHANNELS);
     const idx = list.findIndex((c) => c.id === id);
     if (idx === -1) throw new ApiRequestError('کانال یافت نشد.', 404);
-    list[idx] = { ...list[idx], ...patch };
+    list[idx] = { ...list[idx], ...safePatch };
     writeStorage(STORAGE_KEYS.social, list);
     appendLocalLog('info', 'communications', 'مدیر سیستم', `ویرایش ${list[idx].name}`, list[idx].destination);
     return list[idx];
   },
 
-  async checkBotConnection(platform: 'telegram' | 'rubika'): Promise<BotConnectionCheckResult> {
+  async checkBotConnection(platform: BotPlatform): Promise<BotConnectionCheckResult> {
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(`/api/v1/admin/bots/${platform}/check/`, {
           method: 'POST',
@@ -2806,7 +3457,7 @@ export const kashanehApi = {
         });
 
     return {
-      platform: (String(raw.platform ?? platform) as 'telegram' | 'rubika'),
+      platform: (String(raw.platform ?? platform) as BotPlatform),
       apiReachable: Boolean(raw.api_reachable ?? raw.apiReachable),
       listenerActive: Boolean(raw.listener_active ?? raw.listenerActive),
       connectionStatus: String(raw.connection_status ?? 'disconnected') as SocialChannelConfig['connectionStatus'],
@@ -3125,7 +3776,7 @@ export const kashanehApi = {
     return list[idx];
   },
 
-  // ---------------- SEO, LOGS & SETTINGS ----------------
+  // ---------------- SEO (13-POINT ENGINE), LOGS & SETTINGS ----------------
   async getSeoSettings(): Promise<SeoSettings> {
     if (isRemoteBackendConfigured()) {
       const [rawSeo, rawSitemap] = await Promise.all([
@@ -3134,38 +3785,165 @@ export const kashanehApi = {
       ]);
       return normalizeRemoteSeoSettings(rawSeo, Number(rawSitemap.count ?? 0) || 0);
     }
-    return readStorage<SeoSettings>(STORAGE_KEYS.seo, INITIAL_SEO);
+    try {
+      const [rawSeo, rawSitemap] = await Promise.all([
+        sameOriginFetch<Record<string, unknown>>('/api/v1/admin/settings/seo/'),
+        sameOriginFetch<Record<string, unknown>>('/api/v1/seo/sitemap.json').catch(() => ({ count: 0 })),
+      ]);
+      const normalized = normalizeRemoteSeoSettings(rawSeo, Number(rawSitemap.count ?? 0) || 0);
+      writeStorage(STORAGE_KEYS.seo, normalized);
+      return normalized;
+    } catch {
+      return readStorage<SeoSettings>(STORAGE_KEYS.seo, INITIAL_SEO);
+    }
   },
 
   async updateSeoSettings(patch: Partial<SeoSettings>): Promise<SeoSettings> {
+    const body: Record<string, unknown> = {};
+    if (patch.siteTitleTemplate !== undefined) body.site_title_template = patch.siteTitleTemplate;
+    if (patch.defaultTitle !== undefined) body.default_title = patch.defaultTitle;
+    if (patch.defaultDescription !== undefined) body.default_description = patch.defaultDescription;
+    if (patch.defaultKeywords !== undefined) body.default_keywords = patch.defaultKeywords;
+    if (patch.ogSiteName !== undefined) body.og_site_name = patch.ogSiteName;
+    if (patch.defaultOgTitle !== undefined) body.default_og_title = patch.defaultOgTitle;
+    if (patch.defaultOgDescription !== undefined) body.default_og_description = patch.defaultOgDescription;
+    if (patch.ogDefaultImage !== undefined) body.og_default_image = patch.ogDefaultImage;
+    if (patch.propertyTitlePattern !== undefined) body.property_title_pattern = patch.propertyTitlePattern;
+    if (patch.propertyDescriptionPattern !== undefined) {
+      body.property_description_pattern = patch.propertyDescriptionPattern;
+    }
+    if (patch.defaultSchemaType !== undefined) body.default_schema_type = patch.defaultSchemaType;
+    if (patch.enableSchemaMarkup !== undefined) body.enable_schema_markup = patch.enableSchemaMarkup;
+    if (patch.enableCanonicalUrls !== undefined) body.enable_canonical_urls = patch.enableCanonicalUrls;
+    if (patch.autoGenerateSitemap !== undefined) body.auto_generate_sitemap = patch.autoGenerateSitemap;
+    if (patch.robotsTxt !== undefined) body.robots_txt = patch.robotsTxt;
+    if (patch.lastSitemapGeneratedAt !== undefined) body.last_sitemap_generated_at = patch.lastSitemapGeneratedAt;
+
     if (isRemoteBackendConfigured()) {
-      const body: Record<string, unknown> = {};
-      if (patch.siteTitleTemplate !== undefined) body.site_title_template = patch.siteTitleTemplate;
-      if (patch.defaultTitle !== undefined) body.default_title = patch.defaultTitle;
-      if (patch.defaultDescription !== undefined) {
-        body.default_description = patch.defaultDescription;
-      }
-      if (patch.ogSiteName !== undefined) body.og_site_name = patch.ogSiteName;
-      if (patch.enableSchemaMarkup !== undefined) {
-        body.enable_schema_markup = patch.enableSchemaMarkup;
-      }
-      if (patch.enableCanonicalUrls !== undefined) {
-        body.enable_canonical_urls = patch.enableCanonicalUrls;
-      }
-      if (patch.autoGenerateSitemap !== undefined) {
-        body.auto_generate_sitemap = patch.autoGenerateSitemap;
-      }
-      if (patch.robotsTxt !== undefined) body.robots_txt = patch.robotsTxt;
       const rawSeo = await drfFetch<Record<string, unknown>>('/api/v1/admin/settings/seo/', {
         method: 'PUT',
         body: JSON.stringify(body),
       });
       return normalizeRemoteSeoSettings(rawSeo, patch.indexedUrlsCount ?? 0);
     }
-    const current = readStorage<SeoSettings>(STORAGE_KEYS.seo, INITIAL_SEO);
-    const updated = { ...current, ...patch };
-    writeStorage(STORAGE_KEYS.seo, updated);
-    return updated;
+    try {
+      const rawSeo = await sameOriginFetch<Record<string, unknown>>('/api/v1/admin/settings/seo/', {
+        method: 'PUT',
+        body: JSON.stringify({ ...patch, ...body }),
+      });
+      const updated = normalizeRemoteSeoSettings(rawSeo, patch.indexedUrlsCount ?? 0);
+      writeStorage(STORAGE_KEYS.seo, updated);
+      return updated;
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) throw err;
+      const current = readStorage<SeoSettings>(STORAGE_KEYS.seo, INITIAL_SEO);
+      const updated = { ...current, ...patch };
+      writeStorage(STORAGE_KEYS.seo, updated);
+      return updated;
+    }
+  },
+
+  async analyzeSeo(payload: {
+    title: string;
+    description: string;
+    keywords?: string[];
+    slug?: string;
+    ogTitle?: string;
+    ogDescription?: string;
+    ogImageUrl?: string;
+    schemaType?: string;
+    schemaEnabled?: boolean;
+    canonicalUrl?: string;
+    images?: Array<{ url: string; alt?: string }>;
+    propertyId?: string;
+    propertyCode?: string;
+    contentText?: string;
+  }): Promise<SeoAnalysisResult> {
+    const localProps = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
+    const body = {
+      ...payload,
+      og_title: payload.ogTitle,
+      og_description: payload.ogDescription,
+      og_image_url: payload.ogImageUrl,
+      schema_type: payload.schemaType,
+      schema_enabled: payload.schemaEnabled,
+      canonical_url: payload.canonicalUrl,
+      property_id: payload.propertyId,
+      content_text: payload.contentText,
+      catalogRows: isRemoteBackendConfigured()
+        ? undefined
+        : localProps.map((p) => ({
+            id: p.id,
+            code: p.code,
+            title: p.title,
+            seoTitle: p.seoTitle || p.title,
+            seoDescription: p.seoDescription || p.description,
+            slug: p.slug,
+          })),
+    };
+    const endpoint = '/api/v1/admin/seo/analyze/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+    return normalizeSeoAnalysis(raw);
+  },
+
+  async suggestPropertySeo(payload: {
+    title?: string;
+    category?: string;
+    dealType?: string;
+    city?: string;
+    district?: string;
+    area?: number;
+    landArea?: number;
+    price?: number;
+    deposit?: number;
+    monthlyRent?: number;
+    code?: string;
+  }): Promise<SeoSuggestionResult> {
+    const body = {
+      ...payload,
+      deal_type: payload.dealType,
+      land_area: payload.landArea,
+      monthly_rent: payload.monthlyRent,
+    };
+    const endpoint = '/api/v1/admin/seo/suggest/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+    return {
+      seoTitle: String(raw.seo_title ?? raw.seoTitle ?? ''),
+      seoDescription: String(raw.seo_description ?? raw.seoDescription ?? ''),
+      seoKeywords: Array.isArray(raw.seo_keywords ?? raw.seoKeywords)
+        ? ((raw.seo_keywords ?? raw.seoKeywords) as unknown[]).map((k) => String(k))
+        : [],
+      slug: String(raw.slug ?? ''),
+      ogTitle: String(raw.og_title ?? raw.ogTitle ?? ''),
+      ogDescription: String(raw.og_description ?? raw.ogDescription ?? ''),
+      schemaType: String(raw.schema_type ?? raw.schemaType ?? 'RealEstateListing'),
+    };
+  },
+
+  async bulkUpdateMediaAlt(
+    updates: Array<{ id: string; alt: string }>
+  ): Promise<{ updatedCount: number }> {
+    const endpoint = '/api/v1/admin/seo/bulk-alt/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify({ updates }),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify({ updates }),
+        });
+    return { updatedCount: Number(raw.updatedCount ?? raw.updated_count ?? 0) };
   },
 
   async listLogs(): Promise<SystemLog[]> {
@@ -4066,7 +4844,7 @@ export const kashanehApi = {
   },
 
   async previewBotProperty(
-    platform: 'telegram' | 'rubika',
+    platform: BotPlatform,
     payload: { propertyId: string; templateId?: string; templateKey?: string }
   ): Promise<BotPreviewResult> {
     const endpoint = `/api/v1/admin/bots/${platform}/preview/`;
@@ -4078,8 +4856,15 @@ export const kashanehApi = {
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
       : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    const rawPlat = String(raw.platform ?? platform);
+    const normalizedPlat: BotPlatform =
+      rawPlat === 'rubika'
+        ? 'rubika'
+        : rawPlat === 'telegram_supplemental'
+          ? 'telegram_supplemental'
+          : 'telegram';
     return {
-      platform: raw.platform === 'rubika' ? 'rubika' : 'telegram',
+      platform: normalizedPlat,
       destination: String(raw.destination ?? ''),
       caption: String(raw.caption ?? ''),
       templateId: String(raw.template_id ?? raw.templateId ?? ''),
@@ -4095,7 +4880,7 @@ export const kashanehApi = {
   },
 
   async publishBotProperty(
-    platform: 'telegram' | 'rubika',
+    platform: BotPlatform,
     payload: {
       propertyId: string;
       templateId?: string;
@@ -4281,7 +5066,7 @@ export const kashanehApi = {
 
   async publishChatbotAdDraft(
     draftId: string,
-    payload: { platform: 'telegram' | 'rubika'; confirm: boolean; editedText?: string; destination?: string }
+    payload: { platform: BotPlatform; confirm: boolean; editedText?: string; destination?: string }
   ): Promise<{
     ok: boolean;
     platform: string;
@@ -4602,10 +5387,68 @@ function normalizeRemoteAdminUser(raw: Record<string, unknown>): UserAccount {
     phone: String(raw.phone ?? ''),
     role: mappedRole,
     isPrimaryAdmin,
+    customRoleId: raw.custom_role_id ? String(raw.custom_role_id) : raw.customRoleId ? String(raw.customRoleId) : null,
+    customRoleName: raw.custom_role_name
+      ? String(raw.custom_role_name)
+      : raw.customRoleName
+      ? String(raw.customRoleName)
+      : null,
     permissions: normalizedPermissions,
+    crudPermissions: (raw.crud_permissions ?? raw.crudPermissions) as Record<string, CrudGrantMap> | undefined,
+    actionPermissions: (raw.action_permissions ?? raw.actionPermissions) as
+      | Record<AdminStandaloneActionKey, boolean>
+      | undefined,
+    subsectionPermissions: (raw.subsection_permissions ?? raw.subsectionPermissions) as
+      | Record<string, Record<string, boolean>>
+      | undefined,
+    granularPermissions: (raw.granular_permissions ?? raw.granularPermissions) as
+      | GranularPermissionsPayload
+      | undefined,
     isActive: Boolean(raw.is_active ?? raw.isActive ?? true),
     joinedAt: String(raw.created_at ?? raw.joinedAt ?? new Date().toISOString()),
     lastLoginAt: String(raw.last_login_at ?? raw.lastLoginAt ?? new Date().toISOString()),
+  };
+}
+
+function normalizeTelethonChannelConfig(
+  raw: Record<string, unknown> | null | undefined
+): TelethonChannelConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const authMode = String(raw.auth_mode ?? raw.authMode ?? 'bot_token') === 'user_session'
+    ? 'user_session'
+    : 'bot_token';
+  const proxyRaw = String(raw.proxy_mode ?? raw.proxyMode ?? 'central');
+  const proxyMode =
+    proxyRaw === 'mtproto_first' || proxyRaw === 'direct' ? proxyRaw : 'central';
+  return {
+    runtimeEngine: String(raw.runtime_engine ?? raw.runtimeEngine ?? 'telethon_mtproto'),
+    authMode,
+    proxyMode,
+    credentialSource: String(raw.credential_source ?? raw.credentialSource ?? 'none'),
+    credentialsReady: Boolean(raw.credentials_ready ?? raw.credentialsReady),
+    hasApiId: Boolean(raw.has_api_id ?? raw.hasApiId),
+    apiIdMasked: String(raw.api_id_masked ?? raw.apiIdMasked ?? ''),
+    hasApiHash: Boolean(raw.has_api_hash ?? raw.hasApiHash),
+    apiHashMasked: String(raw.api_hash_masked ?? raw.apiHashMasked ?? ''),
+    hasBotToken: Boolean(raw.has_bot_token ?? raw.hasBotToken),
+    botTokenMasked: String(raw.bot_token_masked ?? raw.botTokenMasked ?? ''),
+    hasSessionString: Boolean(raw.has_session_string ?? raw.hasSessionString),
+    sessionStringMasked: String(raw.session_string_masked ?? raw.sessionStringMasked ?? ''),
+    hasPhoneNumber: Boolean(raw.has_phone_number ?? raw.hasPhoneNumber),
+    phoneNumberMasked: String(raw.phone_number_masked ?? raw.phoneNumberMasked ?? ''),
+    sessionName: String(raw.session_name ?? raw.sessionName ?? 'kashaneh_supplemental'),
+    deviceModel: String(raw.device_model ?? raw.deviceModel ?? 'Kashaneh Server MTProto'),
+    systemVersion: String(raw.system_version ?? raw.systemVersion ?? 'Linux'),
+    appVersion: String(raw.app_version ?? raw.appVersion ?? '7.0'),
+    useLargeMediaUpload: Boolean(raw.use_large_media_upload ?? raw.useLargeMediaUpload ?? true),
+    autoReconnect: Boolean(raw.auto_reconnect ?? raw.autoReconnect ?? true),
+    floodSleepThreshold: Number(raw.flood_sleep_threshold ?? raw.floodSleepThreshold ?? 60) || 60,
+    lastDcId:
+      raw.last_dc_id !== undefined && raw.last_dc_id !== null
+        ? Number(raw.last_dc_id)
+        : raw.lastDcId !== undefined && raw.lastDcId !== null
+          ? Number(raw.lastDcId)
+          : null,
   };
 }
 
@@ -4620,6 +5463,14 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
   const conn = String(raw.connection_status ?? 'disconnected') as SocialChannelConfig['connectionStatus'];
   const status: SocialChannelConfig['status'] =
     conn === 'error' ? 'error' : enabled ? 'active' : 'paused';
+  const capRaw =
+    raw.capabilities && typeof raw.capabilities === 'object'
+      ? (raw.capabilities as Record<string, unknown>)
+      : null;
+  const telethonRaw =
+    raw.telethon && typeof raw.telethon === 'object'
+      ? (raw.telethon as Record<string, unknown>)
+      : null;
   return {
     id: String(raw.id ?? platform),
     platform,
@@ -4655,6 +5506,20 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
     lastPublishedAt: String(raw.last_published_at ?? raw.updated_at ?? new Date().toISOString()),
     status,
     lastReport: String(raw.last_report ?? ''),
+    capabilities: capRaw
+      ? {
+          platform,
+          libraryName: String(capRaw.library_name ?? capRaw.libraryName ?? ''),
+          supportsPublish: Boolean(capRaw.supports_publish ?? capRaw.supportsPublish ?? true),
+          supportsEdit: Boolean(capRaw.supports_edit ?? capRaw.supportsEdit ?? false),
+          supportsRemoteDelete: Boolean(capRaw.supports_remote_delete ?? capRaw.supportsRemoteDelete ?? false),
+          supportsReadOnlyCommands: Boolean(capRaw.supports_read_only_commands ?? capRaw.supportsReadOnlyCommands ?? true),
+        }
+      : undefined,
+    telethon:
+      platform === 'telegram_supplemental'
+        ? normalizeTelethonChannelConfig(telethonRaw)
+        : null,
   };
 }
 
@@ -4676,18 +5541,44 @@ function normalizeRemoteSeoSettings(
   raw: Record<string, unknown>,
   indexedUrlsCount = 0
 ): SeoSettings {
+  const kwsRaw = raw.default_keywords ?? raw.defaultKeywords;
   return {
     ...INITIAL_SEO,
-    siteTitleTemplate: String(raw.site_title_template ?? INITIAL_SEO.siteTitleTemplate),
-    defaultTitle: String(raw.default_title ?? INITIAL_SEO.defaultTitle),
-    defaultDescription: String(raw.default_description ?? INITIAL_SEO.defaultDescription),
-    ogSiteName: String(raw.og_site_name ?? INITIAL_SEO.ogSiteName),
-    enableSchemaMarkup: Boolean(raw.enable_schema_markup ?? true),
-    enableCanonicalUrls: Boolean(raw.enable_canonical_urls ?? true),
-    autoGenerateSitemap: Boolean(raw.auto_generate_sitemap ?? true),
-    robotsTxt: String(raw.robots_txt ?? INITIAL_SEO.robotsTxt),
-    lastSitemapGeneratedAt: String(raw.updated_at ?? new Date().toISOString()),
-    indexedUrlsCount,
+    siteTitleTemplate: String(
+      raw.site_title_template ?? raw.siteTitleTemplate ?? INITIAL_SEO.siteTitleTemplate
+    ),
+    defaultTitle: String(raw.default_title ?? raw.defaultTitle ?? INITIAL_SEO.defaultTitle),
+    defaultDescription: String(
+      raw.default_description ?? raw.defaultDescription ?? INITIAL_SEO.defaultDescription
+    ),
+    defaultKeywords: Array.isArray(kwsRaw) ? kwsRaw.map((k) => String(k)) : [],
+    ogSiteName: String(raw.og_site_name ?? raw.ogSiteName ?? INITIAL_SEO.ogSiteName),
+    defaultOgTitle: String(raw.default_og_title ?? raw.defaultOgTitle ?? ''),
+    defaultOgDescription: String(raw.default_og_description ?? raw.defaultOgDescription ?? ''),
+    ogDefaultImage: String(raw.og_default_image ?? raw.ogDefaultImage ?? INITIAL_SEO.ogDefaultImage),
+    propertyTitlePattern: String(
+      raw.property_title_pattern ??
+        raw.propertyTitlePattern ??
+        '{deal} {category} {area} {district} {city} | کاشانه'
+    ),
+    propertyDescriptionPattern: String(
+      raw.property_description_pattern ?? raw.propertyDescriptionPattern ?? ''
+    ),
+    defaultSchemaType: String(
+      raw.default_schema_type ?? raw.defaultSchemaType ?? 'RealEstateListing'
+    ),
+    enableSchemaMarkup: Boolean(raw.enable_schema_markup ?? raw.enableSchemaMarkup ?? true),
+    enableCanonicalUrls: Boolean(raw.enable_canonical_urls ?? raw.enableCanonicalUrls ?? true),
+    autoGenerateSitemap: Boolean(raw.auto_generate_sitemap ?? raw.autoGenerateSitemap ?? true),
+    robotsTxt: String(raw.robots_txt ?? raw.robotsTxt ?? INITIAL_SEO.robotsTxt),
+    lastSitemapGeneratedAt: String(
+      raw.last_sitemap_generated_at ??
+        raw.lastSitemapGeneratedAt ??
+        raw.updated_at ??
+        raw.updatedAt ??
+        new Date().toISOString()
+    ),
+    indexedUrlsCount: Number(raw.indexedUrlsCount ?? indexedUrlsCount) || indexedUrlsCount,
   };
 }
 
@@ -4952,6 +5843,20 @@ function normalizeMediaAsset(raw: Record<string, unknown>): MediaAsset {
   const rawUrl = String(raw.url ?? raw.optimized_url ?? raw.file ?? '');
   const base = isRemoteBackendConfigured() ? getApiBaseUrl() : '';
   const resolvedUrl = rawUrl.startsWith('/api/') && base ? `${base}${rawUrl}` : rawUrl;
+  const linkedRaw = Array.isArray(raw.linkedProperties ?? raw.linked_properties)
+    ? ((raw.linkedProperties ?? raw.linked_properties) as Array<Record<string, unknown>>)
+    : [];
+  const linkedProperties: MediaLinkedProperty[] = linkedRaw.map((p) => ({
+    id: String(p.id ?? ''),
+    code: String(p.code ?? ''),
+    title: String(p.title ?? ''),
+    category: String(p.category ?? ''),
+    dealType: String(p.dealType ?? p.deal_type ?? ''),
+    status: String(p.status ?? 'active'),
+  }));
+  const cmsUsages = Array.isArray(raw.cmsUsages ?? raw.cms_usages)
+    ? ((raw.cmsUsages ?? raw.cms_usages) as unknown[]).map((x) => String(x))
+    : [];
   return {
     id: String(raw.id ?? ''),
     title: String(raw.title ?? raw.alt ?? raw.alt_text ?? 'فایل رسانه'),
@@ -4971,7 +5876,87 @@ function normalizeMediaAsset(raw: Record<string, unknown>): MediaAsset {
     sizeLabel: String(raw.sizeLabel ?? raw.size_label ?? ''),
     sizeBytes: Number(raw.sizeBytes ?? raw.size_bytes ?? 0) || undefined,
     scope: (raw.scope ? String(raw.scope) : 'library') as MediaAsset['scope'],
+    linkedProperties,
+    cmsUsages,
+    usageCount: Number(raw.usageCount ?? raw.usage_count ?? linkedProperties.length + cmsUsages.length),
     uploadedAt: String(raw.uploadedAt ?? raw.uploaded_at ?? raw.created_at ?? new Date().toISOString()),
+  };
+}
+
+function normalizeCustomRole(raw: Record<string, unknown>): CustomAdminRole {
+  const validKeys = new Set<string>(ADMIN_PERMISSION_KEYS);
+  const perms = Array.isArray(raw.permissions)
+    ? (raw.permissions as unknown[]).map((x) => String(x)).filter((k): k is AdminPermissionKey => validKeys.has(k))
+    : [];
+  const rawActions = (raw.actionPermissions ?? raw.action_permissions ?? {}) as Record<string, unknown>;
+  const actionPermissions = Object.fromEntries(
+    ADMIN_ACTION_KEYS.map((ak) => [ak, Boolean(rawActions[ak])])
+  ) as Record<AdminStandaloneActionKey, boolean>;
+  return {
+    id: String(raw.id ?? ''),
+    key: String(raw.key ?? ''),
+    name: String(raw.name ?? ''),
+    description: String(raw.description ?? ''),
+    permissions: perms,
+    crudPermissions: (raw.crudPermissions ?? raw.crud_permissions ?? {}) as Record<string, CrudGrantMap>,
+    actionPermissions,
+    subsectionPermissions: (raw.subsectionPermissions ?? raw.subsection_permissions ?? {}) as Record<
+      string,
+      Record<string, boolean>
+    >,
+    isSystemDefault: Boolean(raw.isSystemDefault ?? raw.is_system_default),
+    isActive: Boolean(raw.isActive ?? raw.is_active ?? true),
+    createdAt: raw.createdAt ? String(raw.createdAt) : raw.created_at ? String(raw.created_at) : undefined,
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : raw.updated_at ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizePanelPreferences(raw: Record<string, unknown>): AdminPanelPreferences {
+  const layoutRaw = (raw.layoutConfig ?? raw.layout_config ?? {}) as Record<string, unknown>;
+  return {
+    adminId: raw.adminId ? String(raw.adminId) : raw.admin_id ? String(raw.admin_id) : undefined,
+    pinnedDrawers: Array.isArray(raw.pinnedDrawers ?? raw.pinned_drawers)
+      ? ((raw.pinnedDrawers ?? raw.pinned_drawers) as unknown[]).map((x) => String(x))
+      : [],
+    layoutConfig: {
+      order: Array.isArray(layoutRaw.order) ? layoutRaw.order.map((x) => String(x)) : [],
+      hiddenSections: Array.isArray(layoutRaw.hiddenSections ?? layoutRaw.hidden_sections)
+        ? ((layoutRaw.hiddenSections ?? layoutRaw.hidden_sections) as unknown[]).map((x) => String(x))
+        : [],
+      groups: Array.isArray(layoutRaw.groups)
+        ? (layoutRaw.groups as Array<Record<string, unknown>>).map((g) => ({
+            id: String(g.id ?? ''),
+            title: String(g.title ?? ''),
+            collapsed: Boolean(g.collapsed),
+          }))
+        : [],
+      drawerGroups: ((layoutRaw.drawerGroups ?? layoutRaw.drawer_groups ?? {}) as Record<string, string>) || {},
+    },
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : raw.updated_at ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeSeoAnalysis(raw: Record<string, unknown>): SeoAnalysisResult {
+  return {
+    score: Number(raw.score ?? 0),
+    grade: String(raw.grade ?? 'needs_work'),
+    titleLength: Number(raw.title_length ?? raw.titleLength ?? 0),
+    descriptionLength: Number(raw.description_length ?? raw.descriptionLength ?? 0),
+    wordCount: Number(raw.word_count ?? raw.wordCount ?? 0),
+    keywordCount: Number(raw.keyword_count ?? raw.keywordCount ?? 0),
+    primaryKeywordDensity: Number(raw.primary_keyword_density ?? raw.primaryKeywordDensity ?? 0),
+    imagesTotal: Number(raw.images_total ?? raw.imagesTotal ?? 0),
+    imagesWithAlt: Number(raw.images_with_alt ?? raw.imagesWithAlt ?? 0),
+    duplicateIssues: Array.isArray(raw.duplicate_issues ?? raw.duplicateIssues)
+      ? ((raw.duplicate_issues ?? raw.duplicateIssues) as Array<Record<string, unknown>>).map((d) => ({
+          field: String(d.field ?? ''),
+          code: String(d.code ?? ''),
+          matchTitle: String(d.matchTitle ?? d.match_title ?? ''),
+          message: String(d.message ?? ''),
+        }))
+      : [],
+    checks: Array.isArray(raw.checks) ? (raw.checks as SeoAnalysisResult['checks']) : [],
+    canonicalEffective: String(raw.canonical_effective ?? raw.canonicalEffective ?? ''),
   };
 }
 
@@ -5176,6 +6161,7 @@ async function syncCatalogSnapshot(overrideProps?: Property[]): Promise<void> {
           return {
             id: p.id,
             code: p.code,
+            prefix: p.prefix,
             slug: p.slug || p.code,
             title: p.title,
             dealType: p.dealType,
@@ -5218,6 +6204,19 @@ async function syncCatalogSnapshot(overrideProps?: Property[]): Promise<void> {
                 : p.coordinates
                 ? coarsenPublicCoord(p.coordinates.lng)
                 : null,
+            images: Array.isArray(p.images)
+              ? p.images.map((img) => ({ id: img.id, url: img.url, alt: img.alt }))
+              : [],
+            videoUrl: p.videoUrl,
+            seoTitle: p.seoTitle,
+            seoDescription: p.seoDescription,
+            seoKeywords: p.seoKeywords,
+            ogTitle: p.ogTitle,
+            ogDescription: p.ogDescription,
+            ogImageUrl: p.ogImageUrl,
+            canonicalUrl: p.canonicalUrl,
+            schemaType: p.schemaType,
+            noIndex: p.noIndex,
           };
         }),
       }),

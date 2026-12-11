@@ -259,8 +259,17 @@ def create_property(
             title_snapshot=data["title"],
             actor_admin=actor,
         )
-        base_slug = slugify(data["title"], allow_unicode=True) or code_entry.code.lower()
-        unique_slug = f"{base_slug}-{code_entry.code.lower()}-{secrets.token_hex(2)}"
+        requested_slug = slugify(str(data.get("slug") or ""), allow_unicode=True)
+        if requested_slug:
+            if Property.objects.filter(slug=requested_slug).exists():
+                raise ValidationError({"slug": "این نشانی یکتا (Slug) قبلا برای ملک دیگری ثبت شده است."})
+            unique_slug = requested_slug
+        else:
+            base_slug = slugify(data["title"], allow_unicode=True) or code_entry.code.lower()
+            unique_slug = f"{base_slug}-{code_entry.code.lower()}-{secrets.token_hex(2)}"
+
+        raw_keywords = data.get("seo_keywords") or []
+        cleaned_keywords = [str(k).strip()[:80] for k in raw_keywords if str(k).strip()][:20]
 
         prop = Property.objects.create(
             code=code_entry.code,
@@ -287,6 +296,15 @@ def create_property(
             approx_lat=approx_lat,
             approx_lng=approx_lng,
             description=data.get("description", "").strip(),
+            seo_title=str(data.get("seo_title") or "").strip()[:160],
+            seo_description=str(data.get("seo_description") or "").strip(),
+            seo_keywords=cleaned_keywords,
+            og_title=str(data.get("og_title") or "").strip()[:160],
+            og_description=str(data.get("og_description") or "").strip(),
+            og_image_url=str(data.get("og_image_url") or "").strip()[:500],
+            canonical_url=str(data.get("canonical_url") or "").strip()[:500],
+            schema_type=str(data.get("schema_type") or "RealEstateListing").strip()[:48],
+            no_index=bool(data.get("no_index", False)),
             expires_at=data.get("expires_at"),
             created_by_admin=actor,
             assignee_admin_id=data.get("assignee_admin_id") or actor.id,
@@ -387,6 +405,33 @@ def update_property(*, prop: Property, actor: AdminUser, data: dict[str, Any]) -
             prop.public_location_label = data["public_location_label"].strip()
         if "description" in data:
             prop.description = data["description"].strip()
+        if "slug" in data and str(data["slug"] or "").strip():
+            new_slug = slugify(str(data["slug"]), allow_unicode=True)[:180]
+            if not new_slug:
+                raise ValidationError({"slug": "فرمت نشانی Slug معتبر نیست."})
+            if Property.objects.exclude(id=prop.id).filter(slug=new_slug).exists():
+                raise ValidationError({"slug": "این نشانی یکتا (Slug) قبلا برای ملک دیگری ثبت شده است."})
+            prop.slug = new_slug
+        if "seo_title" in data:
+            prop.seo_title = str(data.get("seo_title") or "").strip()[:160]
+        if "seo_description" in data:
+            prop.seo_description = str(data.get("seo_description") or "").strip()
+        if "seo_keywords" in data:
+            prop.seo_keywords = [
+                str(k).strip()[:80] for k in (data.get("seo_keywords") or []) if str(k).strip()
+            ][:20]
+        if "og_title" in data:
+            prop.og_title = str(data.get("og_title") or "").strip()[:160]
+        if "og_description" in data:
+            prop.og_description = str(data.get("og_description") or "").strip()
+        if "og_image_url" in data:
+            prop.og_image_url = str(data.get("og_image_url") or "").strip()[:500]
+        if "canonical_url" in data:
+            prop.canonical_url = str(data.get("canonical_url") or "").strip()[:500]
+        if "schema_type" in data:
+            prop.schema_type = str(data.get("schema_type") or "RealEstateListing").strip()[:48]
+        if "no_index" in data:
+            prop.no_index = bool(data.get("no_index"))
         if "expires_at" in data:
             prop.expires_at = data["expires_at"]
         if "city_id" in data:
