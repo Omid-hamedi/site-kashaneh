@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
   type AdContactContext,
@@ -24,12 +26,14 @@ import {
   type TelegramProxyContextAccessor,
   executeExpressTelegramCall,
   isPlaceholderBotToken,
+  resolveExpressBotToken,
   resolvePlatformEnvConfig,
   resolveTelethonRuntimeSecrets,
   sanitizeBotTokenError,
   sanitizeTelethonError,
   sendRubikaReplyWithButtons,
   telegramHttpJsonRequest,
+  telegramHttpMultipartRequest,
 } from './server-bots.ts';
 
 export interface ChatbotActorContext {
@@ -98,7 +102,7 @@ export function buildChatbotAdSystemPromptSection(
   store: ChatbotAdExecutionStore,
   actor: ChatbotActorContext,
 ): string {
-  const active = store.adTemplates.filter((t) => t.isActive);
+  const active = store.adTemplates.filter((t) => !t.isDeleted && t.isActive);
   const summaryLines = active.map(
     (t) =>
       `- key=${t.key} | نام=${t.name} | دسته=${t.categorySlug || 'همه'} | معامله=${t.dealType} | پیش فرض=${t.isDefault ? 'بله' : 'خیر'}`,
@@ -211,11 +215,17 @@ export const GEMINI_CHATBOT_AD_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         district: { type: Type.STRING },
         area: { type: Type.NUMBER },
         bedrooms: { type: Type.NUMBER },
+        bathrooms: { type: Type.NUMBER },
+        total_floors: { type: Type.NUMBER },
         year_built: { type: Type.NUMBER },
         has_elevator: { type: Type.BOOLEAN },
         has_parking: { type: Type.BOOLEAN },
         car_accessible_alley: { type: Type.BOOLEAN },
         habitable: { type: Type.BOOLEAN },
+        has_villa: { type: Type.BOOLEAN },
+        fruit_garden: { type: Type.BOOLEAN },
+        plantable_land: { type: Type.BOOLEAN },
+        water_channels_count: { type: Type.NUMBER },
         utilities: { type: Type.STRING },
         document_type: { type: Type.STRING },
         price: { type: Type.NUMBER },
@@ -298,6 +308,99 @@ function platformFaLabel(platform: BotPlatform): string {
   return 'روبیکا';
 }
 
+export interface DispatchMediaAttachment {
+  mediaType: 'image' | 'video';
+  filePath?: string;
+}
+
+async function sendTelegramPostWithOptionalMedia(params: {
+  botToken: string;
+  destination: string;
+  caption: string;
+  mediaFiles: DispatchMediaAttachment[];
+  proxyAccessor: TelegramProxyContextAccessor;
+  signal: AbortSignal;
+}): Promise<string> {
+  const { botToken, destination, caption, mediaFiles, proxyAccessor, signal } = params;
+  const localFiles = mediaFiles.filter((m) => Boolean(m.filePath)).slice(0, 10);
+
+  if (localFiles.length > 1) {
+    const form = new FormData();
+    form.append('chat_id', destination);
+    const mediaMeta: Array<Record<string, unknown>> = [];
+    for (let idx = 0; idx < localFiles.length; idx += 1) {
+      const item = localFiles[idx];
+      const fieldName = `file_${idx}`;
+      const buf = await fs.readFile(item.filePath!);
+      const filename = path.basename(item.filePath!) || `${fieldName}.jpg`;
+      form.append(fieldName, new Blob([buf]), filename);
+      mediaMeta.push({
+        type: item.mediaType === 'video' ? 'video' : 'photo',
+        media: `attach://${fieldName}`,
+        ...(idx === 0 ? { caption: caption.slice(0, 1024) } : {}),
+      });
+    }
+    form.append('media', JSON.stringify(mediaMeta));
+    const resp = await executeExpressTelegramCall({
+      operationName: 'publish_ad_media_group',
+      idempotent: false,
+      accessor: proxyAccessor,
+      fn: (proxyUrl) =>
+        telegramHttpMultipartRequest<{ ok?: boolean; result?: Array<{ message_id?: number }> }>({
+          path: `/bot${botToken}/sendMediaGroup`,
+          formData: form,
+          proxyUrl,
+          signal,
+        }),
+    });
+    const first = Array.isArray(resp?.data?.result) ? resp.data.result[0] : undefined;
+    return first?.message_id ? String(first.message_id) : '';
+  }
+
+  if (localFiles.length === 1) {
+    const only = localFiles[0];
+    const form = new FormData();
+    form.append('chat_id', destination);
+    form.append('caption', caption.slice(0, 1024));
+    const buf = await fs.readFile(only.filePath!);
+    const filename = path.basename(only.filePath!) || (only.mediaType === 'video' ? 'video.mp4' : 'photo.jpg');
+    const isVideo = only.mediaType === 'video';
+    form.append(isVideo ? 'video' : 'photo', new Blob([buf]), filename);
+    const resp = await executeExpressTelegramCall({
+      operationName: isVideo ? 'publish_ad_video' : 'publish_ad_photo',
+      idempotent: false,
+      accessor: proxyAccessor,
+      fn: (proxyUrl) =>
+        telegramHttpMultipartRequest<{ ok?: boolean; result?: { message_id?: number } }>({
+          path: `/bot${botToken}/${isVideo ? 'sendVideo' : 'sendPhoto'}`,
+          formData: form,
+          proxyUrl,
+          signal,
+        }),
+    });
+    return resp?.data?.result?.message_id ? String(resp.data.result.message_id) : '';
+  }
+
+  const resp = await executeExpressTelegramCall({
+    operationName: 'publish_ad',
+    idempotent: false,
+    accessor: proxyAccessor,
+    fn: (proxyUrl) =>
+      telegramHttpJsonRequest<{ ok?: boolean; result?: { message_id?: number } }>({
+        path: `/bot${botToken}/sendMessage`,
+        method: 'POST',
+        body: {
+          chat_id: destination,
+          text: caption,
+          disable_web_page_preview: true,
+        },
+        proxyUrl,
+        signal,
+      }),
+  });
+  return resp?.data?.result?.message_id ? String(resp.data.result.message_id) : '';
+}
+
 export async function dispatchExpressBotTextPost(params: {
   store: ChatbotAdExecutionStore;
   platform: BotPlatform;
@@ -308,16 +411,34 @@ export async function dispatchExpressBotTextPost(params: {
   propertyTitle?: string;
   actorLabel: string;
   proxyAccessor: TelegramProxyContextAccessor;
+  mediaFiles?: DispatchMediaAttachment[];
 }): Promise<{ ok: true; externalMessageId: string; destination: string; job: StoredPublicationJob } | { ok: false; status: number; detail: string; job?: StoredPublicationJob }> {
-  const { store, platform, caption, destinationOverride, propertyId, propertyCode, propertyTitle, actorLabel, proxyAccessor } = params;
+  const {
+    store,
+    platform,
+    caption,
+    destinationOverride,
+    propertyId,
+    propertyCode,
+    propertyTitle,
+    actorLabel,
+    proxyAccessor,
+    mediaFiles = [],
+  } = params;
   assertNoConfidentialLeak(caption);
 
   const cfg = store.botRuntime[platform];
   const envCfg = resolvePlatformEnvConfig(platform);
+  const encryptionSecret = proxyAccessor.getEncryptionSecret();
   const telethonSecrets =
     platform === 'telegram_supplemental'
-      ? resolveTelethonRuntimeSecrets(cfg, proxyAccessor.getEncryptionSecret())
+      ? resolveTelethonRuntimeSecrets(cfg, encryptionSecret)
       : null;
+  const botTokenInfo =
+    platform !== 'telegram_supplemental'
+      ? resolveExpressBotToken(cfg, encryptionSecret)
+      : null;
+  const effectiveToken = botTokenInfo?.token || '';
   const destination = (destinationOverride || cfg.destination || envCfg.defaultDestination || '').trim();
   if (!destination) {
     return {
@@ -360,7 +481,7 @@ export async function dispatchExpressBotTextPost(params: {
       if (store.botPublicationJobs.length > 150) store.botPublicationJobs.length = 150;
       return { ok: true, externalMessageId: '', destination, job };
     }
-  } else if (isPlaceholderBotToken(envCfg.token)) {
+  } else if (!effectiveToken || isPlaceholderBotToken(effectiveToken)) {
     const job: StoredPublicationJob = {
       id: `job-${crypto.randomUUID().slice(0, 8)}`,
       propertyId: propertyId || '',
@@ -369,7 +490,7 @@ export async function dispatchExpressBotTextPost(params: {
       propertyTitle: propertyTitle || 'آگهی تولید شده',
       destination,
       status: 'failed',
-      message: 'توکن ربات در تنظیمات سرور ثبت نشده است.',
+      message: 'توکن ربات در پنل مدیریت یا تنظیمات سرور ثبت نشده است.',
       timestamp: new Date().toISOString(),
     };
     store.botPublicationJobs.unshift(job);
@@ -378,51 +499,30 @@ export async function dispatchExpressBotTextPost(params: {
   }
 
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 15000);
+  const timeout = setTimeout(() => ctrl.abort(), 25000);
   try {
     let externalId = '';
     if (platform === 'telegram') {
-      const resp = await executeExpressTelegramCall({
-        operationName: 'publish_ad',
-        idempotent: false,
-        accessor: proxyAccessor,
-        fn: (proxyUrl) =>
-          telegramHttpJsonRequest<{ ok?: boolean; result?: { message_id?: number } }>({
-            path: `/bot${envCfg.token}/sendMessage`,
-            method: 'POST',
-            body: {
-              chat_id: destination,
-              text: caption,
-              disable_web_page_preview: true,
-            },
-            proxyUrl,
-            signal: ctrl.signal,
-          }),
+      externalId = await sendTelegramPostWithOptionalMedia({
+        botToken: effectiveToken,
+        destination,
+        caption,
+        mediaFiles,
+        proxyAccessor,
+        signal: ctrl.signal,
       });
-      externalId = resp?.data?.result?.message_id ? String(resp.data.result.message_id) : '';
     } else if (platform === 'telegram_supplemental') {
-      const botToken = telethonSecrets!.botToken;
-      const resp = await executeExpressTelegramCall({
-        operationName: 'publish_ad_telethon_bot_token',
-        idempotent: false,
-        accessor: proxyAccessor,
-        fn: (proxyUrl) =>
-          telegramHttpJsonRequest<{ ok?: boolean; result?: { message_id?: number } }>({
-            path: `/bot${botToken}/sendMessage`,
-            method: 'POST',
-            body: {
-              chat_id: destination,
-              text: caption,
-              disable_web_page_preview: true,
-            },
-            proxyUrl,
-            signal: ctrl.signal,
-          }),
+      externalId = await sendTelegramPostWithOptionalMedia({
+        botToken: telethonSecrets!.botToken,
+        destination,
+        caption,
+        mediaFiles,
+        proxyAccessor,
+        signal: ctrl.signal,
       });
-      externalId = resp?.data?.result?.message_id ? String(resp.data.result.message_id) : '';
     } else {
       const resp = await sendRubikaReplyWithButtons(
-        envCfg.token,
+        effectiveToken,
         destination,
         caption,
         ctrl.signal,
@@ -464,7 +564,7 @@ export async function dispatchExpressBotTextPost(params: {
             sessionString: telethonSecrets.sessionString,
             phoneNumber: telethonSecrets.phoneNumber,
           })
-        : sanitizeBotTokenError(rawMsg, envCfg.token);
+        : sanitizeBotTokenError(rawMsg, effectiveToken);
     const job: StoredPublicationJob = {
       id: `job-${crypto.randomUUID().slice(0, 8)}`,
       propertyId: propertyId || '',
@@ -507,7 +607,7 @@ export async function executeChatbotAdToolCall(params: {
   if (toolName === 'list_ad_templates') {
     const includeInactive = Boolean(args.include_inactive ?? false);
     const items = store.adTemplates
-      .filter((t) => includeInactive || t.isActive)
+      .filter((t) => !t.isDeleted && (includeInactive || t.isActive))
       .map((t) => ({
         id: t.id,
         key: t.key,
@@ -583,7 +683,7 @@ export async function executeChatbotAdToolCall(params: {
       );
       let uniqueKey = normalized.key || `custom_${crypto.randomUUID().slice(0, 6)}`;
       let suffix = 2;
-      while (store.adTemplates.some((t) => t.key === uniqueKey)) {
+      while (store.adTemplates.some((t) => !t.isDeleted && t.key === uniqueKey)) {
         uniqueKey = `${normalized.key}_${suffix}`;
         suffix += 1;
       }
@@ -610,6 +710,10 @@ export async function executeChatbotAdToolCall(params: {
         includeContactInfo: true,
         includeSocialLinks: true,
         includeSiteUrl: true,
+        includeMedia: normalized.includeMedia ?? true,
+        maxImages: normalized.maxImages ?? 5,
+        includeVideo: normalized.includeVideo ?? false,
+        mediaOrder: normalized.mediaOrder ?? 'primary_first',
         fieldsConfig: normalized.fieldsConfig ?? [],
         sortOrder: 150,
         createdByLabel: actor.actorLabel,
@@ -658,7 +762,7 @@ export async function executeChatbotAdToolCall(params: {
       };
     }
     const targetRef = String(args.template_key_or_id ?? '').trim();
-    const target = store.adTemplates.find((t) => t.key === targetRef || t.id === targetRef);
+    const target = store.adTemplates.find((t) => !t.isDeleted && (t.key === targetRef || t.id === targetRef));
     if (!target) {
       return { result: { ok: false, detail: 'قالب مورد نظر یافت نشد.' } };
     }
@@ -741,7 +845,7 @@ export async function executeChatbotAdToolCall(params: {
       };
     }
     const targetRef = String(args.template_key_or_id ?? '').trim();
-    const idx = store.adTemplates.findIndex((t) => t.key === targetRef || t.id === targetRef);
+    const idx = store.adTemplates.findIndex((t) => !t.isDeleted && (t.key === targetRef || t.id === targetRef));
     if (idx === -1) return { result: { ok: false, detail: 'قالب یافت نشد.' } };
     const target = store.adTemplates[idx];
     if (target.isSystemCore) {
@@ -773,7 +877,7 @@ export async function executeChatbotAdToolCall(params: {
   if (toolName === 'generate_property_ad_draft') {
     const code = String(args.property_code ?? '').trim();
     const catalogItem = code
-      ? store.catalogContext.find((c) => c.code.toLowerCase() === code.toLowerCase())
+      ? store.catalogContext.find((c) => !c.isDeleted && c.code.toLowerCase() === code.toLowerCase())
       : undefined;
 
     const categorySlug = String(
@@ -794,11 +898,17 @@ export async function executeChatbotAdToolCall(params: {
       public_location_label: catalogItem?.publicLocationLabel || '',
       area: args.area ?? catalogItem?.area,
       bedrooms: args.bedrooms ?? catalogItem?.bedrooms,
+      bathrooms: args.bathrooms ?? catalogItem?.bathrooms,
+      total_floors: args.total_floors ?? catalogItem?.totalFloors,
       year_built: args.year_built ?? catalogItem?.yearBuilt,
       has_elevator: args.has_elevator ?? catalogItem?.hasElevator,
       has_parking: args.has_parking ?? catalogItem?.hasParking,
       car_accessible_alley: args.car_accessible_alley ?? catalogItem?.carAccessibleAlley,
       habitable: args.habitable ?? catalogItem?.habitable,
+      has_villa: args.has_villa ?? catalogItem?.hasVilla,
+      fruit_garden: args.fruit_garden ?? catalogItem?.fruitGarden,
+      plantable_land: args.plantable_land ?? catalogItem?.plantableLand,
+      water_channels_count: args.water_channels_count ?? catalogItem?.waterChannelsCount,
       utilities: args.utilities ?? catalogItem?.utilities,
       document_type: args.document_type ?? catalogItem?.documentType,
       description: String(args.description ?? catalogItem?.description ?? ''),

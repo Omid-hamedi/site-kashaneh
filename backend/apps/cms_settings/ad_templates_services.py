@@ -36,6 +36,10 @@ AVAILABLE_AD_FIELD_CATALOG: tuple[dict[str, Any], ...] = (
     {"field_key": "year_built", "default_label": "سال ساخت", "kind": "core"},
     {"field_key": "car_accessible_alley", "default_label": "وضعیت کوچه", "kind": "boolean"},
     {"field_key": "habitable", "default_label": "وضعیت سکونت", "kind": "boolean"},
+    {"field_key": "has_villa", "default_label": "ویلا دارد", "kind": "boolean"},
+    {"field_key": "fruit_garden", "default_label": "باغ میوه", "kind": "boolean"},
+    {"field_key": "plantable_land", "default_label": "زمین خالی مناسب برای کاشت", "kind": "boolean"},
+    {"field_key": "water_channels_count", "default_label": "تعداد راه آب", "kind": "dynamic"},
     {"field_key": "utilities", "default_label": "انشعابات", "kind": "dynamic"},
     {"field_key": "document_type", "default_label": "نوع سند", "kind": "dynamic"},
     {"field_key": "features", "default_label": "امکانات ویژه", "kind": "list"},
@@ -156,7 +160,7 @@ DEFAULT_AD_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
         "key": "sale_villa_garden",
         "name": "فروش باغ و ویلا",
-        "description": "قالب استاندارد فروش باغ و ویلا",
+        "description": "قالب استاندارد فروش باغ و ویلا با اطلاعات سند، وضعیت ویلا و راه آب",
         "category_slug": "villa_garden",
         "deal_type": "sale_presale",
         "is_active": True,
@@ -173,6 +177,21 @@ DEFAULT_AD_TEMPLATES: tuple[dict[str, Any], ...] = (
             _field("code", "کد ملک"),
             _field("location", "محدوده"),
             _field("area", "متراژ", suffix_text="متر مربع"),
+            _field("land_area", "مساحت زمین", suffix_text="متر مربع"),
+            _field("document_type", "نوع سند"),
+            _field("has_villa", "ویلا دارد", boolean_true_text="بله", boolean_false_text="خیر"),
+            _field("total_floors", "تعداد طبقات"),
+            _field("bedrooms", "تعداد خواب", suffix_text="خواب"),
+            _field("bathrooms", "تعداد سرویس بهداشتی"),
+            _field("year_built", "سال ساخت"),
+            _field("fruit_garden", "باغ میوه", boolean_true_text="دارد", boolean_false_text="ندارد"),
+            _field(
+                "plantable_land",
+                "زمین خالی مناسب برای کاشت",
+                boolean_true_text="دارد",
+                boolean_false_text="ندارد",
+            ),
+            _field("water_channels_count", "تعداد راه آب"),
             _field("price", "قیمت کل", suffix_text="تومان", deal_scope="sale_only"),
             _field("description", "توضیحات"),
             _field("office_address", "آدرس دفتر"),
@@ -532,6 +551,30 @@ def normalize_template_payload(data: dict[str, Any], *, partial: bool = False) -
         val = data.get("include_site_url") if "include_site_url" in data else data.get("includeSiteUrl")
         cleaned["include_site_url"] = bool(True if val is None and not partial else val)
 
+    if "include_media" in data or "includeMedia" in data or not partial:
+        val = data.get("include_media") if "include_media" in data else data.get("includeMedia")
+        cleaned["include_media"] = bool(True if val is None and not partial else val)
+
+    if "max_images" in data or "maxImages" in data or not partial:
+        raw_max = data.get("max_images") if "max_images" in data else data.get("maxImages")
+        try:
+            cleaned["max_images"] = max(0, min(10, int(5 if raw_max is None else raw_max)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("حداکثر تعداد تصاویر قالب باید عدد صحیح بین ۰ تا ۱۰ باشد.") from exc
+
+    if "include_video" in data or "includeVideo" in data or not partial:
+        val = data.get("include_video") if "include_video" in data else data.get("includeVideo")
+        cleaned["include_video"] = bool(False if val is None and not partial else val)
+
+    if "media_order" in data or "mediaOrder" in data or not partial:
+        raw_mo = str(
+            (data.get("media_order") if "media_order" in data else data.get("mediaOrder"))
+            or "primary_first"
+        ).strip()
+        if raw_mo not in {"primary_first", "gallery_order", "videos_first"}:
+            raise ValueError("ترتیب پیوست رسانه قالب معتبر نیست.")
+        cleaned["media_order"] = raw_mo
+
     if "sort_order" in data or "sortOrder" in data or not partial:
         raw_sort = data.get("sort_order") if "sort_order" in data else data.get("sortOrder")
         try:
@@ -548,7 +591,12 @@ def normalize_template_payload(data: dict[str, Any], *, partial: bool = False) -
 
 def serialize_ad_template(obj: Any) -> dict[str, Any]:
     if isinstance(obj, dict):
-        return copy.deepcopy(obj)
+        d = copy.deepcopy(obj)
+        d.setdefault("include_media", True)
+        d.setdefault("max_images", 5)
+        d.setdefault("include_video", False)
+        d.setdefault("media_order", "primary_first")
+        return d
     return {
         "id": str(obj.id),
         "key": obj.key,
@@ -565,6 +613,10 @@ def serialize_ad_template(obj: Any) -> dict[str, Any]:
         "include_contact_info": bool(obj.include_contact_info),
         "include_social_links": bool(obj.include_social_links),
         "include_site_url": bool(obj.include_site_url),
+        "include_media": bool(getattr(obj, "include_media", True)),
+        "max_images": int(getattr(obj, "max_images", 5)),
+        "include_video": bool(getattr(obj, "include_video", False)),
+        "media_order": str(getattr(obj, "media_order", "primary_first") or "primary_first"),
         "fields_config": copy.deepcopy(obj.fields_config or []),
         "sort_order": int(obj.sort_order),
         "created_by_label": obj.created_by_label,
@@ -637,6 +689,10 @@ def ensure_default_ad_templates_in_db() -> None:
                     include_contact_info=bool(seed["include_contact_info"]),
                     include_social_links=bool(seed["include_social_links"]),
                     include_site_url=bool(seed["include_site_url"]),
+                    include_media=bool(seed.get("include_media", True)),
+                    max_images=int(seed.get("max_images", 5)),
+                    include_video=bool(seed.get("include_video", False)),
+                    media_order=str(seed.get("media_order", "primary_first") or "primary_first"),
                     fields_config=copy.deepcopy(list(seed["fields_config"])),
                     sort_order=int(seed["sort_order"]),
                     created_by_label="system",
@@ -645,6 +701,28 @@ def ensure_default_ad_templates_in_db() -> None:
             )
     if to_create:
         AdTemplate.objects.bulk_create(to_create, ignore_conflicts=True)
+
+    villa_seed = next((item for item in DEFAULT_AD_TEMPLATES if item["key"] == "sale_villa_garden"), None)
+    if villa_seed:
+        villa_obj = AdTemplate.objects.filter(key="sale_villa_garden").first()
+        if villa_obj:
+            legacy_keys = [
+                "code",
+                "location",
+                "area",
+                "price",
+                "description",
+                "office_address",
+                "contact_links",
+            ]
+            current_keys = [
+                str(f.get("field_key") or "")
+                for f in (villa_obj.fields_config or [])
+                if isinstance(f, dict)
+            ]
+            if current_keys == legacy_keys:
+                villa_obj.fields_config = copy.deepcopy(list(villa_seed["fields_config"]))
+                villa_obj.save(update_fields=["fields_config", "updated_at"])
 
 
 def _deal_matches_template(prop_deal: str, tmpl_deal: str) -> bool:
@@ -790,10 +868,13 @@ def get_dynamic_contact_context(public_site_url: str = "") -> dict[str, Any]:
         from .models import SiteSettings
 
         cfg = load_central_config()
-        if not site_url:
-            site_url = str(cfg.public_site_url or "").strip().rstrip("/")
-        ctx["public_site_url"] = site_url
         s = SiteSettings.objects.filter(singleton_key="default").first()
+        if not site_url:
+            if s and (s.public_site_url or "").strip():
+                site_url = str(s.public_site_url).strip().rstrip("/")
+            else:
+                site_url = str(cfg.public_site_url or "").strip().rstrip("/")
+        ctx["public_site_url"] = site_url
         if s:
             ctx["brand_name"] = s.brand_name or ctx["brand_name"]
             ctx["office_address"] = s.office_address or cfg.office_address or ""
@@ -948,11 +1029,46 @@ def _resolve_property_field_value(
     if fkey == "land_area":
         val = property_data.get("land_area") or property_data.get("landArea")
         return _format_int_str(val), False
-    if fkey in {"bedrooms", "bathrooms", "floor", "total_floors", "year_built"}:
+    cat_slug = str(
+        property_data.get("category_slug")
+        or property_data.get("categorySlug")
+        or property_data.get("category")
+        or ""
+    ).strip().lower()
+    raw_has_villa = (
+        property_data.get("has_villa")
+        if property_data.get("has_villa") is not None
+        else property_data.get("hasVilla")
+    )
+    if raw_has_villa is None:
+        raw_has_villa = dynamic_lookup.get("has_villa")
+    parsed_has_villa: bool | None = None
+    if isinstance(raw_has_villa, bool):
+        parsed_has_villa = raw_has_villa
+    elif isinstance(raw_has_villa, (int, float)):
+        parsed_has_villa = raw_has_villa != 0
+    elif isinstance(raw_has_villa, str) and raw_has_villa.strip():
+        s_hv = raw_has_villa.strip().lower()
+        if s_hv in {"true", "1", "yes", "بله", "دارد"}:
+            parsed_has_villa = True
+        elif s_hv in {"false", "0", "no", "خیر", "ندارد"}:
+            parsed_has_villa = False
+
+    if cat_slug == "villa_garden":
+        if fkey == "floor":
+            return "", False
+        if parsed_has_villa is True and fkey in {"fruit_garden", "plantable_land"}:
+            return "", False
+        if parsed_has_villa is False and fkey in {"total_floors", "bedrooms", "bathrooms", "year_built"}:
+            return "", False
+
+    if fkey in {"bedrooms", "bathrooms", "floor", "total_floors", "year_built", "water_channels_count"}:
         camel = "".join(p.capitalize() if i else p for i, p in enumerate(fkey.split("_")))
         val = property_data.get(fkey)
         if val is None:
             val = property_data.get(camel)
+        if val is None:
+            val = dynamic_lookup.get(fkey)
         if val is None or val == "" or val == 0:
             return "", False
         if fkey == "year_built":
@@ -997,6 +1113,28 @@ def _resolve_property_field_value(
             if property_data.get("habitable") is not None
             else dynamic_lookup.get("habitable")
         )
+        return _format_bool_str(val, true_txt, false_txt), False
+    if fkey == "has_villa":
+        hv_true = str(field.get("boolean_true_text") or "بله").strip() or "بله"
+        hv_false = str(field.get("boolean_false_text") or "خیر").strip() or "خیر"
+        return _format_bool_str(parsed_has_villa if parsed_has_villa is not None else raw_has_villa, hv_true, hv_false), False
+    if fkey == "fruit_garden":
+        val = (
+            property_data.get("fruit_garden")
+            if property_data.get("fruit_garden") is not None
+            else property_data.get("fruitGarden")
+        )
+        if val is None:
+            val = dynamic_lookup.get("fruit_garden")
+        return _format_bool_str(val, true_txt, false_txt), False
+    if fkey == "plantable_land":
+        val = (
+            property_data.get("plantable_land")
+            if property_data.get("plantable_land") is not None
+            else property_data.get("plantableLand")
+        )
+        if val is None:
+            val = dynamic_lookup.get("plantable_land")
         return _format_bool_str(val, true_txt, false_txt), False
     if fkey == "utilities":
         val = (
@@ -1225,6 +1363,8 @@ def _property_model_to_ad_dict(prop: Any) -> dict[str, Any]:
     dyn = _build_dynamic_lookup(data)
     # Extract helpful fields directly from ORM or dynamic values
     data.setdefault("description", getattr(prop, "description", "") or "")
+    data.setdefault("video_url", getattr(prop, "video_url", "") or "")
+    data.setdefault("video_title", getattr(prop, "video_title", "") or "")
     data.setdefault("year_built", getattr(prop, "year_built", None))
     data.setdefault("bathrooms", getattr(prop, "bathrooms", None))
     data.setdefault("floor", getattr(prop, "floor", None))
@@ -1233,10 +1373,150 @@ def _property_model_to_ad_dict(prop: Any) -> dict[str, Any]:
     data.setdefault("parking_count", getattr(prop, "parking_count", None))
     if "has_parking" not in data and getattr(prop, "parking_count", None) is not None:
         data["has_parking"] = int(prop.parking_count or 0) > 0
-    for key in ("has_elevator", "car_accessible_alley", "habitable", "utilities", "document_type"):
-        if key in dyn and key not in data:
+    for key in (
+        "bedrooms",
+        "bathrooms",
+        "floor",
+        "total_floors",
+        "year_built",
+        "has_elevator",
+        "has_parking",
+        "car_accessible_alley",
+        "habitable",
+        "has_villa",
+        "fruit_garden",
+        "plantable_land",
+        "water_channels_count",
+        "utilities",
+        "document_type",
+    ):
+        if key in dyn and data.get(key) is None:
             data[key] = dyn[key]
     return data
+
+
+def _collect_archive_media_entries(property_data_or_model: Any) -> list[dict[str, Any]]:
+    raw_items: list[dict[str, Any]] = []
+    if not isinstance(property_data_or_model, dict) and hasattr(property_data_or_model, "id") and _orm_ready():
+        try:
+            from apps.media_files.models import PropertyMedia
+            from apps.media_files.serializers import PropertyMediaSerializer
+
+            qs = PropertyMedia.objects.filter(
+                property=property_data_or_model, is_deleted=False
+            ).order_by("-is_primary", "sort_order", "created_at")
+            serialized = PropertyMediaSerializer(qs, many=True).data
+            for item in serialized:
+                raw_items.append(
+                    {
+                        "id": str(item.get("id") or ""),
+                        "title": str(item.get("title") or item.get("alt_text") or "رسانه ملک"),
+                        "media_type": str(item.get("media_type") or "image"),
+                        "is_primary": bool(item.get("is_primary", False)),
+                        "sort_order": int(item.get("sort_order") or 0),
+                        "url": str(item.get("optimized_url") or item.get("url") or ""),
+                        "thumbnail_url": str(item.get("thumbnail_url") or item.get("url") or ""),
+                        "alt_text": str(item.get("alt_text") or ""),
+                    }
+                )
+            return raw_items
+        except Exception:
+            pass
+
+    if isinstance(property_data_or_model, dict):
+        media_list = property_data_or_model.get("media") or property_data_or_model.get("media_items") or []
+        if isinstance(media_list, list):
+            for idx, item in enumerate(media_list):
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("optimized_url") or item.get("url") or "").strip()
+                if not url:
+                    continue
+                raw_items.append(
+                    {
+                        "id": str(item.get("id") or f"m_{idx}"),
+                        "title": str(item.get("title") or item.get("alt_text") or item.get("alt") or f"رسانه {idx + 1}"),
+                        "media_type": str(item.get("media_type") or item.get("mediaType") or "image"),
+                        "is_primary": bool(item.get("is_primary", item.get("isPrimary", idx == 0))),
+                        "sort_order": int(item.get("sort_order", item.get("sortOrder", idx)) or idx),
+                        "url": url,
+                        "thumbnail_url": str(item.get("thumbnail_url") or item.get("thumbnailUrl") or url),
+                        "alt_text": str(item.get("alt_text") or item.get("alt") or ""),
+                    }
+                )
+    return raw_items
+
+
+def select_property_media_for_ad(
+    property_data_or_model: Any,
+    template_dict: dict[str, Any],
+    *,
+    explicit_media_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    include_media = bool(template_dict.get("include_media", True))
+    max_images = max(0, min(10, int(template_dict.get("max_images", 5) or 0)))
+    include_video = bool(template_dict.get("include_video", False))
+    media_order = str(template_dict.get("media_order") or "primary_first").strip()
+    if media_order not in {"primary_first", "gallery_order", "videos_first"}:
+        media_order = "primary_first"
+
+    policy = {
+        "include_media": include_media,
+        "max_images": max_images,
+        "include_video": include_video,
+        "media_order": media_order,
+    }
+    available = _collect_archive_media_entries(property_data_or_model)
+    if media_order == "gallery_order":
+        ordered_all = sorted(available, key=lambda x: (int(x.get("sort_order") or 0), 0 if x.get("is_primary") else 1))
+    elif media_order == "videos_first":
+        ordered_all = sorted(
+            available,
+            key=lambda x: (0 if x.get("media_type") == "video" else 1, 0 if x.get("is_primary") else 1, int(x.get("sort_order") or 0)),
+        )
+    else:
+        ordered_all = sorted(
+            available,
+            key=lambda x: (0 if x.get("is_primary") else 1, 0 if x.get("media_type") == "image" else 1, int(x.get("sort_order") or 0)),
+        )
+
+    if explicit_media_ids is not None:
+        by_id = {str(item["id"]): item for item in ordered_all if item.get("id")}
+        chosen: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw_id in explicit_media_ids:
+            sid = str(raw_id).strip()
+            if not sid:
+                continue
+            if sid not in by_id:
+                raise ValueError("شناسه رسانه انتخاب شده به این ملک تعلق ندارد.")
+            if sid not in seen:
+                seen.add(sid)
+                chosen.append(by_id[sid])
+        return {
+            "media_items": chosen,
+            "available_media": ordered_all,
+            "media_policy": policy,
+        }
+
+    if not include_media:
+        return {
+            "media_items": [],
+            "available_media": ordered_all,
+            "media_policy": policy,
+        }
+
+    selected_images = [item for item in ordered_all if item.get("media_type") != "video"][:max_images]
+    selected_videos = [item for item in ordered_all if item.get("media_type") == "video"] if include_video else []
+    if media_order == "videos_first":
+        combined = selected_videos + selected_images
+    else:
+        combined = selected_images + selected_videos
+    return {
+        "media_items": combined,
+        "available_media": ordered_all,
+        "media_policy": policy,
+    }
 
 
 def render_property_with_central_template(
@@ -1248,6 +1528,7 @@ def render_property_with_central_template(
     include_price: bool = True,
     public_site_url: str = "",
     confidential_values: dict[str, Any] | None = None,
+    explicit_media_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     if isinstance(property_data_or_model, dict):
         prop_dict = dict(property_data_or_model)
@@ -1306,13 +1587,24 @@ def render_property_with_central_template(
         )
 
     contact_ctx = get_dynamic_contact_context(public_site_url=public_site_url)
-    return render_ad_with_template(
+    rendered = render_ad_with_template(
         template_dict=tmpl_dict,
         property_data=prop_dict,
         contact_ctx=contact_ctx,
         include_price=include_price,
         confidential_values=confidential_values,
     )
+    media_source = prop_dict if isinstance(property_data_or_model, dict) else property_data_or_model
+    media_sel = select_property_media_for_ad(
+        media_source,
+        tmpl_dict,
+        explicit_media_ids=explicit_media_ids,
+    )
+    rendered["media_items"] = media_sel["media_items"]
+    rendered["available_media"] = media_sel["available_media"]
+    rendered["media_policy"] = media_sel["media_policy"]
+    rendered["media_count"] = len(media_sel["media_items"])
+    return rendered
 
 
 def list_ad_templates(*, include_inactive: bool = True) -> list[dict[str, Any]]:
@@ -1322,7 +1614,7 @@ def list_ad_templates(*, include_inactive: bool = True) -> list[dict[str, Any]]:
         from .models import AdTemplate
 
         ensure_default_ad_templates_in_db()
-        qs = AdTemplate.objects.all().order_by("sort_order", "name")
+        qs = AdTemplate.objects.filter(is_deleted=False).order_by("sort_order", "name")
         if not include_inactive:
             qs = qs.filter(is_active=True)
         return [serialize_ad_template(row) for row in qs]
@@ -1416,6 +1708,10 @@ def create_ad_template(
             include_contact_info=bool(cleaned.get("include_contact_info", True)),
             include_social_links=bool(cleaned.get("include_social_links", True)),
             include_site_url=bool(cleaned.get("include_site_url", True)),
+            include_media=bool(cleaned.get("include_media", True)),
+            max_images=int(cleaned.get("max_images", 5)),
+            include_video=bool(cleaned.get("include_video", False)),
+            media_order=str(cleaned.get("media_order", "primary_first") or "primary_first"),
             fields_config=cleaned["fields_config"],
             sort_order=int(cleaned.get("sort_order", 100)),
             created_by_label=actor_label[:120],
@@ -1445,8 +1741,8 @@ def update_ad_template(
 
     ensure_default_ad_templates_in_db()
     obj = (
-        AdTemplate.objects.filter(key=template_id_or_key).first()
-        or AdTemplate.objects.filter(id=template_id_or_key).first()
+        AdTemplate.objects.filter(key=template_id_or_key, is_deleted=False).first()
+        or AdTemplate.objects.filter(id=template_id_or_key, is_deleted=False).first()
     )
     if not obj:
         raise ValueError("قالب آگهی مورد نظر یافت نشد.")
@@ -1492,7 +1788,7 @@ def set_default_ad_template(
 ) -> dict[str, Any]:
     from .models import AdTemplate
 
-    obj = AdTemplate.objects.filter(id=template_id).first()
+    obj = AdTemplate.objects.filter(id=template_id, is_deleted=False).first()
     if not obj:
         raise ValueError("قالب آگهی مورد نظر یافت نشد.")
     before = serialize_ad_template(obj)
@@ -1526,7 +1822,7 @@ def delete_ad_template(
 ) -> None:
     from .models import AdTemplate
 
-    obj = AdTemplate.objects.filter(id=template_id).first()
+    obj = AdTemplate.objects.filter(id=template_id, is_deleted=False).first()
     if not obj:
         raise ValueError("قالب آگهی مورد نظر یافت نشد.")
     if obj.is_system_core:

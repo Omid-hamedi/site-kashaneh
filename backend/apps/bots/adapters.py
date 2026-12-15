@@ -478,18 +478,41 @@ class TelegramAdapter(BaseBotAdapter):
     ) -> str:
         self._require_configured(destination)
         bot = self._client()
-        media_list = media_file_paths or []
-        first_image = next((m for m in media_list if m.get("media_type") == "image"), None)
-        first_video = next((m for m in media_list if m.get("media_type") == "video"), None)
+        valid_media = [
+            m for m in (media_file_paths or []) if isinstance(m, dict) and m.get("path")
+        ][:10]
 
         def _op() -> str:
-            if first_image and first_image.get("path"):
-                with open(first_image["path"], "rb") as fh:
-                    msg = bot.send_photo(destination, fh, caption=caption[:1024])
-                return str(msg.message_id)
-            if first_video and first_video.get("path"):
-                with open(first_video["path"], "rb") as fh:
-                    msg = bot.send_video(destination, fh, caption=caption[:1024])
+            if len(valid_media) > 1:
+                from telebot.types import InputMediaPhoto, InputMediaVideo
+
+                handles = []
+                media_group = []
+                try:
+                    for idx, m in enumerate(valid_media):
+                        fh = open(m["path"], "rb")
+                        handles.append(fh)
+                        cap = caption[:1024] if idx == 0 else None
+                        if m.get("media_type") == "video":
+                            media_group.append(InputMediaVideo(fh, caption=cap))
+                        else:
+                            media_group.append(InputMediaPhoto(fh, caption=cap))
+                    msgs = bot.send_media_group(destination, media_group)
+                    first_msg = msgs[0] if isinstance(msgs, list) and msgs else msgs
+                    return str(getattr(first_msg, "message_id", "") or "")
+                finally:
+                    for fh in handles:
+                        try:
+                            fh.close()
+                        except Exception:
+                            pass
+            if len(valid_media) == 1:
+                only = valid_media[0]
+                with open(only["path"], "rb") as fh:
+                    if only.get("media_type") == "video":
+                        msg = bot.send_video(destination, fh, caption=caption[:1024])
+                    else:
+                        msg = bot.send_photo(destination, fh, caption=caption[:1024])
                 return str(msg.message_id)
             msg = bot.send_message(destination, caption[:4096])
             return str(msg.message_id)
@@ -925,12 +948,30 @@ class RubikaAdapter(BaseBotAdapter):
         return str(msg_id)
 
 
+def _platform_config_with_db_token(platform: str, base_cfg: BotPlatformConfig) -> BotPlatformConfig:
+    try:
+        from .models import BotChannelConfig
+        from .status_service import resolve_bot_runtime_token
+
+        db_row = BotChannelConfig.objects.filter(platform=platform).first()
+        resolved = resolve_bot_runtime_token(db_row, base_cfg)
+        effective_token = str(resolved.get("token") or base_cfg.token_or_secret)
+        return BotPlatformConfig(
+            enabled=bool((db_row.enabled if db_row else False) or base_cfg.enabled),
+            token_or_secret=effective_token,
+            default_destination=base_cfg.default_destination,
+            admin_ids=base_cfg.admin_ids,
+        )
+    except Exception:
+        return base_cfg
+
+
 def get_adapter_for_platform(platform: str) -> BaseBotAdapter:
     cfg = load_central_config()
     if platform == "telegram":
-        return TelegramAdapter(cfg.telegram)
+        return TelegramAdapter(_platform_config_with_db_token("telegram", cfg.telegram))
     if platform == "rubika":
-        return RubikaAdapter(cfg.rubika)
+        return RubikaAdapter(_platform_config_with_db_token("rubika", cfg.rubika))
     if platform == "telegram_supplemental":
         from .telethon_service import TelethonAdapter
 

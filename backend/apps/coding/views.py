@@ -38,7 +38,7 @@ class AdminPrefixCollectionView(APIView):
     permission_classes = [HasAdminPermission.for_keys("coding")]
 
     def get(self, request):
-        items = PropertyPrefixConfig.objects.all().order_by("created_at")
+        items = PropertyPrefixConfig.objects.filter(is_deleted=False).order_by("created_at")
         return Response(PropertyPrefixConfigSerializer(items, many=True).data)
 
     def post(self, request):

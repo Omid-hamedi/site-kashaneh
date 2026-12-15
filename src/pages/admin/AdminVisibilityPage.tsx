@@ -11,6 +11,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -286,7 +287,12 @@ export function AdminVisibilityPage() {
         </div>
 
         {/* Filters */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <AdminSection
+          title="فیلتر و جستجوی بخش های رابط کاربری"
+          icon={<Search className="h-4 w-4" />}
+          variant="slate"
+          persistKey="visibility_filters"
+        >
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div className="relative">
               <Search className="pointer-events-none absolute right-3 top-3.5 h-4 w-4 text-slate-400" />
@@ -316,9 +322,17 @@ export function AdminVisibilityPage() {
               <option value="visible">فقط بخش های کاملا قابل مشاهده</option>
             </Select>
           </div>
-        </div>
+        </AdminSection>
 
         {/* Rules List */}
+        <AdminSection
+          title="فهرست قوانین نمایش در دسکتاپ و موبایل"
+          description="کنترل مستقل دیده شدن هر بخش بدون حذف یا تغییر اطلاعات"
+          icon={<Layers className="h-4 w-4" />}
+          badge={<Badge variant="gold">{formatNumberFa(filteredRules.length)} مورد</Badge>}
+          variant="default"
+          persistKey="visibility_rules_list"
+        >
         {loading ? (
           <TableSkeleton rows={6} />
         ) : error ? (
@@ -429,6 +443,7 @@ export function AdminVisibilityPage() {
             })}
           </div>
         )}
+        </AdminSection>
       </div>
 
       {/* Reset All Dialog */}

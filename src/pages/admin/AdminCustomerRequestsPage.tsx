@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Eye, Inbox, Search } from 'lucide-react';
+import { Eye, Filter, Inbox, Search } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -123,42 +124,62 @@ export function AdminCustomerRequestsPage() {
         </div>
 
         {/* Filters */}
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-12 dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="relative sm:col-span-8">
-            <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPage(1);
-              }}
-              placeholder="جستجو با کد پیگیری، نام مالک، شماره تماس یا محله..."
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
-            />
+        <AdminSection
+          title="جستجو و فیلتر درخواست های مشتریان"
+          description="فیلتر بر اساس کد پیگیری، نام مالک، شماره تماس، محله و وضعیت بررسی."
+          icon={<Filter className="h-4 w-4" />}
+          persistKey="customer_req_filters"
+          variant="slate"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="relative sm:col-span-8">
+              <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="جستجو با کد پیگیری، نام مالک، شماره تماس یا محله..."
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <Select
+                aria-label="فیلتر وضعیت درخواست"
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as CustomerRequestStatus | 'all');
+                  setPage(1);
+                }}
+              >
+                <option value="all">همه وضعیت ها</option>
+                <option value="pending_review">در انتظار بررسی</option>
+                <option value="coordinating">در حال هماهنگی</option>
+                <option value="needs_info">نیازمند تکمیل اطلاعات</option>
+                <option value="approved">تایید شده</option>
+                <option value="rejected">رد شده</option>
+                <option value="converted">تبدیل شده به آگهی</option>
+              </Select>
+            </div>
           </div>
-          <div className="sm:col-span-4">
-            <Select
-              aria-label="فیلتر وضعیت درخواست"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as CustomerRequestStatus | 'all');
-                setPage(1);
-              }}
-            >
-              <option value="all">همه وضعیت ها</option>
-              <option value="pending_review">در انتظار بررسی</option>
-              <option value="coordinating">در حال هماهنگی</option>
-              <option value="needs_info">نیازمند تکمیل اطلاعات</option>
-              <option value="approved">تایید شده</option>
-              <option value="rejected">رد شده</option>
-              <option value="converted">تبدیل شده به آگهی</option>
-            </Select>
-          </div>
-        </div>
+        </AdminSection>
 
         {/* Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+        <AdminSection
+          title="فهرست درخواست های ثبت آگهی مشتری"
+          description="بررسی مشخصات پیشنهادی، مبلغ و تبدیل سریع به فایل رسمی ملک."
+          icon={<Inbox className="h-4 w-4" />}
+          badge={
+            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-200">
+              {formatNumberFa(filtered.length)} درخواست
+            </span>
+          }
+          persistKey="customer_req_table"
+          variant="default"
+          bodyClassName="p-0 sm:p-0"
+        >
           {loading && <TableSkeleton rows={6} />}
           {!loading && error && <ErrorState description={error} onRetry={loadRequests} />}
           {!loading && !error && paginated.length === 0 && (
@@ -245,7 +266,7 @@ export function AdminCustomerRequestsPage() {
               </table>
             </div>
           )}
-        </div>
+        </AdminSection>
 
         {totalPages > 1 && (
           <div className="flex items-center justify-center gap-2">

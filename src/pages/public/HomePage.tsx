@@ -239,19 +239,19 @@ export function HomePage() {
           <div className="absolute inset-0 bg-gradient-to-t from-[#060F1D]/95 via-[#0B1F3A]/65 to-[#060F1D]/45" />
         </div>
 
-        <div className="relative mx-auto max-w-7xl px-4 pb-14 pt-12 sm:px-6 sm:pb-20 sm:pt-18 lg:px-8">
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+        <div className="relative mx-auto max-w-7xl px-4 pb-8 pt-7 sm:px-6 sm:pb-20 sm:pt-18 lg:px-8">
+          <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end md:gap-6">
             <div className="max-w-3xl">
-              <p className="text-sm font-semibold text-[#D4AF37]">{homepage.heroBadgeText}</p>
-              <h1 className="mt-3 text-3xl font-extrabold leading-tight text-white text-balance sm:text-5xl sm:leading-[1.25]">
+              <p className="text-xs font-semibold text-[#D4AF37] sm:text-sm">{homepage.heroBadgeText}</p>
+              <h1 className="mt-2.5 text-2xl font-extrabold leading-snug text-white text-balance sm:mt-3 sm:text-5xl sm:leading-[1.25]">
                 {activeSlide.title}
               </h1>
-              <p className="mt-4 max-w-2xl text-base leading-8 text-slate-200 sm:text-lg">
+              <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-200 sm:mt-4 sm:text-lg sm:leading-8">
                 {activeSlide.subtitle}
               </p>
-              <div className="mt-7 flex flex-wrap items-center gap-3">
+              <div className="mt-5 flex flex-wrap items-center gap-2.5 sm:mt-7 sm:gap-3">
                 <Link to={activeSlide.ctaLink}>
-                  <Button size="lg" variant="gold">
+                  <Button size="lg" variant="gold" className="min-h-[44px]">
                     {activeSlide.ctaLabel}
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
@@ -264,7 +264,7 @@ export function HomePage() {
                     <Button
                       size="lg"
                       variant="outline"
-                      className="border-white/30 bg-white/10 text-white hover:bg-white/20 dark:border-white/30 dark:bg-white/10 dark:text-white"
+                      className="min-h-[44px] border-white/30 bg-white/10 text-white hover:bg-white/20 dark:border-white/30 dark:bg-white/10 dark:text-white"
                     >
                       ثبت آگهی ملک شما
                     </Button>
@@ -311,7 +311,7 @@ export function HomePage() {
             )}
           </div>
 
-          <div className="mt-10">
+          <div className="mt-6 md:mt-10">
             <PropertySearchBar />
           </div>
         </div>
@@ -322,18 +322,18 @@ export function HomePage() {
       {isVisibleAnyDevice('home_deal_cards') && (
       <section
         className={cn(
-          'mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8',
+          'mx-auto max-w-7xl px-4 py-7 sm:px-6 md:py-12 lg:px-8',
           getResponsiveVisibilityClass('home_deal_cards')
         )}
       >
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3 md:gap-5">
           {DEAL_CARDS.map((card) => {
             const Icon = card.icon;
             return (
               <Link
                 key={card.to}
                 to={card.to}
-                className="group flex items-start gap-4 rounded-2xl border border-slate-200 bg-white p-6 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C59B27]/60 hover:shadow-sm dark:border-slate-800 dark:bg-[#0B172A]"
+                className="group flex items-start gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C59B27]/60 hover:shadow-sm md:gap-4 md:p-6 dark:border-slate-800 dark:bg-[#0B172A]"
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#D4AF37] transition-colors group-hover:bg-[#C59B27] group-hover:text-[#060F1D]">
                   <Icon className="h-5 w-5" />
@@ -436,15 +436,15 @@ export function HomePage() {
       <section
         aria-labelledby="homepage-categories-heading"
         className={cn(
-          'mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8',
+          'mx-auto max-w-7xl px-4 py-7 sm:px-6 md:py-12 lg:px-8',
           getResponsiveVisibilityClass('home_categories_grid')
         )}
       >
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-8">
           <div>
             <h2
               id="homepage-categories-heading"
-              className="text-2xl font-bold text-[#0B1F3A] dark:text-white"
+              className="text-xl font-bold text-[#0B1F3A] md:text-2xl dark:text-white"
             >
               دسته بندی املاک کاشانه
             </h2>
@@ -454,14 +454,14 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-7">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-7">
           {categories.map((cat) => {
             const Icon = CATEGORY_ICONS[cat.slug] ?? Building2;
             return (
               <Link
                 key={cat.slug}
                 to={cat.routePath}
-                className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 transition-all hover:-translate-y-0.5 hover:border-[#C59B27] dark:border-slate-800 dark:bg-[#0B172A]"
+                className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:-translate-y-0.5 hover:border-[#C59B27] md:p-5 dark:border-slate-800 dark:bg-[#0B172A]"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-[#0B1F3A] group-hover:bg-[#0B1F3A] group-hover:text-[#D4AF37] dark:bg-[#060F1D] dark:text-[#D4AF37]">
@@ -631,7 +631,7 @@ export function HomePage() {
       {isVisibleAnyDevice('home_locations_section') && locations.length > 0 && (
         <section
           className={cn(
-            'border-y border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-[#081223]',
+            'border-y border-slate-200 bg-white py-10 md:py-16 dark:border-slate-800 dark:bg-[#081223]',
             getResponsiveVisibilityClass('home_locations_section')
           )}
         >
@@ -684,13 +684,13 @@ export function HomePage() {
       {isVisibleAnyDevice('home_latest_section') && (
       <section
         className={cn(
-          'mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8',
+          'mx-auto max-w-7xl px-4 py-10 sm:px-6 md:py-16 lg:px-8',
           getResponsiveVisibilityClass('home_latest_section')
         )}
       >
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-8">
           <div>
-            <h2 className="text-2xl font-bold text-[#0B1F3A] dark:text-white">
+            <h2 className="text-xl font-bold text-[#0B1F3A] md:text-2xl dark:text-white">
               {homepage.latestTitle}
             </h2>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
@@ -708,7 +708,7 @@ export function HomePage() {
 
         {loading && <PropertyGridSkeleton count={6} />}
         {!loading && !error && (
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3">
             {latest.map((property) => (
               <PropertyCard key={property.id} property={property} />
             ))}
@@ -721,28 +721,28 @@ export function HomePage() {
       {isVisibleAnyDevice('home_about_section') && (
       <section
         className={cn(
-          'border-t border-slate-200 bg-white py-16 dark:border-slate-800 dark:bg-[#081223]',
+          'border-t border-slate-200 bg-white py-10 md:py-16 dark:border-slate-800 dark:bg-[#081223]',
           getResponsiveVisibilityClass('home_about_section')
         )}
       >
-        <div className="mx-auto grid max-w-7xl grid-cols-1 items-stretch gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
+        <div className="mx-auto grid max-w-7xl grid-cols-1 items-stretch gap-7 px-4 sm:px-6 md:gap-10 lg:grid-cols-12 lg:px-8">
           <div className="overflow-hidden rounded-2xl border border-slate-200 lg:col-span-6 dark:border-slate-800">
             <SafeImage
               src={GENERATED_IMAGES.studio}
               alt="جایگاه تصویر دفتر مرکزی املاک کاشانه"
-              className="h-72 w-full object-cover lg:h-full"
+              className="h-56 w-full object-cover sm:h-72 lg:h-full"
             />
           </div>
 
           <div className="flex flex-col justify-center lg:col-span-6">
-            <h2 className="text-2xl font-bold leading-snug text-[#0B1F3A] text-balance sm:text-3xl dark:text-white">
+            <h2 className="text-xl font-bold leading-snug text-[#0B1F3A] text-balance sm:text-3xl dark:text-white">
               {homepage.aboutHeading}
             </h2>
-            <p className="mt-4 text-sm leading-8 text-slate-600 sm:text-base dark:text-slate-300">
+            <p className="mt-3 text-sm leading-7 text-slate-600 sm:mt-4 sm:text-base sm:leading-8 dark:text-slate-300">
               {homepage.aboutSummary}
             </p>
 
-            <div className="mt-8 grid grid-cols-2 gap-4 border-t border-slate-200 pt-6 sm:grid-cols-4 dark:border-slate-800">
+            <div className="mt-6 grid grid-cols-2 gap-4 border-t border-slate-200 pt-5 sm:mt-8 sm:grid-cols-4 sm:pt-6 dark:border-slate-800">
               {homepage.stats.map((st) => (
                 <div key={st.label}>
                   <p className="text-xl font-extrabold text-[#C59B27] tabular-nums">{st.value}</p>
@@ -754,12 +754,12 @@ export function HomePage() {
               ))}
             </div>
 
-            <div className="mt-7 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap gap-3 sm:mt-7">
               <Link to="/about">
-                <Button variant="primary">آشنایی بیشتر با کاشانه</Button>
+                <Button variant="primary" className="min-h-[44px] md:min-h-0">آشنایی بیشتر با کاشانه</Button>
               </Link>
               <Link to="/tools">
-                <Button variant="outline">ابزارهای محاسبه ملکی</Button>
+                <Button variant="outline" className="min-h-[44px] md:min-h-0">ابزارهای محاسبه ملکی</Button>
               </Link>
             </div>
           </div>
@@ -771,7 +771,7 @@ export function HomePage() {
       {isVisibleAnyDevice('home_testimonials_section') && approvedTestimonials.length > 0 && (
         <section
           className={cn(
-            'mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8',
+            'mx-auto max-w-7xl px-4 py-10 sm:px-6 md:py-16 lg:px-8',
             getResponsiveVisibilityClass('home_testimonials_section')
           )}
         >

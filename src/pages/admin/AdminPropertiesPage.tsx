@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { StatusIndicator } from '../../components/property/StatusIndicator';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
@@ -95,13 +96,17 @@ export function AdminPropertiesPage() {
 
   const handleBulkStatus = async () => {
     if (selectedIds.length === 0) return;
-    await kashanehApi.bulkUpdatePropertyStatus(selectedIds, bulkStatus, actorName);
-    showToast(
-      'تغییر گروهی وضعیت انجام شد',
-      `${formatNumberFa(selectedIds.length)} فایل به وضعیت ${statusLabel(bulkStatus)} تغییر یافت.`,
-      'success'
-    );
-    await loadList();
+    try {
+      await kashanehApi.bulkUpdatePropertyStatus(selectedIds, bulkStatus, actorName);
+      showToast(
+        'تغییر گروهی وضعیت انجام شد',
+        `${formatNumberFa(selectedIds.length)} فایل به وضعیت ${statusLabel(bulkStatus)} تغییر یافت.`,
+        'success'
+      );
+      await loadList();
+    } catch (err) {
+      showToast('خطا', err instanceof Error ? err.message : 'تغییر گروهی وضعیت انجام نشد.', 'error');
+    }
   };
 
   const handleStatusChange = async (property: Property, nextStatus: PropertyStatus) => {
@@ -124,6 +129,7 @@ export function AdminPropertiesPage() {
       );
     } catch (err) {
       showToast('خطا', err instanceof Error ? err.message : 'تغییر وضعیت انجام نشد.', 'error');
+      void loadList();
     }
   };
 
@@ -138,22 +144,31 @@ export function AdminPropertiesPage() {
   };
 
   const handleToggleFeatured = async (property: Property) => {
-    const updated = await kashanehApi.saveProperty(
-      { ...property, isFeatured: !property.isFeatured },
-      actorName
-    );
-    setItems((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    showToast(
-      updated.isFeatured ? 'ملک به ویژه ها اضافه شد' : 'ملک از ویژه ها خارج شد',
-      updated.code,
-      'info'
-    );
+    try {
+      const updated = await kashanehApi.saveProperty(
+        { ...property, isFeatured: !property.isFeatured },
+        actorName
+      );
+      setItems((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      showToast(
+        updated.isFeatured ? 'ملک به ویژه ها اضافه شد' : 'ملک از ویژه ها خارج شد',
+        updated.code,
+        'info'
+      );
+    } catch (err) {
+      showToast('خطا', err instanceof Error ? err.message : 'بروزرسانی وضعیت ویژه ناموفق بود.', 'error');
+      void loadList();
+    }
   };
 
   const handleDuplicate = async (property: Property) => {
-    const copy = await kashanehApi.duplicateProperty(property.id, actorName);
-    showToast('رونوشت ملک ایجاد شد', `کد جدید: ${copy.code}`, 'success');
-    await loadList();
+    try {
+      const copy = await kashanehApi.duplicateProperty(property.id, actorName);
+      showToast('رونوشت ملک ایجاد شد', `کد جدید: ${copy.code}`, 'success');
+      await loadList();
+    } catch (err) {
+      showToast('خطا', err instanceof Error ? err.message : 'ایجاد رونوشت ناموفق بود.', 'error');
+    }
   };
 
   const confirmDelete = async () => {
@@ -237,63 +252,77 @@ export function AdminPropertiesPage() {
         )}
 
         {/* Toolbar */}
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-12 dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="relative md:col-span-5">
-            <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="جستجو با عنوان، کد ملک (APT, HAY, MAG...) یا محله..."
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
-            />
+        <AdminSection
+          title="جستجو و فیلتر املاک"
+          description="فیلتر سریع بر اساس کد ملک، عنوان، نوع کاربری، معامله و وضعیت"
+          icon={<Search className="h-4 w-4" />}
+          variant="slate"
+          persistKey="properties_filters"
+        >
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+            <div className="relative md:col-span-5">
+              <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="جستجو با عنوان، کد ملک (APT, HAY, MAG...) یا محله..."
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <Select
+                aria-label="فیلتر نوع ملک"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as PropertyCategorySlug | 'all')}
+              >
+                <option value="all">همه انواع ملک</option>
+                {ORDERED_CATEGORIES.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="md:col-span-2">
+              <Select
+                aria-label="فیلتر نوع معامله"
+                value={dealFilter}
+                onChange={(e) => setDealFilter(e.target.value as DealType | 'all')}
+              >
+                <option value="all">همه معاملات</option>
+                {ALL_DEAL_TYPES.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="md:col-span-3">
+              <Select
+                aria-label="فیلتر وضعیت"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as PropertyStatus | 'all')}
+              >
+                <option value="all">همه وضعیت ها</option>
+                <option value="active">موجود و فعال (سبز)</option>
+                <option value="inactive">غیرفعال</option>
+                <option value="sold">فروخته شده (قرمز)</option>
+                <option value="rented">اجاره رفته (قرمز)</option>
+                <option value="pending_deletion">در انتظار حذف (نارنجی)</option>
+              </Select>
+            </div>
           </div>
-          <div className="md:col-span-2">
-            <Select
-              aria-label="فیلتر نوع ملک"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as PropertyCategorySlug | 'all')}
-            >
-              <option value="all">همه انواع ملک</option>
-              {ORDERED_CATEGORIES.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {c.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="md:col-span-2">
-            <Select
-              aria-label="فیلتر نوع معامله"
-              value={dealFilter}
-              onChange={(e) => setDealFilter(e.target.value as DealType | 'all')}
-            >
-              <option value="all">همه معاملات</option>
-              {ALL_DEAL_TYPES.map((d) => (
-                <option key={d.value} value={d.value}>
-                  {d.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="md:col-span-3">
-            <Select
-              aria-label="فیلتر وضعیت"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as PropertyStatus | 'all')}
-            >
-              <option value="all">همه وضعیت ها</option>
-              <option value="active">موجود و فعال (سبز)</option>
-              <option value="inactive">غیرفعال</option>
-              <option value="sold">فروخته شده (قرمز)</option>
-              <option value="rented">اجاره رفته (قرمز)</option>
-              <option value="pending_deletion">در انتظار حذف (نارنجی)</option>
-            </Select>
-          </div>
-        </div>
+        </AdminSection>
 
         {/* Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+        <AdminSection
+          title={`فهرست پرونده های ملکی (${formatNumberFa(items.length)})`}
+          icon={<Edit3 className="h-4 w-4" />}
+          variant="default"
+          persistKey="properties_table"
+          bodyClassName="p-0"
+        >
           {loading && <TableSkeleton rows={6} />}
           {!loading && error && <ErrorState description={error} onRetry={loadList} />}
           {!loading && !error && items.length === 0 && (
@@ -468,7 +497,7 @@ export function AdminPropertiesPage() {
               </table>
             </div>
           )}
-        </div>
+        </AdminSection>
       </div>
 
       <Dialog

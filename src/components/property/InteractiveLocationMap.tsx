@@ -62,6 +62,7 @@ interface NeshanLeafletGlobal {
 interface NeshanMapInstance {
   on: (event: string, handler: (e: { latlng: { lat: number; lng: number } }) => void) => void;
   setView: (center: [number, number], zoom?: number, options?: { animate?: boolean }) => void;
+  getCenter?: () => { lat: number; lng: number };
   getZoom: () => number;
   setZoom: (zoom: number) => void;
   invalidateSize: () => void;
@@ -167,6 +168,19 @@ function getConfiguredNeshanApiKey(): string {
   return raw;
 }
 
+function neshanCategoryLabel(category?: string): string {
+  switch ((category || '').toLowerCase()) {
+    case 'place':
+      return 'مکان / کسب و کار';
+    case 'municipal':
+      return 'معبر / محله شهری';
+    case 'region':
+      return 'منطقه / شهر';
+    default:
+      return '';
+  }
+}
+
 function createPinIcon(L: NeshanLeafletGlobal) {
   return L.divIcon({
     className: 'kashaneh-neshan-pin',
@@ -250,17 +264,27 @@ export function InteractiveLocationMap({
   const [selectedPlaceLabel, setSelectedPlaceLabel] = useState<string | null>(null);
   const [reverseLoading, setReverseLoading] = useState(false);
   const [reverseError, setReverseError] = useState<string | null>(null);
+  const [locatingUser, setLocatingUser] = useState(false);
 
   const searchSeqRef = useRef(0);
   const skipNextAutoSearchRef = useRef(false);
   const searchWrapperRef = useRef<HTMLDivElement | null>(null);
+  const mapCenterRef = useRef<{ lat: number; lng: number }>(
+    effectiveCoords ?? TABRIZ_DEFAULT_CENTER
+  );
+
+  useEffect(() => {
+    if (effectiveCoords) {
+      mapCenterRef.current = effectiveCoords;
+    }
+  }, [effectiveCoords?.lat, effectiveCoords?.lng]);
 
   const apiKey = getConfiguredNeshanApiKey();
   const shouldRenderMapCanvas =
     !loadingLocation && (pickerMode || isSearchEnabled || isLocationSelected);
 
   const runSearch = useCallback(
-    async (rawQuery: string) => {
+    async (rawQuery: string, overrideCenter?: { lat: number; lng: number }) => {
       const clean = rawQuery.trim();
       if (clean.length < 2) {
         setSearchResults([]);
@@ -275,11 +299,18 @@ export function InteractiveLocationMap({
       setSearchError(null);
       setDropdownOpen(true);
 
+      const liveCenter =
+        overrideCenter ??
+        (typeof mapRef.current?.getCenter === 'function' ? mapRef.current.getCenter() : null) ??
+        effectiveCoords ??
+        mapCenterRef.current ??
+        TABRIZ_DEFAULT_CENTER;
+
       try {
-        const results = await kashanehApi.searchNeshanPlaces(
-          clean,
-          effectiveCoords ?? TABRIZ_DEFAULT_CENTER
-        );
+        const results = await kashanehApi.searchNeshanPlaces(clean, {
+          lat: liveCenter.lat,
+          lng: liveCenter.lng,
+        });
         if (searchSeqRef.current !== reqId) return;
         setSearchResults(results);
         setHasSearched(true);
@@ -376,6 +407,19 @@ export function InteractiveLocationMap({
           zoomControl: false,
         });
         mapRef.current = map;
+        mapCenterRef.current = { lat: initialLat, lng: initialLng };
+
+        map.on('moveend', () => {
+          if (typeof map.getCenter === 'function') {
+            const c = map.getCenter();
+            if (Number.isFinite(c?.lat) && Number.isFinite(c?.lng)) {
+              mapCenterRef.current = {
+                lat: Number(c.lat.toFixed(6)),
+                lng: Number(c.lng.toFixed(6)),
+              };
+            }
+          }
+        });
 
         if (pickerMode) {
           map.on('click', (ev) => {
@@ -571,6 +615,39 @@ export function InteractiveLocationMap({
     map.setZoom(Math.max(6, map.getZoom() - 1));
   };
 
+  const handleUseMyLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setReverseError('مرورگر شما از دریافت موقعیت جغرافیایی پشتیبانی نمی کند.');
+      return;
+    }
+    setLocatingUser(true);
+    setReverseError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingUser(false);
+        const coords = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        mapCenterRef.current = coords;
+        if (mapRef.current) {
+          mapRef.current.setView([coords.lat, coords.lng], 15, { animate: true });
+        }
+        if (pickerMode && onPickRef.current) {
+          onPickRef.current(coords);
+        }
+        if (searchQuery.trim().length >= 2) {
+          void runSearch(searchQuery, coords);
+        }
+      },
+      () => {
+        setLocatingUser(false);
+        setReverseError('دسترسی به موقعیت جغرافیایی مرورگر تایید نشد.');
+      },
+      { enableHighAccuracy: false, timeout: 8000 }
+    );
+  };
+
   const handleRecenterTabriz = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -681,33 +758,49 @@ export function InteractiveLocationMap({
                 }}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-100 dark:focus:border-[#C59B27]"
+                className="h-11 sm:h-10 w-full rounded-xl border border-slate-200 bg-white pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-100 dark:focus:border-[#C59B27]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={handleClearSearch}
                   aria-label="پاک کردن عبارت جستجو"
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => void runSearch(searchQuery)}
-              disabled={searchLoading || searchQuery.trim().length < 2}
-              className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#0B1F3A] px-4 text-xs font-semibold text-white transition hover:bg-[#13294B] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#C59B27] dark:text-[#060F1D] dark:hover:bg-[#d6ac33]"
-            >
-              {searchLoading ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Search className="h-3.5 w-3.5" />
-              )}
-              جستجوی مکان
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleUseMyLocation}
+                disabled={locatingUser}
+                title="تنظیم مرکز جستجو روی موقعیت فعلی من"
+                className="inline-flex h-11 sm:h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {locatingUser ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <LocateFixed className="h-3.5 w-3.5 text-[#047857] dark:text-[#C59B27]" />
+                )}
+                <span>موقعیت من</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void runSearch(searchQuery)}
+                disabled={searchLoading || searchQuery.trim().length < 2}
+                className="inline-flex h-11 sm:h-10 flex-1 sm:flex-initial shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#0B1F3A] px-4 text-xs font-semibold text-white transition hover:bg-[#13294B] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#C59B27] dark:text-[#060F1D] dark:hover:bg-[#d6ac33]"
+              >
+                {searchLoading ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" />
+                )}
+                جستجوی مکان
+              </button>
+            </div>
           </div>
 
           {selectedPlaceLabel && !dropdownOpen && (
@@ -724,7 +817,7 @@ export function InteractiveLocationMap({
           )}
 
           {dropdownOpen && (
-            <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-[#0B172A]">
+            <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-[#0B172A]">
               {searchLoading && (
                 <div className="flex items-center justify-center gap-2 px-4 py-5 text-xs text-slate-500 dark:text-slate-300">
                   <RefreshCw className="h-4 w-4 animate-spin text-[#C59B27]" />
@@ -748,32 +841,43 @@ export function InteractiveLocationMap({
               {!searchLoading && !searchError && searchResults.length > 0 && (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                   {searchResults.map((item, idx) => {
-                    const subtitle = [item.neighbourhood, item.address, item.region]
-                      .filter(Boolean)
-                      .join(' · ');
+                    const catLabel = neshanCategoryLabel(item.category);
+                    const metaParts = [item.neighbourhood, item.region].filter(Boolean);
                     return (
-                      <li key={`${item.lat}-${item.lng}-${idx}`}>
+                      <li key={`${item.poiHash || ''}-${item.lat}-${item.lng}-${idx}`}>
                         <button
                           type="button"
                           onClick={() => handleSelectSearchItem(item)}
-                          className="flex w-full cursor-pointer items-start gap-3 px-4 py-2.5 text-right transition hover:bg-slate-50 dark:hover:bg-[#11223D]"
+                          className="flex min-h-[44px] w-full cursor-pointer items-start gap-3 px-4 py-3 text-right transition hover:bg-slate-50 dark:hover:bg-[#11223D]"
                         >
                           <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#0B1F3A]/10 text-[11px] font-bold text-[#0B1F3A] tabular-nums dark:bg-[#C59B27]/20 dark:text-[#E2C265]">
                             {toPersianDigits(idx + 1)}
                           </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-bold text-[#0B1F3A] dark:text-white">
-                              {item.title}
-                            </p>
-                            {subtitle && (
-                              <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                                {subtitle}
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate text-xs font-bold text-[#0B1F3A] dark:text-white">
+                                {item.title}
+                              </p>
+                              {catLabel && (
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  {catLabel}
+                                </span>
+                              )}
+                            </div>
+                            {item.address && (
+                              <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">
+                                {item.address}
+                              </p>
+                            )}
+                            {metaParts.length > 0 && (
+                              <p className="truncate text-[10px] text-slate-400 dark:text-slate-400">
+                                {metaParts.join(' · ')}
                               </p>
                             )}
                           </div>
                           <span
                             dir="ltr"
-                            className="mt-0.5 shrink-0 font-mono text-[10px] text-slate-400 tabular-nums"
+                            className="mt-0.5 hidden sm:inline shrink-0 font-mono text-[10px] text-slate-400 tabular-nums"
                           >
                             {toPersianDigits(item.lat.toFixed(4))}, {toPersianDigits(item.lng.toFixed(4))}
                           </span>

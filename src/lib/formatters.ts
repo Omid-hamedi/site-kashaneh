@@ -59,8 +59,16 @@ export function categoryHasFloor(category?: PropertyCategorySlug | 'all' | strin
   return category === 'apartment' || category === 'shop';
 }
 
+export function categoryHasTotalFloors(category?: PropertyCategorySlug | 'all' | string): boolean {
+  return category === 'apartment' || category === 'shop' || category === 'villa_garden';
+}
+
 export function categoryHasYearBuilt(category?: PropertyCategorySlug | 'all' | string): boolean {
   return category !== 'land';
+}
+
+export function categoryIsVillaGarden(category?: PropertyCategorySlug | 'all' | string): boolean {
+  return category === 'villa_garden';
 }
 
 export function facilityOptionsForCategory(category?: PropertyCategorySlug | 'all' | string): string[] {
@@ -84,6 +92,7 @@ export function facilityOptionsForCategory(category?: PropertyCategorySlug | 'al
 
 export const DOCUMENT_TYPE_OPTIONS = [
   'تک برگ',
+  'مالکیت',
   'قولنامه معتبر',
   'ششدانگ',
   'سند تجاری',
@@ -122,6 +131,60 @@ export function formatTomanParts(amount: number): { numberText: string; unitText
     numberText: formatNumberFa(amount),
     unitText: 'تومان',
   };
+}
+
+export function formatCommaSeparatedDigits(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '';
+  const digits = toEnglishDigits(String(value)).replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+const PERSIAN_ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه'];
+const PERSIAN_TEENS = ['ده', 'یازده', 'دوازده', 'سیزده', 'چهارده', 'پانزده', 'شانزده', 'هفده', 'هجده', 'نوزده'];
+const PERSIAN_TENS = ['', '', 'بیست', 'سی', 'چهل', 'پنجاه', 'شصت', 'هفتاد', 'هشتاد', 'نود'];
+const PERSIAN_HUNDREDS = ['', 'یکصد', 'دویست', 'سیصد', 'چهارصد', 'پانصد', 'ششصد', 'هفتصد', 'هشتصد', 'نهصد'];
+const PERSIAN_SCALES = ['', 'هزار', 'میلیون', 'میلیارد', 'تریلیون', 'کوادریلیون'];
+
+function threeDigitChunkToPersianWords(chunk: number): string {
+  if (chunk <= 0 || chunk >= 1000) return '';
+  const parts: string[] = [];
+  const h = Math.floor(chunk / 100);
+  const rem = chunk % 100;
+  if (h > 0) parts.push(PERSIAN_HUNDREDS[h]);
+  if (rem >= 10 && rem < 20) {
+    parts.push(PERSIAN_TEENS[rem - 10]);
+  } else {
+    const t = Math.floor(rem / 10);
+    const o = rem % 10;
+    if (t > 0) parts.push(PERSIAN_TENS[t]);
+    if (o > 0) parts.push(PERSIAN_ONES[o]);
+  }
+  return parts.join(' و ');
+}
+
+export function numberToPersianWords(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '';
+  const asciiDigits = toEnglishDigits(String(value)).replace(/[^\d]/g, '');
+  if (!asciiDigits) return '';
+  const cleaned = asciiDigits.replace(/^0+/, '') || '0';
+  if (cleaned === '0') return 'صفر';
+
+  const chunks: number[] = [];
+  for (let end = cleaned.length; end > 0; end -= 3) {
+    const start = Math.max(0, end - 3);
+    chunks.push(Number(cleaned.slice(start, end)));
+  }
+
+  const words: string[] = [];
+  for (let i = chunks.length - 1; i >= 0; i -= 1) {
+    const val = chunks[i];
+    if (!val) continue;
+    const chunkText = threeDigitChunkToPersianWords(val);
+    const scaleText = PERSIAN_SCALES[i] ?? '';
+    words.push(scaleText ? `${chunkText} ${scaleText}` : chunkText);
+  }
+  return words.join(' و ');
 }
 
 export function formatToman(amount: number): string {

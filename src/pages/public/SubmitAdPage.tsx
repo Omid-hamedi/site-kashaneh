@@ -12,7 +12,7 @@ import { PublicLayout } from '../../components/layout/PublicLayout';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
-import { Input, Select, Textarea } from '../../components/ui/FormControls';
+import { FormattedPriceInput, Input, Select, Textarea } from '../../components/ui/FormControls';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
@@ -451,55 +451,34 @@ export function SubmitAdPage() {
 
                 {dealType === 'rent' ? (
                   <>
-                    <Input
+                    <FormattedPriceInput
                       label="مبلغ رهن پیشنهادی به تومان (اختیاری)"
-                      type="number"
-                      dir="ltr"
                       value={deposit}
-                      onChange={(e) => setDeposit(e.target.value)}
-                      hint={Number(deposit) > 0 ? formatToman(Number(deposit)) : undefined}
+                      onValueChange={setDeposit}
                     />
-                    <Input
+                    <FormattedPriceInput
                       label="اجاره ماهانه پیشنهادی به تومان (اختیاری)"
-                      type="number"
-                      dir="ltr"
                       value={monthlyRent}
-                      onChange={(e) => setMonthlyRent(e.target.value)}
-                      hint={Number(monthlyRent) > 0 ? formatToman(Number(monthlyRent)) : undefined}
+                      onValueChange={setMonthlyRent}
                     />
                   </>
                 ) : dealType === 'mortgage' ? (
-                  <Input
+                  <FormattedPriceInput
                     label="مبلغ رهن کامل پیشنهادی به تومان (اختیاری)"
-                    type="number"
-                    dir="ltr"
                     value={deposit}
-                    onChange={(e) => setDeposit(e.target.value)}
-                    hint={Number(deposit) > 0 ? formatToman(Number(deposit)) : undefined}
+                    onValueChange={setDeposit}
                   />
                 ) : (
                   <>
-                    <Input
+                    <FormattedPriceInput
                       label="قیمت کل پیشنهادی به تومان (اختیاری)"
-                      type="number"
-                      dir="ltr"
                       value={proposedPrice}
-                      onChange={(e) => handleProposedPriceChange(e.target.value)}
-                      hint={
-                        Number(proposedPrice) > 0 ? formatToman(Number(proposedPrice)) : undefined
-                      }
+                      onValueChange={handleProposedPriceChange}
                     />
-                    <Input
+                    <FormattedPriceInput
                       label="قیمت هر متر مربع به تومان (اختیاری)"
-                      type="number"
-                      dir="ltr"
                       value={proposedPricePerMeter}
-                      onChange={(e) => handleProposedPpmChange(e.target.value)}
-                      hint={
-                        Number(proposedPricePerMeter) > 0
-                          ? formatToman(Number(proposedPricePerMeter))
-                          : undefined
-                      }
+                      onValueChange={handleProposedPpmChange}
                     />
                   </>
                 )}

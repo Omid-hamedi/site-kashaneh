@@ -36,6 +36,7 @@ from apps.audit.models import AuditLog
 
 from .command_handler import handle_incoming_bot_event
 from .models import BotChannelConfig
+from .status_service import resolve_bot_runtime_token
 from .templates import CUSTOMER_BOT_MENU
 
 logger = logging.getLogger(__name__)
@@ -403,6 +404,10 @@ class BotPollingRunner:
         lock: BotInstanceLock | None = None,
     ) -> BotChannelConfig:
         central_platform = getattr(central_cfg, self.platform)
+        effective_token = str(
+            resolve_bot_runtime_token(cfg, central_platform).get("token")
+            or central_platform.token_or_secret
+        )
         poll_timeout = central_cfg.bot_long_poll_timeout_seconds if self.platform == "telegram" else 10
         with self._poll_heartbeat_keepalive(cfg.id, lock, central_cfg.bot_heartbeat_interval_seconds):
             resp = adapter.get_updates(offset=cfg.update_offset or None, timeout=poll_timeout, limit=50)
@@ -449,7 +454,7 @@ class BotPollingRunner:
             except (BotAuthenticationError, BotNetworkError, BotConflictError):
                 raise
             except BotApiError as api_exc:
-                err_msg = sanitize_bot_error_message(str(api_exc), central_platform.token_or_secret)
+                err_msg = sanitize_bot_error_message(str(api_exc), effective_token)
                 reply_errors.append(err_msg)
                 logger.error(
                     "Reply send failed for %s chat=%s (command=%s): %s",
@@ -470,7 +475,7 @@ class BotPollingRunner:
                 except Exception:
                     pass
             except Exception as exc:
-                err_msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+                err_msg = sanitize_bot_error_message(str(exc), effective_token)
                 reply_errors.append(err_msg)
                 logger.exception(
                     "Unexpected error handling update for %s chat=%s: %s",
@@ -525,11 +530,20 @@ class BotPollingRunner:
         self._install_signal_handlers()
         central_cfg = load_central_config()
         central_platform = getattr(central_cfg, self.platform)
+        cfg = self._ensure_config_row()
+        resolved_token = str(resolve_bot_runtime_token(cfg, central_platform).get("token") or "")
+        active_token_hash = (
+            hashlib.sha256(resolved_token.encode("utf-8")).hexdigest() if resolved_token else ""
+        )
         lock = BotInstanceLock(
             self.platform,
             self.instance_id,
-            ttl_seconds=max(90, central_cfg.bot_heartbeat_ttl_seconds + 30, central_cfg.bot_long_poll_timeout_seconds * 2 + 30),
-            token_or_secret=central_platform.token_or_secret,
+            ttl_seconds=max(
+                90,
+                central_cfg.bot_heartbeat_ttl_seconds + 30,
+                central_cfg.bot_long_poll_timeout_seconds * 2 + 30,
+            ),
+            token_or_secret=resolved_token,
         )
         if not lock.acquire():
             logger.warning(
@@ -539,7 +553,6 @@ class BotPollingRunner:
             return 0
 
         adapter: Any = None
-        cfg = self._ensure_config_row()
         backoff_seconds = 2
         last_heartbeat_persist = 0.0
 
@@ -548,6 +561,32 @@ class BotPollingRunner:
                 central_cfg = load_central_config()
                 central_platform = getattr(central_cfg, self.platform)
                 cfg.refresh_from_db()
+                resolved_token = str(resolve_bot_runtime_token(cfg, central_platform).get("token") or "")
+                new_token_hash = (
+                    hashlib.sha256(resolved_token.encode("utf-8")).hexdigest()
+                    if resolved_token
+                    else ""
+                )
+                if new_token_hash != active_token_hash:
+                    adapter = None
+                    lock.release()
+                    lock = BotInstanceLock(
+                        self.platform,
+                        self.instance_id,
+                        ttl_seconds=max(
+                            90,
+                            central_cfg.bot_heartbeat_ttl_seconds + 30,
+                            central_cfg.bot_long_poll_timeout_seconds * 2 + 30,
+                        ),
+                        token_or_secret=resolved_token,
+                    )
+                    if not lock.acquire():
+                        logger.warning(
+                            "Duplicate %s bot poller detected after token update; exiting cleanly.",
+                            self.platform,
+                        )
+                        return 0
+                    active_token_hash = new_token_hash
 
                 effective_enabled = bool(cfg.enabled or central_platform.enabled)
                 if not effective_enabled:
@@ -559,10 +598,10 @@ class BotPollingRunner:
                     time.sleep(min(15, max(5, central_cfg.bot_heartbeat_interval_seconds)))
                     continue
 
-                if is_placeholder_value(central_platform.token_or_secret):
+                if not resolved_token or is_placeholder_value(resolved_token):
                     adapter = None
                     self._mark_disconnected(
-                        f"توکن ربات {self.platform} در فایل .env تنظیم نشده یا placeholder است.",
+                        f"توکن ربات {self.platform} در پنل مدیریت یا فایل .env تنظیم نشده است.",
                         is_error=True,
                     )
                     if self.run_once:
@@ -589,7 +628,7 @@ class BotPollingRunner:
 
                 except (BotConfigurationError, BotAuthenticationError) as exc:
                     adapter = None
-                    msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+                    msg = sanitize_bot_error_message(str(exc), resolved_token)
                     logger.error("Configuration/auth error in %s bot: %s", self.platform, msg)
                     self._mark_disconnected(msg, is_error=True)
                     if self.run_once:
@@ -600,7 +639,7 @@ class BotPollingRunner:
 
                 except BotConflictError as exc:
                     adapter = None
-                    msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+                    msg = sanitize_bot_error_message(str(exc), resolved_token)
                     logger.warning("Conflict in %s bot: %s", self.platform, msg)
                     self._mark_disconnected(msg, is_error=True)
                     if self.run_once:
@@ -610,7 +649,7 @@ class BotPollingRunner:
                     backoff_seconds = min(30, backoff_seconds * 2)
 
                 except (BotAdapterError, Exception) as exc:
-                    msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+                    msg = sanitize_bot_error_message(str(exc), resolved_token)
                     logger.warning("Transient error in %s polling loop: %s", self.platform, msg)
                     self._mark_disconnected(msg, is_error=True)
                     if self.run_once:

@@ -4,7 +4,7 @@ import { ArrowRight, Calculator, Delete, History, Trash2 } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
-import { Input } from '../../components/ui/FormControls';
+import { FormattedPriceInput, Input } from '../../components/ui/FormControls';
 import { formatNumberFa, formatToman, toPersianDigits } from '../../lib/formatters';
 
 interface CalcHistoryItem {
@@ -166,13 +166,11 @@ export function CalculatorToolPage() {
               <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
                 محاسبه سریع قیمت هر متر مربع
               </h2>
-              <Input
+              <FormattedPriceInput
                 label="مبلغ کل (تومان)"
-                type="number"
-                dir="ltr"
-                placeholder="مثال: 8500000000"
+                placeholder="مثال: 8,500,000,000"
                 value={totalPrice}
-                onChange={(e) => setTotalPrice(e.target.value)}
+                onValueChange={setTotalPrice}
               />
               <Input
                 label="متراژ (متر مربع)"

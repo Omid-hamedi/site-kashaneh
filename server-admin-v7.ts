@@ -12,6 +12,7 @@ export const ADMIN_ACTION_KEYS = [
   'republish_messages',
   'assign_roles',
   'view_audit_logs',
+  'permanent_purge_data',
 ] as const;
 export type AdminStandaloneActionKey = (typeof ADMIN_ACTION_KEYS)[number];
 
@@ -23,6 +24,7 @@ export const ADMIN_SUBSECTION_CATALOG: Record<string, string[]> = {
   ad_templates: ['create_template', 'edit_template', 'delete_template', 'live_preview'],
   messages: ['create_message', 'edit_message', 'republish_message', 'delete_message'],
   visibility: ['toggle_visibility', 'reset_visibility'],
+  data_purge: ['soft_delete', 'restore', 'permanent_delete', 'audit_logs'],
 };
 
 export interface StoredGranularPermissions {
@@ -112,7 +114,7 @@ export function createDefaultSeoSettings(now: string): StoredSeoSettings {
     enableSchemaMarkup: true,
     enableCanonicalUrls: true,
     autoGenerateSitemap: true,
-    robotsTxt: 'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nSitemap: https://kashaneh.ir/sitemap.xml',
+    robotsTxt: 'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nSitemap: /sitemap.xml',
     lastSitemapGeneratedAt: now,
     indexedUrlsCount: 24,
     updatedAt: now,
@@ -147,6 +149,7 @@ export function buildEmptyActionMap(defaultValue = false): Record<AdminStandalon
     republish_messages: defaultValue,
     assign_roles: defaultValue,
     view_audit_logs: defaultValue,
+    permanent_purge_data: defaultValue,
   };
 }
 
@@ -250,9 +253,28 @@ export function sanitizeCrudMatrix(
   return out;
 }
 
+export function normalizeRoleNameForCompare(name: string): string {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ی')
+    .toLowerCase();
+}
+
 export function sanitizeActionPermissions(raw: unknown): Record<AdminStandaloneActionKey, boolean> {
   const out = buildEmptyActionMap(false);
-  if (!raw || typeof raw !== 'object') return out;
+  if (!raw) return out;
+  if (Array.isArray(raw)) {
+    const selected = new Set(raw.map((x) => String(x || '').trim()));
+    for (const key of ADMIN_ACTION_KEYS) {
+      out[key] = selected.has(key);
+    }
+    return out;
+  }
+  if (typeof raw !== 'object') return out;
   const rec = raw as Record<string, unknown>;
   for (const key of ADMIN_ACTION_KEYS) {
     if (key in rec) {
@@ -266,11 +288,19 @@ export function sanitizeSubsectionPermissions(raw: unknown): Record<string, Reco
   const out: Record<string, Record<string, boolean>> = {};
   if (!raw || typeof raw !== 'object') return out;
   for (const [mod, subs] of Object.entries(raw as Record<string, unknown>)) {
-    if (!ADMIN_SUBSECTION_CATALOG[mod] || !subs || typeof subs !== 'object') continue;
+    const catalogList = ADMIN_SUBSECTION_CATALOG[mod];
+    if (!catalogList || !subs) continue;
     const modOut: Record<string, boolean> = {};
-    for (const subKey of ADMIN_SUBSECTION_CATALOG[mod]) {
-      if (subKey in (subs as Record<string, unknown>)) {
-        modOut[subKey] = Boolean((subs as Record<string, unknown>)[subKey]);
+    if (Array.isArray(subs)) {
+      const selected = new Set(subs.map((x) => String(x || '').trim()));
+      for (const subKey of catalogList) {
+        modOut[subKey] = selected.has(subKey);
+      }
+    } else if (typeof subs === 'object') {
+      for (const subKey of catalogList) {
+        if (subKey in (subs as Record<string, unknown>)) {
+          modOut[subKey] = Boolean((subs as Record<string, unknown>)[subKey]);
+        }
       }
     }
     if (Object.keys(modOut).length > 0) out[mod] = modOut;

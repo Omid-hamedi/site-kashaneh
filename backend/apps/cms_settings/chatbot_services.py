@@ -75,8 +75,19 @@ def resolve_chatbot_api_key(cfg: ChatbotSettings) -> str:
     return env_key
 
 
+DEFAULT_AD_PROMPT_STRUCTURE = [
+    "عنوان جذاب و معرفی کوتاه ملک",
+    "کد ملک، نوع معامله و محدوده جغرافیایی",
+    "متراژ، تعداد اتاق و مشخصات فنی",
+    "شرایط قیمت یا رهن و اجاره",
+    "امکانات و مزایای شاخص",
+    "فراخوان تماس با دفتر املاک کاشانه",
+]
+
+
 def serialize_chatbot_admin_settings(cfg: ChatbotSettings) -> dict[str, object]:
     raw_key = resolve_chatbot_api_key(cfg)
+    structure = cfg.ad_prompt_structure if isinstance(cfg.ad_prompt_structure, list) and cfg.ad_prompt_structure else list(DEFAULT_AD_PROMPT_STRUCTURE)
     return {
         "enabled": cfg.enabled,
         "provider": cfg.provider,
@@ -89,6 +100,11 @@ def serialize_chatbot_admin_settings(cfg: ChatbotSettings) -> dict[str, object]:
         "rate_limit_per_day": cfg.rate_limit_per_day,
         "welcome_message": cfg.welcome_message,
         "system_prompt": cfg.system_prompt,
+        "ad_prompt_master": cfg.ad_prompt_master,
+        "ad_prompt_emoji_level": cfg.ad_prompt_emoji_level or "balanced",
+        "ad_prompt_paragraph_style": cfg.ad_prompt_paragraph_style or "balanced",
+        "ad_prompt_tone_style": cfg.ad_prompt_tone_style or "formal",
+        "ad_prompt_structure": structure,
         "last_connection_status": cfg.last_connection_status,
         "last_tested_at": cfg.last_tested_at.isoformat() if cfg.last_tested_at else None,
         "last_error_message": cfg.last_error_message,
@@ -127,6 +143,7 @@ def _build_kashaneh_system_prompt(base_prompt: str) -> str:
     active_props = (
         Property.objects.filter(
             status=Property.Status.ACTIVE,
+            is_deleted=False,
             city__province__name=DEFAULT_PROVINCE,
             city__is_active=True,
         )
@@ -634,3 +651,145 @@ def send_user_chat_message(
         cfg.save(update_fields=["last_connection_status", "last_error_message", "updated_at"])
 
     return conversation, user_msg, bot_msg
+
+
+def _extract_numeric_tokens_fa_en(text: str) -> set[str]:
+    import re
+
+    trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    normalized = text.translate(trans)
+    return {tok for tok in re.findall(r"\d[\d,]*", normalized) if len(tok.replace(",", "")) >= 2}
+
+
+def _structured_polish_ad_fallback(raw_text: str, cfg: ChatbotSettings) -> str:
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    emoji_level = (cfg.ad_prompt_emoji_level or "balanced").lower()
+    para_style = (cfg.ad_prompt_paragraph_style or "balanced").lower()
+    sep = "\n\n" if para_style == "spacious" else "\n"
+    if emoji_level == "none":
+        cleaned = [ln.lstrip("🏡✨📍📐💰📞🔹▫️•*- ").strip() or ln for ln in lines]
+        return sep.join(cleaned)
+    out: list[str] = []
+    for idx, ln in enumerate(lines):
+        if idx == 0 and not ln.startswith(("🏡", "✨", "🏢")):
+            out.append(f"🏡 {ln}")
+        elif emoji_level == "high" and not ln.startswith(("-", "•", "📍", "📐", "💰", "📞", "🏡", "✨")):
+            out.append(f"✨ {ln}")
+        else:
+            out.append(ln)
+    return sep.join(out)
+
+
+def polish_ad_text_with_chatbot(
+    *,
+    raw_text: str,
+    actor_label: str,
+    property_code: str = "",
+) -> dict[str, object]:
+    cfg = get_or_init_chatbot_settings()
+    clean_input = raw_text.strip()
+    if not clean_input:
+        raise ValueError("متن آگهی برای بهینه سازی نمی تواند خالی باشد.")
+
+    api_key = resolve_chatbot_api_key(cfg)
+    structure = cfg.ad_prompt_structure if isinstance(cfg.ad_prompt_structure, list) and cfg.ad_prompt_structure else list(DEFAULT_AD_PROMPT_STRUCTURE)
+    emoji_map = {
+        "none": "بدون استفاده از هیچ گونه ایموجی",
+        "balanced": "استفاده متعادل و حرفه ای از ایموجی های مرتبط",
+        "high": "استفاده پرانرژی و جذاب از ایموجی های مرتبط در ابتدای بخش ها",
+    }
+    para_map = {
+        "compact": "فاصله گذاری فشرده و تک خطی بین خطوط",
+        "balanced": "بندبندی متعادل و استاندارد با تفکیک منطقی بخش ها",
+        "spacious": "بندبندی باز با یک خط خالی بین هر بخش برای خوانایی حداکثری",
+    }
+    tone_map = {
+        "formal": "رسمی، دقیق، کارشناسی و محترمانه",
+        "persuasive": "ترغیبی، فروش محور و دعوت کننده به بازدید",
+        "luxury": "لوکس، ممتاز و حرفه ای مناسب فایل های خاص",
+    }
+
+    system_prompt = (
+        f"{cfg.ad_prompt_master.strip()}\n\n"
+        f"تنظیمات سبک خروجی:\n"
+        f"- سطح ایموجی: {emoji_map.get(cfg.ad_prompt_emoji_level, emoji_map['balanced'])}\n"
+        f"- فاصله گذاری پاراگراف: {para_map.get(cfg.ad_prompt_paragraph_style, para_map['balanced'])}\n"
+        f"- لحن نگارش: {tone_map.get(cfg.ad_prompt_tone_style, tone_map['formal'])}\n"
+        f"- ساختار پیشنهادی بخش ها: {' -> '.join(str(s) for s in structure)}\n\n"
+        "قوانین حیاتی و غیرقابل نقض:\n"
+        "1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n"
+        "2. هیچ اطلاعات محرمانه یا نام مالک اضافه نکن.\n"
+        "3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان."
+    )
+
+    if not api_key or not cfg.api_base_url.strip() or not cfg.model_name.strip():
+        fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
+        return {
+            "polished_text": fallback_text,
+            "used_ai_model": False,
+            "mode": "structured_fallback",
+            "notice": "کلید یا پیکربندی فعال مدل هوش مصنوعی یافت نشد؛ متن بر اساس قواعد ساختار و بندبندی تنظیم شده در پنل مرتب سازی شد.",
+        }
+
+    timeout_s = load_central_config().chatbot.timeout_seconds
+    try:
+        reply, tokens_used, latency_ms, _draft = _dispatch_provider_call(
+            provider=cfg.provider,
+            api_base_url=cfg.api_base_url,
+            api_key=api_key,
+            model_name=cfg.model_name,
+            system_prompt=system_prompt,
+            history_messages=[],
+            user_message=f"متن خام آگهی جهت بهینه سازی:\n\n{clean_input}",
+            max_tokens=max(300, min(2500, cfg.max_tokens)),
+            timeout_seconds=timeout_s,
+        )
+        polished = reply.replace("\u200c", " ").strip()
+        orig_nums = _extract_numeric_tokens_fa_en(clean_input)
+        new_nums = _extract_numeric_tokens_fa_en(polished)
+        missing_nums = [n for n in orig_nums if n not in new_nums]
+        code_ok = not property_code or (property_code in polished)
+        if missing_nums or not code_ok:
+            fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
+            return {
+                "polished_text": fallback_text,
+                "used_ai_model": False,
+                "mode": "structured_fallback",
+                "notice": "برای حفظ صددرصدی دقت اعداد و کد ملک، نسخه ساختارمند بدون تغییر مقادیر اعمال شد.",
+            }
+        ChatbotUsageLog.objects.create(
+            user_scope="admin",
+            user_label=actor_label,
+            event_type=ChatbotUsageLog.EventType.CHAT,
+            provider=cfg.provider,
+            model_name=cfg.model_name,
+            status=ChatbotUsageLog.Status.SUCCESS,
+            latency_ms=latency_ms,
+            tokens_used=tokens_used,
+        )
+        return {
+            "polished_text": polished,
+            "used_ai_model": True,
+            "mode": "llm",
+            "notice": "",
+        }
+    except Exception as exc:
+        err_msg = sanitize_provider_error(str(exc), api_key)
+        ChatbotUsageLog.objects.create(
+            user_scope="admin",
+            user_label=actor_label,
+            event_type=ChatbotUsageLog.EventType.ERROR,
+            provider=cfg.provider,
+            model_name=cfg.model_name,
+            status=ChatbotUsageLog.Status.FAILED,
+            error_detail=err_msg,
+        )
+        fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
+        return {
+            "polished_text": fallback_text,
+            "used_ai_model": False,
+            "mode": "structured_fallback",
+            "notice": f"ارتباط با سرویس هوش مصنوعی برقرار نشد ({err_msg})؛ بهینه سازی ساختاری انجام شد.",
+        }

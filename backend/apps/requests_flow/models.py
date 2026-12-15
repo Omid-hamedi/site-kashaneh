@@ -53,6 +53,11 @@ class CustomerAdRequest(UUIDTimeStampedModel):
         blank=True,
         related_name="source_requests",
     )
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "kashaneh_customer_ad_requests"

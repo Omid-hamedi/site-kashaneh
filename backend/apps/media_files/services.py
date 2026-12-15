@@ -1,6 +1,7 @@
 """Transactional media upload, replace, reorder, set-primary, and strict physical deletion services."""
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from django.db import transaction
@@ -58,9 +59,20 @@ def _prepare_and_store_uploaded_file(
     uploaded_file: Any,
     existing_image_count: int,
     replacing_existing_image: bool,
+    scope: str = "property",
+    existing_hashes: set[str] | None = None,
 ) -> dict[str, Any]:
     max_images, max_video_mb = _resolve_media_limits()
     raw_bytes = uploaded_file.read()
+    content_hash = hashlib.sha256(raw_bytes).hexdigest()
+    if existing_hashes and content_hash in existing_hashes:
+        raise ValidationError(
+            {
+                "file": "این فایل قبلا در آرشیو رسانه های همین ملک ثبت شده است (جلوگیری از آپلود تکراری).",
+                "code": "DUPLICATE_MEDIA_FILE",
+            }
+        )
+
     filename = getattr(uploaded_file, "name", "") or ""
     declared_mime = getattr(uploaded_file, "content_type", "") or ""
     magic_mime = _detect_libmagic_mime(raw_bytes[:4096])
@@ -76,6 +88,7 @@ def _prepare_and_store_uploaded_file(
             max_video_size_mb=max_video_mb,
             magic_detected_mime=magic_mime,
             replacing_existing_image=replacing_existing_image,
+            scope=scope,
         )
     except MediaValidationError as exc:
         raise ValidationError({"file": str(exc)}) from exc
@@ -95,7 +108,10 @@ def _prepare_and_store_uploaded_file(
         duration_sec = None
         final_mime = validated.detected_mime
 
-        if validated.media_type == PropertyMedia.MediaType.IMAGE:
+        if validated.detected_mime == "image/x-icon":
+            write_bytes_to_private_storage(storage_key, raw_bytes)
+            written_keys.append(storage_key)
+        elif validated.media_type == PropertyMedia.MediaType.IMAGE:
             try:
                 processed = process_image_bytes(raw_bytes)
             except Exception as exc:
@@ -146,6 +162,7 @@ def _prepare_and_store_uploaded_file(
             "width": width,
             "height": height,
             "duration_sec": duration_sec,
+            "content_hash": content_hash,
             "written_keys": written_keys,
         }
     except Exception:
@@ -178,6 +195,7 @@ def upload_library_media(
                 uploaded_file=uploaded_file,
                 existing_image_count=0,
                 replacing_existing_image=False,
+                scope=valid_scope,
             )
             written_keys = stored["written_keys"]
             display_title = (title or getattr(uploaded_file, "name", "") or "رسانه سایت")[:180]
@@ -197,6 +215,7 @@ def upload_library_media(
                 sort_order=0,
                 is_primary=False,
                 alt_text=(alt_text or display_title)[:220],
+                content_hash=stored["content_hash"],
             )
             AuditLog.objects.create(
                 level=AuditLog.Level.INFO,
@@ -219,7 +238,7 @@ def upload_library_media(
 def get_media_dependencies(*, media: PropertyMedia) -> dict[str, Any]:
     """Inspect all property and CMS references to a media asset before deletion."""
     linked_properties: list[dict[str, Any]] = []
-    if media.property_id and media.property:
+    if media.property_id and media.property and not media.property.is_deleted:
         p = media.property
         linked_properties.append(
             {
@@ -240,8 +259,11 @@ def get_media_dependencies(*, media: PropertyMedia) -> dict[str, Any]:
         for slide in HeroSlide.objects.filter(image_url__icontains=media_id_str):
             cms_references.append(f"اسلایدر صفحه اصلی: {slide.title}")
         settings_obj = SiteSettings.objects.filter(singleton_key="default").first()
-        if settings_obj and media_id_str in (settings_obj.brand_logo_url or ""):
-            cms_references.append("لوگوی اصلی برند سایت")
+        if settings_obj:
+            if media_id_str in (settings_obj.brand_logo_url or ""):
+                cms_references.append("لوگوی اصلی برند سایت")
+            if media_id_str in (settings_obj.favicon_url or ""):
+                cms_references.append("آیکون سایت (Favicon)")
         about_obj = AboutContactConfig.objects.filter(singleton_key="default").first()
         if about_obj and (
             media_id_str in (about_obj.about_office_image_url or "")
@@ -290,7 +312,7 @@ def update_media_metadata(
                 locked.is_primary = False
                 update_fields.extend(["property", "scope", "is_primary"])
             else:
-                prop = Property.objects.filter(code__iexact=clean_code).first()
+                prop = Property.objects.filter(code__iexact=clean_code, is_deleted=False).first()
                 if not prop:
                     raise ValidationError({"property_code": f"ملکی با کد «{clean_code}» یافت نشد."})
                 locked.property = prop
@@ -325,11 +347,20 @@ def upload_property_media(
                 property=locked_prop, media_type=PropertyMedia.MediaType.IMAGE
             ).count()
 
+            existing_hashes = {
+                h
+                for h in PropertyMedia.objects.filter(property=locked_prop)
+                .exclude(content_hash="")
+                .values_list("content_hash", flat=True)
+            }
+
             stored = _prepare_and_store_uploaded_file(
                 property_id=locked_prop.id,
                 uploaded_file=uploaded_file,
                 existing_image_count=existing_images,
                 replacing_existing_image=False,
+                scope=PropertyMedia.Scope.PROPERTY,
+                existing_hashes=existing_hashes,
             )
             written_keys = stored["written_keys"]
 
@@ -361,6 +392,7 @@ def upload_property_media(
                 sort_order=max_order + 1,
                 is_primary=make_primary,
                 alt_text=alt_text[:220],
+                content_hash=stored["content_hash"],
             )
             AuditLog.objects.create(
                 level=AuditLog.Level.INFO,
@@ -411,6 +443,18 @@ def replace_property_media(
                 else 0
             )
 
+            existing_hashes = (
+                {
+                    h
+                    for h in PropertyMedia.objects.filter(property=locked_media.property)
+                    .exclude(id=locked_media.id)
+                    .exclude(content_hash="")
+                    .values_list("content_hash", flat=True)
+                }
+                if locked_media.property_id
+                else set()
+            )
+
             stored = _prepare_and_store_uploaded_file(
                 property_id=locked_media.property_id or f"library/{locked_media.scope}",
                 uploaded_file=uploaded_file,
@@ -418,6 +462,8 @@ def replace_property_media(
                 replacing_existing_image=(
                     locked_media.media_type == PropertyMedia.MediaType.IMAGE
                 ),
+                scope=locked_media.scope,
+                existing_hashes=existing_hashes,
             )
             written_keys = stored["written_keys"]
 
@@ -430,6 +476,7 @@ def replace_property_media(
             locked_media.width = stored["width"]
             locked_media.height = stored["height"]
             locked_media.duration_sec = stored["duration_sec"]
+            locked_media.content_hash = stored["content_hash"]
             if locked_media.media_type != PropertyMedia.MediaType.IMAGE:
                 locked_media.is_primary = False
             if alt_text is not None:
@@ -482,7 +529,7 @@ def set_primary_property_media(*, media: PropertyMedia, actor: AdminUser) -> Pro
 
 def reorder_property_media(*, prop: Property, actor: AdminUser, media_ids: list[Any]) -> list[PropertyMedia]:
     with transaction.atomic():
-        items = list(PropertyMedia.objects.select_for_update().filter(property=prop))
+        items = list(PropertyMedia.objects.select_for_update().filter(property=prop, is_deleted=False))
         by_id = {item.id: item for item in items}
         if len(media_ids) != len(by_id) or set(media_ids) != set(by_id.keys()):
             raise ValidationError(
@@ -500,7 +547,7 @@ def reorder_property_media(*, prop: Property, actor: AdminUser, media_ids: list[
             action=f"مرتب سازی رسانه های ملک {prop.code}",
             details=f"count={len(media_ids)}",
         )
-    return list(PropertyMedia.objects.filter(property=prop).order_by("sort_order", "created_at"))
+    return list(PropertyMedia.objects.filter(property=prop, is_deleted=False).order_by("sort_order", "created_at"))
 
 
 def delete_property_media(
@@ -561,7 +608,7 @@ def batch_media_operation(
     property_code: str = "",
     force_unlink: bool = False,
 ) -> dict[str, Any]:
-    items = list(PropertyMedia.objects.select_related("property", "property__category").filter(id__in=media_ids))
+    items = list(PropertyMedia.objects.select_related("property", "property__category").filter(id__in=media_ids, is_deleted=False))
     if not items:
         raise ValidationError({"media_ids": "هیچ رسانه معتبری انتخاب نشده است."})
 

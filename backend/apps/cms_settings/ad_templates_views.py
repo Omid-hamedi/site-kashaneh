@@ -200,6 +200,13 @@ class AdminAdTemplatePreviewView(APIView):
             target = raw_prop
             confidential = None
 
+        raw_media_ids = data.get("media_ids") if "media_ids" in data else data.get("mediaIds")
+        explicit_media_ids = (
+            [str(x).strip() for x in raw_media_ids if str(x).strip()]
+            if isinstance(raw_media_ids, list)
+            else None
+        )
+
         try:
             rendered = render_property_with_central_template(
                 property_data_or_model=target,
@@ -208,6 +215,7 @@ class AdminAdTemplatePreviewView(APIView):
                 template_override=template_override,
                 include_price=include_price,
                 confidential_values=confidential,
+                explicit_media_ids=explicit_media_ids,
             )
         except (ValueError, ConfidentialLeakDetectedError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -344,3 +352,47 @@ class ChatbotAdDraftPublishView(APIView):
             template_name=draft.template_name,
         )
         return Response(serialize_chatbot_ad_draft(draft))
+
+
+class AdminAdTemplatePolishWithAiView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("ad_templates", "bots", "properties")]
+
+    def post(self, request):
+        from .chatbot_services import polish_ad_text_with_chatbot
+
+        data = request.data if isinstance(request.data, dict) else {}
+        raw_text = str(data.get("rendered_text") or data.get("renderedText") or "").strip()
+        property_id = str(data.get("property_id") or data.get("propertyId") or "").strip()
+        property_code = str(data.get("property_code") or data.get("propertyCode") or "").strip()
+
+        if not raw_text:
+            return Response(
+                {"detail": "متن آگهی برای بهینه سازی الزامی است."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        prop = None
+        if property_id:
+            prop = Property.objects.filter(id=property_id).first()
+        elif property_code:
+            prop = Property.objects.filter(code=property_code).first()
+        conf = _confidential_map_for_property(prop) if prop else None
+        try:
+            assert_no_confidential_leak(rendered_text=raw_text, confidential_values=conf)
+        except ConfidentialLeakDetectedError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = polish_ad_text_with_chatbot(
+            raw_text=raw_text,
+            actor_label=request.user.account.username,
+            property_code=prop.code if prop else property_code,
+        )
+        try:
+            assert_no_confidential_leak(
+                rendered_text=str(result.get("polished_text") or ""),
+                confidential_values=conf,
+            )
+        except ConfidentialLeakDetectedError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)

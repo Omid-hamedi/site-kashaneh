@@ -56,6 +56,7 @@ ADMIN_PERMISSION_KEYS: tuple[str, ...] = (
     "user_logins",
     "settings",
     "panel_layout",
+    "data_purge",
 )
 
 ADMIN_CRUD_ACTIONS: tuple[str, ...] = ("view", "create", "edit", "delete")
@@ -69,6 +70,7 @@ ADMIN_ACTION_KEYS: tuple[str, ...] = (
     "republish_messages",
     "assign_roles",
     "view_audit_logs",
+    "permanent_purge_data",
 )
 
 ADMIN_SUBSECTION_CATALOG: dict[str, tuple[str, ...]] = {
@@ -88,6 +90,7 @@ ADMIN_SUBSECTION_CATALOG: dict[str, tuple[str, ...]] = {
     "user_logins": ("accounts", "roles", "sessions", "login_events"),
     "settings": ("general", "seo_center", "android_app", "security"),
     "panel_layout": ("pinning", "reorder", "groups"),
+    "data_purge": ("soft_delete", "restore", "permanent_delete", "audit_logs"),
 }
 
 
@@ -305,3 +308,88 @@ class UserLoginEvent(UUIDTimeStampedModel):
             models.Index(fields=("phone", "-created_at")),
             models.Index(fields=("event_type", "-created_at")),
         ]
+
+
+class SmsIrConfig(UUIDTimeStampedModel):
+    """Singleton configuration for dedicated SMS.ir OTP gateway with strict sandbox/production isolation."""
+
+    class Environment(models.TextChoices):
+        SANDBOX = "sandbox", "سندباکس (تست)"
+        PRODUCTION = "production", "عملیاتی (پروداکشن)"
+
+    singleton_key = models.CharField(max_length=24, unique=True, default="default")
+    enabled = models.BooleanField(default=True)
+    environment = models.CharField(
+        max_length=16, choices=Environment.choices, default=Environment.SANDBOX
+    )
+    sandbox_api_key_encrypted = models.TextField(blank=True)
+    production_api_key_encrypted = models.TextField(blank=True)
+    sandbox_template_id = models.PositiveIntegerField(default=123456)
+    production_template_id = models.PositiveIntegerField(null=True, blank=True)
+    parameter_name = models.CharField(max_length=40, default="Code")
+    selected_line_number = models.CharField(max_length=32, blank=True)
+    otp_length = models.PositiveSmallIntegerField(default=5)
+    otp_expiry_seconds = models.PositiveIntegerField(default=120)
+    otp_resend_cooldown_seconds = models.PositiveIntegerField(default=60)
+    otp_max_attempts = models.PositiveSmallIntegerField(default=5)
+    otp_max_resends_per_window = models.PositiveSmallIntegerField(default=5)
+    last_tested_at = models.DateTimeField(null=True, blank=True)
+    last_test_status = models.CharField(max_length=24, default="not_tested")
+    last_error_message = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "kashaneh_smsir_config"
+        verbose_name = "تنظیمات درگاه SMS.ir"
+        verbose_name_plural = "تنظیمات درگاه SMS.ir"
+
+
+class SmsIrSandboxTemplate(UUIDTimeStampedModel):
+    """Isolated sandbox-only verification templates so sandbox testing never touches production."""
+
+    template_id = models.PositiveIntegerField(unique=True)
+    name = models.CharField(max_length=120)
+    content = models.TextField()
+    parameter_name = models.CharField(max_length=40, default="Code")
+    template_type = models.PositiveSmallIntegerField(default=1)
+    status = models.PositiveSmallIntegerField(default=2)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "kashaneh_smsir_sandbox_templates"
+        ordering = ["template_id"]
+
+
+class SmsIrMessageLog(UUIDTimeStampedModel):
+    """Persistent SMS.ir dispatch and delivery report history surviving template edits/deletes."""
+
+    message_id = models.CharField(max_length=64, blank=True, db_index=True)
+    phone_masked = models.CharField(max_length=24, db_index=True)
+    purpose = models.CharField(max_length=32, default="login_otp")
+    environment = models.CharField(
+        max_length=16, choices=SmsIrConfig.Environment.choices, default=SmsIrConfig.Environment.SANDBOX
+    )
+    template_id = models.PositiveIntegerField(null=True, blank=True)
+    template_name_snapshot = models.CharField(max_length=140, blank=True)
+    line_number = models.CharField(max_length=32, blank=True)
+    send_status = models.CharField(max_length=24, default="pending")
+    gateway_status_code = models.IntegerField(null=True, blank=True)
+    delivery_state = models.PositiveSmallIntegerField(null=True, blank=True)
+    delivery_label = models.CharField(max_length=120, blank=True)
+    error_message = models.TextField(blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    otp_challenge = models.ForeignKey(
+        OTPChallenge,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sms_logs",
+    )
+
+    class Meta:
+        db_table = "kashaneh_smsir_message_logs"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=("environment", "-created_at")),
+            models.Index(fields=("send_status", "-created_at")),
+        ]
+

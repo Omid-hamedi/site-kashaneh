@@ -397,13 +397,13 @@ export function PropertiesPage({
         description="جست و جو و فیلتر دقیق املاک کاشانه بر اساس نوع ملک، نوع معامله، شهر، محله، محدوده مبلغ، متراژ و نوع سند."
       />
 
-      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 md:py-10 lg:px-8">
         {/* Category Quick Pills Bar */}
-        <div className="mb-6 flex flex-wrap items-center gap-2">
+        <div className="mb-5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1.5 md:mb-6 md:flex-wrap md:overflow-visible md:pb-0">
           <Link
             to="/properties"
             className={cn(
-              'rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors',
+              'flex min-h-[42px] shrink-0 items-center rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors md:min-h-0',
               !resolvedCategory && mode !== 'special'
                 ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white dark:border-[#C59B27] dark:bg-[#C59B27] dark:text-[#060F1D]'
                 : 'border-slate-200 bg-white text-slate-700 hover:border-[#C59B27] dark:border-slate-800 dark:bg-[#0B172A] dark:text-slate-200'
@@ -416,7 +416,7 @@ export function PropertiesPage({
               key={cat.slug}
               to={`/properties/category/${cat.slug}`}
               className={cn(
-                'rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors',
+                'flex min-h-[42px] shrink-0 items-center rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors md:min-h-0',
                 resolvedCategory === cat.slug
                   ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white dark:border-[#C59B27] dark:bg-[#C59B27] dark:text-[#060F1D]'
                   : 'border-slate-200 bg-white text-slate-700 hover:border-[#C59B27] dark:border-slate-800 dark:bg-[#0B172A] dark:text-slate-200'
@@ -443,7 +443,7 @@ export function PropertiesPage({
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="outline"
-              className="lg:hidden"
+              className="min-h-[44px] lg:hidden"
               onClick={() => setMobileFilterOpen(true)}
             >
               <SlidersHorizontal className="h-4 w-4" />
@@ -460,7 +460,7 @@ export function PropertiesPage({
                 pushParams(nextState, sort, 1);
               }}
               className={cn(
-                'inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer',
+                'inline-flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer md:h-10',
                 appliedState.onlyWithPhotos
                   ? 'border-[#C59B27] bg-[#C59B27]/15 text-[#0B1F3A] dark:text-[#E2C265]'
                   : 'border-slate-200 bg-white text-slate-600 dark:border-slate-800 dark:bg-[#0B172A] dark:text-slate-300'
@@ -480,7 +480,7 @@ export function PropertiesPage({
                   pushParams(nextState, sort, 1);
                 }}
                 className={cn(
-                  'inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer',
+                  'inline-flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer md:h-10',
                   appliedState.onlySpecial
                     ? 'border-[#C59B27] bg-[#C59B27] text-[#060F1D]'
                     : 'border-slate-200 bg-white text-slate-600 dark:border-slate-800 dark:bg-[#0B172A] dark:text-slate-300'
@@ -495,7 +495,7 @@ export function PropertiesPage({
               type="button"
               onClick={() => setMapSearchOpen((prev) => !prev)}
               className={cn(
-                'inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer',
+                'inline-flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer md:h-10',
                 mapSearchOpen
                   ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white dark:border-[#C59B27] dark:bg-[#C59B27] dark:text-[#060F1D]'
                   : 'border-slate-200 bg-white text-slate-600 hover:border-[#C59B27] dark:border-slate-800 dark:bg-[#0B172A] dark:text-slate-300'
@@ -534,7 +534,7 @@ export function PropertiesPage({
               </button>
             </div>
 
-            <div className="w-44">
+            <div className="w-full sm:w-44">
               <Select
                 aria-label="مرتب سازی"
                 value={sort}

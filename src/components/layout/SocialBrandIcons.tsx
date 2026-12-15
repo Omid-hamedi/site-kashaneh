@@ -110,51 +110,13 @@ export function WhatsAppBrandIcon({ className = 'h-7 w-7' }: { className?: strin
 }
 
 export function RubikaBrandIcon({ className = 'h-7 w-7' }: { className?: string }) {
-  const uid = useId().replace(/:/g, '');
-  const bgId = `rb-bg-${uid}`;
-  const petalAId = `rb-pa-${uid}`;
-  const petalBId = `rb-pb-${uid}`;
   return (
-    <svg
-      viewBox="0 0 48 48"
-      className={className}
-      role="img"
-      aria-label="لوگوی رسمی روبیکا"
-    >
-      <defs>
-        <linearGradient id={bgId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#6D28D9" />
-          <stop offset="52%" stopColor="#C026D3" />
-          <stop offset="100%" stopColor="#F97316" />
-        </linearGradient>
-        <linearGradient id={petalAId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="100%" stopColor="#FDE68A" />
-        </linearGradient>
-        <linearGradient id={petalBId} x1="0%" y1="100%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#67E8F9" />
-          <stop offset="100%" stopColor="#FFFFFF" />
-        </linearGradient>
-      </defs>
-      <rect x="4" y="4" width="40" height="40" rx="12" fill={`url(#${bgId})`} />
-      {/* Official stylized Rubika geometric ribbon prism */}
-      <path
-        fill="#FFFFFF"
-        d="M24 10.5c1.5 0 2.9.8 3.6 2.1l6.4 11c.8 1.3.8 2.9 0 4.2l-6.4 11c-.7 1.3-2.1 2.1-3.6 2.1s-2.9-.8-3.6-2.1l-6.4-11c-.8-1.3-.8-2.9 0-4.2l6.4-11c.7-1.3 2.1-2.1 3.6-2.1z"
-        opacity="0.18"
-      />
-      <path
-        fill={`url(#${petalAId})`}
-        d="M24 11.8l8.6 5.2v9.9L24 32l-8.6-5.1V17L24 11.8zm0 4.1l-5 3v6l5 3 5-3v-6l-5-3z"
-      />
-      <path
-        fill={`url(#${petalBId})`}
-        d="M24 19.5c2.5 0 4.5 2 4.5 4.5s-2 4.5-4.5 4.5-4.5-2-4.5-4.5 2-4.5 4.5-4.5z"
-      />
-      <path
-        fill="#FFFFFF"
-        d="M24 27.8l7.5 4.4c-1.8 2.4-4.5 4-7.5 4s-5.7-1.6-7.5-4l7.5-4.4z"
-      />
-    </svg>
+    <img
+      src="/assets/rubika-logo.png"
+      alt="لوگوی رسمی روبیکا"
+      loading="lazy"
+      decoding="async"
+      className={`rounded-xl object-contain select-none ${className}`}
+    />
   );
 }

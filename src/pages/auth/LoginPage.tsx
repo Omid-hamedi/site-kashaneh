@@ -15,6 +15,7 @@ import {
   validatePhoneErrorFa,
 } from '../../lib/utils';
 import { ApiRequestError } from '../../services/httpClient';
+import { kashanehApi } from '../../services/kashanehApi';
 
 type LoginTab = 'password' | 'otp';
 
@@ -40,6 +41,8 @@ export function LoginPage() {
   const [otpPhone, setOtpPhone] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
+  const [otpLength, setOtpLength] = useState(5);
+  const [otpSending, setOtpSending] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -87,7 +90,7 @@ export function LoginPage() {
     }
   };
 
-  const handleSendOtp = () => {
+  const handleSendOtp = async () => {
     setAuthError(null);
     setFieldErrors({});
     const otpPhoneErr = validatePhoneErrorFa(otpPhone, { required: true, label: 'شماره تلفن' });
@@ -95,9 +98,20 @@ export function LoginPage() {
       setFieldErrors({ otpPhone: otpPhoneErr });
       return;
     }
-    setOtpSent(true);
-    setCountdown(60);
-    showToast('کد تایید آزمایشی ارسال شد', 'در رابط پیش نمایش هر کد ۴ تا ۶ رقمی پذیرفته می شود.', 'info');
+    setOtpSending(true);
+    try {
+      const res = await kashanehApi.requestOtp(otpPhone.trim(), 'login_otp');
+      setOtpSent(true);
+      setOtpLength(res.otpLength || 5);
+      setCountdown(res.cooldownSeconds || 60);
+      showToast('کد تایید ارسال شد', res.message, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ارسال کد تایید پیامکی ناموفق بود.';
+      setAuthError(msg);
+      showToast('خطا در ارسال کد تایید', msg, 'error');
+    } finally {
+      setOtpSending(false);
+    }
   };
 
   const handleOtpLogin = async (e: React.FormEvent) => {
@@ -110,7 +124,7 @@ export function LoginPage() {
       return;
     }
     if (otpCode.trim().length < 4) {
-      setFieldErrors({ otpCode: 'کد تایید باید حداقل ۴ رقم باشد.' });
+      setFieldErrors({ otpCode: `کد تایید باید ${formatNumberFa(otpLength)} رقم باشد.` });
       return;
     }
 
@@ -282,7 +296,7 @@ export function LoginPage() {
           />
 
           {!otpSent ? (
-            <Button type="button" size="lg" className="w-full" onClick={handleSendOtp}>
+            <Button type="button" size="lg" className="w-full" isLoading={otpSending} onClick={() => void handleSendOtp()}>
               ارسال کد تایید پیامکی
             </Button>
           ) : (
@@ -306,8 +320,9 @@ export function LoginPage() {
                 ) : (
                   <button
                     type="button"
-                    onClick={handleSendOtp}
-                    className="font-semibold text-[#C59B27] hover:underline cursor-pointer"
+                    disabled={otpSending}
+                    onClick={() => void handleSendOtp()}
+                    className="font-semibold text-[#C59B27] hover:underline cursor-pointer disabled:opacity-50"
                   >
                     ارسال مجدد کد
                   </button>
@@ -315,17 +330,15 @@ export function LoginPage() {
               </div>
 
               <Input
-                label="کد تایید پیامکی"
+                label={`کد تایید پیامکی (${formatNumberFa(otpLength)} رقمی)`}
                 dir="ltr"
-                placeholder="مثال: 1234"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="مثال: 54821"
                 value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
+                onChange={(e) => setOtpCode(sanitizePhoneInput(e.target.value))}
                 error={fieldErrors.otpCode}
               />
-
-              <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-                نمایشی: در این پیش نمایش پیامک واقعی ارسال نمی شود و پس از اتصال به سرویس پیامکی سرور فعال می گردد.
-              </p>
 
               <Button type="submit" size="lg" className="w-full" isLoading={loading}>
                 تایید و ورود به حساب

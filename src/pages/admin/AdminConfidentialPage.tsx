@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, Plus, Save, Search, ShieldCheck } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/FormControls';
@@ -135,7 +136,13 @@ export function AdminConfidentialPage() {
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Property selector */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 lg:col-span-4 dark:border-slate-800 dark:bg-[#0B172A]">
+            <AdminSection
+              title="انتخاب پرونده ملک"
+              icon={<Search className="h-4 w-4" />}
+              variant="slate"
+              persistKey="confidential_selector"
+              className="lg:col-span-4"
+            >
               <div className="relative mb-3">
                 <Search className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-slate-400" />
                 <input
@@ -174,10 +181,16 @@ export function AdminConfidentialPage() {
                   </button>
                 ))}
               </div>
-            </div>
+            </AdminSection>
 
             {/* Confidential Detail Form */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-8 dark:border-slate-800 dark:bg-[#0B172A]">
+            <AdminSection
+              title={selectedProperty ? `پرونده محرمانه: ${toPersianDigits(selectedProperty.code)}` : 'مشخصات محرمانه مالک'}
+              icon={<Lock className="h-4 w-4" />}
+              variant="gold"
+              persistKey="confidential_form"
+              className="lg:col-span-8"
+            >
               {selectedProperty ? (
                 <form onSubmit={handleSaveConfidential} className="space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
@@ -267,16 +280,17 @@ export function AdminConfidentialPage() {
               ) : (
                 <p className="text-sm text-slate-500">یک ملک را از لیست انتخاب کنید.</p>
               )}
-            </div>
+            </AdminSection>
           </div>
 
           {/* Confidential Access Logs */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                گزارش دسترسی و تغییرات اطلاعات محرمانه
-              </h2>
-            </div>
+          <AdminSection
+            title="گزارش دسترسی و تغییرات اطلاعات محرمانه"
+            icon={<ShieldCheck className="h-4 w-4" />}
+            variant="default"
+            persistKey="confidential_logs"
+            bodyClassName="p-0"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -305,7 +319,7 @@ export function AdminConfidentialPage() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </AdminSection>
         </div>
       )}
     </AdminLayout>

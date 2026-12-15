@@ -36,7 +36,7 @@ from .neshan_service import (
     NeshanConfigError,
     NeshanUpstreamError,
     reverse_geocode_neshan,
-    search_neshan_places,
+    search_neshan_places_v3,
 )
 from .pagination import KashanehPagination
 from .search import (
@@ -69,6 +69,7 @@ from .services import (
     clear_property_location,
     create_property,
     duplicate_property,
+    execute_idempotent_admin_action,
     read_and_log_confidential,
     set_property_location,
     update_and_log_confidential,
@@ -88,6 +89,7 @@ class PublicCategoryListView(APIView):
                     "properties",
                     filter=Q(
                         properties__status=Property.Status.ACTIVE,
+                        properties__is_deleted=False,
                         properties__city__province__name=DEFAULT_PROVINCE,
                         properties__city__is_active=True,
                     ),
@@ -172,6 +174,7 @@ class PublicPropertyDetailView(APIView):
         prop = get_object_or_404(
             Property.objects.filter(
                 status=Property.Status.ACTIVE,
+                is_deleted=False,
                 city__province__name=DEFAULT_PROVINCE,
                 city__is_active=True,
             )
@@ -195,8 +198,13 @@ class AdminPropertyCollectionView(APIView):
     permission_classes = [CanManageProperties]
 
     def get(self, request):
+        include_deleted = str(request.query_params.get("include_deleted") or "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
         qs = (
-            Property.objects.all()
+            (Property.objects.all() if include_deleted else Property.objects.filter(is_deleted=False))
             .select_related("category", "city", "city__province", "district", "assignee_admin")
             .prefetch_related("dynamic_values__field", "dynamic_values__selected_option", "media_items")
         )
@@ -209,13 +217,26 @@ class AdminPropertyCollectionView(APIView):
         search = (request.query_params.get("search") or "").strip()
         if search:
             qs = qs.filter(Q(title__icontains=search) | Q(code__icontains=search))
-        return Response(PropertyAdminListSerializer(qs[:100], many=True).data)
+        return Response(PropertyAdminListSerializer(qs[:200], many=True).data)
 
     def post(self, request):
         serializer = PropertyWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        prop = create_property(actor=request.user.account, data=serializer.validated_data)
-        return Response(PropertyAdminListSerializer(prop).data, status=status.HTTP_201_CREATED)
+        idem_key = request.META.get("HTTP_IDEMPOTENCY_KEY") or request.data.get("idempotency_key")
+        actor = request.user.account
+
+        def _create():
+            prop = create_property(actor=actor, data=serializer.validated_data)
+            return status.HTTP_201_CREATED, PropertyAdminListSerializer(prop).data
+
+        code, payload = execute_idempotent_admin_action(
+            idempotency_key=idem_key,
+            scope="property_create",
+            actor_key=str(actor.id),
+            payload_for_hash=serializer.validated_data,
+            callback=_create,
+        )
+        return Response(payload, status=code)
 
 
 class AdminPropertyDetailView(APIView):
@@ -228,21 +249,29 @@ class AdminPropertyDetailView(APIView):
                 "category", "city", "city__province", "district", "assignee_admin"
             ).prefetch_related("dynamic_values__field", "dynamic_values__selected_option", "media_items"),
             id=property_id,
+            is_deleted=False,
         )
         return Response(PropertyAdminListSerializer(prop).data)
 
     def put(self, request, property_id):
-        prop = get_object_or_404(Property, id=property_id)
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
         serializer = PropertyWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        updated = update_property(prop=prop, actor=request.user.account, data=serializer.validated_data)
+        d = serializer.validated_data
+        expected_version = d.get("expected_version") if d.get("expected_version") is not None else d.get("version")
+        updated = update_property(
+            prop=prop,
+            actor=request.user.account,
+            data=d,
+            expected_version=expected_version,
+        )
         return Response(PropertyAdminListSerializer(updated).data)
 
     def patch(self, request, property_id):
         return self.put(request, property_id)
 
     def delete(self, request, property_id):
-        prop = get_object_or_404(Property, id=property_id)
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
         updated = change_property_status(
             prop=prop,
             new_status=Property.Status.PENDING_DELETION,
@@ -258,8 +287,21 @@ class AdminPropertyDuplicateView(APIView):
 
     def post(self, request, property_id):
         source = get_object_or_404(Property, id=property_id)
-        created = duplicate_property(source=source, actor=request.user.account)
-        return Response(PropertyAdminListSerializer(created).data, status=status.HTTP_201_CREATED)
+        idem_key = request.META.get("HTTP_IDEMPOTENCY_KEY") or request.data.get("idempotency_key")
+        actor = request.user.account
+
+        def _dup():
+            created = duplicate_property(source=source, actor=actor)
+            return status.HTTP_201_CREATED, PropertyAdminListSerializer(created).data
+
+        code, payload = execute_idempotent_admin_action(
+            idempotency_key=idem_key,
+            scope=f"property_duplicate:{property_id}",
+            actor_key=str(actor.id),
+            payload_for_hash={"property_id": str(property_id)},
+            callback=_dup,
+        )
+        return Response(payload, status=code)
 
 
 class AdminPropertyStatusView(APIView):
@@ -270,11 +312,14 @@ class AdminPropertyStatusView(APIView):
         prop = get_object_or_404(Property, id=property_id)
         serializer = PropertyStatusUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        expected_version = d.get("expected_version") if d.get("expected_version") is not None else d.get("version")
         updated = change_property_status(
             prop=prop,
-            new_status=serializer.validated_data["status"],
+            new_status=d["status"],
             actor=request.user.account,
-            reason=serializer.validated_data.get("reason", ""),
+            reason=d.get("reason", ""),
+            expected_version=expected_version,
         )
         return Response(PropertyAdminListSerializer(updated).data)
 
@@ -296,7 +341,7 @@ class AdminPendingDeletionListView(APIView):
     def get(self, request):
         now = timezone.now()
         qs = (
-            Property.objects.filter(status=Property.Status.PENDING_DELETION)
+            Property.objects.filter(status=Property.Status.PENDING_DELETION, is_deleted=False)
             .select_related("category", "city", "city__province", "district", "assignee_admin")
             .prefetch_related("dynamic_values__field", "dynamic_values__selected_option", "media_items")
             .order_by("scheduled_purge_at")
@@ -349,7 +394,7 @@ class AdminPropertyBulkStatusView(APIView):
         serializer = PropertyBulkStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
-        props = Property.objects.filter(id__in=d["property_ids"])
+        props = Property.objects.filter(id__in=d["property_ids"], is_deleted=False)
         count = 0
         for prop in props:
             change_property_status(
@@ -371,6 +416,7 @@ class AdminPropertyPriceView(APIView):
         serializer = PropertyPriceUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
+        expected_version = d.get("expected_version") if d.get("expected_version") is not None else d.get("version")
         updated = update_property_price_only(
             prop=prop,
             actor=request.user.account,
@@ -379,6 +425,7 @@ class AdminPropertyPriceView(APIView):
             monthly_rent=d.get("monthly_rent", 0),
             price_per_meter=d.get("price_per_meter"),
             note=d.get("note", ""),
+            expected_version=expected_version,
         )
         return Response(PropertyAdminListSerializer(updated).data)
 
@@ -435,6 +482,7 @@ class PublicPropertyLocationView(APIView):
         prop = get_object_or_404(
             Property.objects.filter(
                 status=Property.Status.ACTIVE,
+                is_deleted=False,
                 city__province__name=DEFAULT_PROVINCE,
                 city__is_active=True,
             ).select_related("city", "district"),
@@ -616,7 +664,7 @@ class NeshanSearchProxyView(APIView):
         lat = request.query_params.get("lat")
         lng = request.query_params.get("lng")
         try:
-            items = search_neshan_places(term=term, lat=lat, lng=lng)
+            payload = search_neshan_places_v3(term=term, lat=lat, lng=lng)
         except ValueError as exc:
             raise ValidationError({"q": str(exc)}) from exc
         except NeshanConfigError as exc:
@@ -629,7 +677,13 @@ class NeshanSearchProxyView(APIView):
                 {"detail": str(exc)},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
-        return Response({"results": items, "provider": "neshan"})
+        return Response(
+            {
+                "count": payload["count"],
+                "results": payload["items"],
+                "provider": "neshan",
+            }
+        )
 
 
 class NeshanReverseProxyView(APIView):
@@ -668,7 +722,7 @@ class AdminSavedLocationCollectionView(APIView):
     permission_classes = [HasAdminPermission.for_keys("saved_locations")]
 
     def get(self, request):
-        qs = SavedLocation.objects.select_related("created_by").all()
+        qs = SavedLocation.objects.select_related("created_by").filter(is_deleted=False)
         search = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search))
@@ -704,11 +758,11 @@ class AdminSavedLocationDetailView(APIView):
     permission_classes = [HasAdminPermission.for_keys("saved_locations")]
 
     def get(self, request, location_id):
-        loc = get_object_or_404(SavedLocation.objects.select_related("created_by"), id=location_id)
+        loc = get_object_or_404(SavedLocation.objects.select_related("created_by"), id=location_id, is_deleted=False)
         return Response(SavedLocationSerializer(loc).data)
 
     def put(self, request, location_id):
-        loc = get_object_or_404(SavedLocation, id=location_id)
+        loc = get_object_or_404(SavedLocation, id=location_id, is_deleted=False)
         serializer = SavedLocationWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
@@ -729,7 +783,7 @@ class AdminSavedLocationDetailView(APIView):
         return Response(SavedLocationSerializer(loc).data)
 
     def patch(self, request, location_id):
-        loc = get_object_or_404(SavedLocation, id=location_id)
+        loc = get_object_or_404(SavedLocation, id=location_id, is_deleted=False)
         serializer = SavedLocationWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
@@ -749,7 +803,7 @@ class AdminSavedLocationDetailView(APIView):
         return Response(SavedLocationSerializer(loc).data)
 
     def delete(self, request, location_id):
-        loc = get_object_or_404(SavedLocation, id=location_id)
+        loc = get_object_or_404(SavedLocation, id=location_id, is_deleted=False)
         name = loc.name
         loc_id_str = str(loc.id)
         loc.delete()

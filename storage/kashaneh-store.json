@@ -27,15 +27,42 @@
         "requests",
         "user_logins",
         "panel_layout",
-        "settings"
+        "settings",
+        "data_purge"
       ],
       "passwordHash": "43d354018b6efd1e6c1793d2dfef66e7:1a5b8ac3a2e2e8ff905fc8fd2d5d6792e66d6102b417454dcf04bc6ff2a79fb6379340fa74c20c0d762b6e154d891ea6e1aafee37873eca960b5fd33cf752ee0",
       "isActive": true,
       "joinedAt": "2026-12-06T15:19:53.590Z",
-      "lastLoginAt": "2026-12-11T10:09:21.264Z"
+      "lastLoginAt": "2026-12-14T09:13:05.791Z"
     }
   ],
   "adminSessions": [
+    {
+      "id": "sess-52ccf6b5-e6a",
+      "adminId": "usr-admin-0fc5f058",
+      "username": "subpurge_5d8db5",
+      "fullName": "کاربر تست پاکسازی",
+      "role": "editor",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": true,
+      "expiresAt": "2026-12-21T09:13:05.967Z",
+      "lastActiveAt": "2026-12-14T09:13:05.970Z",
+      "createdAt": "2026-12-14T09:13:05.967Z"
+    },
+    {
+      "id": "sess-8bbb78ab-cb8",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-21T09:13:05.791Z",
+      "lastActiveAt": "2026-12-14T09:13:05.973Z",
+      "createdAt": "2026-12-14T09:13:05.791Z"
+    },
     {
       "id": "sess-6913eeb6-a8f",
       "adminId": "usr-admin-1",
@@ -98,6 +125,8 @@
     "brandName": "املاک کاشانه",
     "tagline": "مشاوره تخصصی املاک، مستغلات و سرمایه گذاری امن در تبریز",
     "brandLogoUrl": "",
+    "faviconUrl": "",
+    "publicSiteUrl": "",
     "primaryColor": "#0B1F3A",
     "secondaryColor": "#C59B27",
     "mainPhone": "04133300000",
@@ -1715,7 +1744,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-d3e9c9ff7a44",
@@ -1865,7 +1898,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-6ff009d3fb7e",
@@ -1920,6 +1957,146 @@
           "showLabel": true,
           "prefixText": "",
           "suffixText": "متر مربع",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "land_area",
+          "fieldKey": "land_area",
+          "label": "مساحت زمین",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "متر مربع",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "document_type",
+          "fieldKey": "document_type",
+          "label": "نوع سند",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "has_villa",
+          "fieldKey": "has_villa",
+          "label": "ویلا دارد",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "بله",
+          "booleanFalseText": "خیر",
+          "sourceType": "auto"
+        },
+        {
+          "id": "total_floors",
+          "fieldKey": "total_floors",
+          "label": "تعداد طبقات",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "bedrooms",
+          "fieldKey": "bedrooms",
+          "label": "تعداد خواب",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "خواب",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "bathrooms",
+          "fieldKey": "bathrooms",
+          "label": "تعداد سرویس بهداشتی",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "year_built",
+          "fieldKey": "year_built",
+          "label": "سال ساخت",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "fruit_garden",
+          "fieldKey": "fruit_garden",
+          "label": "باغ میوه",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "plantable_land",
+          "fieldKey": "plantable_land",
+          "label": "زمین خالی مناسب برای کاشت",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
+          "staticValue": "",
+          "dealScope": "all",
+          "booleanTrueText": "دارد",
+          "booleanFalseText": "ندارد",
+          "sourceType": "auto"
+        },
+        {
+          "id": "water_channels_count",
+          "fieldKey": "water_channels_count",
+          "label": "تعداد راه آب",
+          "enabled": true,
+          "showLabel": true,
+          "prefixText": "",
+          "suffixText": "",
           "staticValue": "",
           "dealScope": "all",
           "booleanTrueText": "دارد",
@@ -1987,7 +2164,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-51fd22b82b2c",
@@ -2109,7 +2290,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-f07ff3541f94",
@@ -2259,7 +2444,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-f7f04abd0464",
@@ -2381,7 +2570,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-093329330734",
@@ -2503,7 +2696,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-dec6432f0cd1",
@@ -2681,7 +2878,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-6c9a4ea71d71",
@@ -2845,7 +3046,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     },
     {
       "id": "adtmpl-8a4a38fa1120",
@@ -3023,7 +3228,11 @@
       "createdByLabel": "system",
       "updatedByLabel": "system",
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-11T09:22:25.394Z",
+      "includeMedia": true,
+      "maxImages": 5,
+      "includeVideo": false,
+      "mediaOrder": "primary_first"
     }
   ],
   "adTemplateAuditLogs": [],
@@ -3284,6 +3493,22 @@
   "adminPanelPreferences": {},
   "roleAuditLogs": [
     {
+      "id": "rlog-368c289b-0",
+      "timestamp": "2026-12-14T09:13:05.974Z",
+      "actor": "admin",
+      "action": "حذف حساب مدیر",
+      "target": "subpurge_5d8db5",
+      "details": "حساب مدیر subpurge_5d8db5 حذف شد"
+    },
+    {
+      "id": "rlog-40992df4-2",
+      "timestamp": "2026-12-14T09:13:05.920Z",
+      "actor": "admin",
+      "action": "ایجاد حساب مدیر",
+      "target": "subpurge_5d8db5",
+      "details": "ایجاد حساب با نقش editor"
+    },
+    {
       "id": "rlog-cb40c121-3",
       "timestamp": "2026-12-11T09:23:41.619Z",
       "actor": "admin",
@@ -3354,7 +3579,7 @@
     "autoGenerateSitemap": true,
     "robotsTxt": "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nSitemap: https://kashaneh.ir/sitemap.xml",
     "lastSitemapGeneratedAt": "2026-12-11T09:22:25.317Z",
-    "indexedUrlsCount": 24,
+    "indexedUrlsCount": 5,
     "updatedAt": "2026-12-11T09:22:25.317Z"
   },
   "prefixConfigs": [
@@ -3364,7 +3589,7 @@
       "category": "apartment",
       "title": "آپارتمان",
       "digitsCount": 4,
-      "nextSequence": 1044,
+      "nextSequence": 1045,
       "separator": "-",
       "pattern": "{PREFIX}{SEP}{SEQ}",
       "suffix": "",
@@ -3373,7 +3598,7 @@
       "templateId": "tmpl-sys-standard",
       "isActive": true,
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-11T09:22:25.394Z"
+      "updatedAt": "2026-12-14T09:13:05.809Z"
     },
     {
       "id": "cat-2",
@@ -3560,6 +3785,16 @@
   ],
   "codeHistory": [
     {
+      "id": "ch-646cbdfb",
+      "code": "APT-1044",
+      "prefix": "APT",
+      "sequenceNumber": 1044,
+      "propertyId": "prop-9d495cfa",
+      "propertyTitle": "آپارتمان تست یکپارچگی مرحله ۲۶",
+      "createdAt": "2026-12-14T09:13:05.809Z",
+      "createdBy": "مدیر اصلی کاشانه"
+    },
+    {
       "id": "ch-1",
       "code": "APT-1042",
       "prefix": "APT",
@@ -3585,6 +3820,189 @@
       "propertyTitle": "زمین مسکونی ۳۲۰ متری مناسب ساخت یا مشارکت (نمونه)",
       "createdAt": "2025-11-18T15:20:00Z",
       "createdBy": "اپراتور نمونه"
+    }
+  ],
+  "properties": [],
+  "propertyConfidentials": {},
+  "confidentialAccessLogs": [],
+  "customerRequests": [],
+  "idempotencyRecords": [
+    {
+      "scopeKey": "property_create:usr-admin-1",
+      "idempotencyKey": "stage26-cd9867b503",
+      "requestHash": "f4c4d2882f2b1438ee4472a1f63c578f57addacb52dc56f31d103c9b7fa1f6f1",
+      "statusCode": 201,
+      "responseBody": {
+        "id": "prop-9d495cfa",
+        "code": "APT-1044",
+        "prefix": "APT",
+        "slug": "apt-1044-آپارتمان-تست-یکپارچگی-مرحله-۲۶",
+        "title": "آپارتمان تست یکپارچگی مرحله ۲۶",
+        "dealType": "sale",
+        "category": "apartment",
+        "status": "active",
+        "version": 1,
+        "price": 9800000000,
+        "deposit": 0,
+        "monthlyRent": 0,
+        "pricePerMeter": 67586207,
+        "area": 145,
+        "city": "تبریز",
+        "province": "آذربایجان شرقی",
+        "district": "ولیعصر",
+        "publicLocationLabel": "",
+        "locationSelected": true,
+        "publicLatitude": 38.08,
+        "publicLongitude": 46.29,
+        "coordinates": {
+          "lat": 38.08,
+          "lng": 46.29
+        },
+        "description": "",
+        "features": [],
+        "images": [],
+        "videoUrl": "/uploads/test-video-stage26.mp4",
+        "videoTitle": "تور ویدئویی مرحله ۲۶",
+        "advisor": {
+          "id": "usr-admin-1",
+          "name": "مدیر اصلی کاشانه",
+          "title": "کارشناس رسمی املاک کاشانه",
+          "phone": "04133300000",
+          "email": "info@kashaneh.ir"
+        },
+        "isFeatured": false,
+        "viewsCount": 0,
+        "createdAt": "2026-12-14T09:13:05.811Z",
+        "updatedAt": "2026-12-14T09:13:05.811Z",
+        "assigneeName": "مدیر اصلی کاشانه",
+        "confidential": {
+          "ownerName": "مالک محرمانه تست",
+          "ownerPhone": "09141112233",
+          "exactAddress": "کوچه پنهان پلاک ۹۹",
+          "internalNotes": "",
+          "negotiationHistory": []
+        }
+      },
+      "createdAt": "2026-12-14T09:13:05.811Z"
+    }
+  ],
+  "dataPurgeAuditLogs": [
+    {
+      "id": "dplog-cc9584bf-6",
+      "entityType": "property",
+      "entityId": "prop-9d495cfa",
+      "entityLabel": "APT-1044 - آپارتمان ویرایش شده مرحله ۲۶",
+      "actionType": "permanent_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "پاک سازی رکورد تست مرحله ۲۶",
+      "secondaryConfirmed": true,
+      "confirmationPhrase": "حذف دائمی",
+      "beforeSnapshot": {
+        "id": "prop-9d495cfa",
+        "code": "APT-1044",
+        "title": "آپارتمان ویرایش شده مرحله ۲۶",
+        "category": "apartment"
+      },
+      "afterSnapshot": null,
+      "removedFiles": [],
+      "status": "success",
+      "errorMessage": "",
+      "createdAt": "2026-12-14T09:13:05.865Z"
+    },
+    {
+      "id": "dplog-0993fbd5-4",
+      "entityType": "property",
+      "entityId": "prop-9d495cfa",
+      "entityLabel": "1 مورد انتخابی",
+      "actionType": "permanent_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "حذف دائمی از بخش مدیریت پاک سازی اطلاعات",
+      "secondaryConfirmed": true,
+      "confirmationPhrase": "عبارت اشتباه",
+      "beforeSnapshot": null,
+      "afterSnapshot": null,
+      "removedFiles": [],
+      "status": "blocked",
+      "errorMessage": "تایید ثانویه و عبارت «حذف دائمی» به درستی وارد نشده است.",
+      "createdAt": "2026-12-14T09:13:05.861Z"
+    },
+    {
+      "id": "dplog-97435d21-3",
+      "entityType": "property",
+      "entityId": "prop-9d495cfa",
+      "entityLabel": "APT-1044 - آپارتمان ویرایش شده مرحله ۲۶",
+      "actionType": "soft_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "تست حذف دائمی",
+      "secondaryConfirmed": false,
+      "confirmationPhrase": "",
+      "beforeSnapshot": {
+        "status": "active",
+        "isFeatured": false
+      },
+      "afterSnapshot": {
+        "isDeleted": true,
+        "deletedAt": "2026-12-14T09:13:05.858Z"
+      },
+      "removedFiles": [],
+      "status": "success",
+      "errorMessage": "",
+      "createdAt": "2026-12-14T09:13:05.858Z"
+    },
+    {
+      "id": "dplog-7e6f9366-9",
+      "entityType": "property",
+      "entityId": "prop-9d495cfa",
+      "entityLabel": "APT-1044 - آپارتمان ویرایش شده مرحله ۲۶",
+      "actionType": "restore",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "بازگرداندن از سطل بازیافت",
+      "secondaryConfirmed": false,
+      "confirmationPhrase": "",
+      "beforeSnapshot": {
+        "isDeleted": true
+      },
+      "afterSnapshot": {
+        "isDeleted": false,
+        "status": "active"
+      },
+      "removedFiles": [],
+      "status": "success",
+      "errorMessage": "",
+      "createdAt": "2026-12-14T09:13:05.853Z"
+    },
+    {
+      "id": "dplog-8afdc0a1-6",
+      "entityType": "property",
+      "entityId": "prop-9d495cfa",
+      "entityLabel": "APT-1044 - آپارتمان ویرایش شده مرحله ۲۶",
+      "actionType": "soft_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "تست حذف نرم",
+      "secondaryConfirmed": false,
+      "confirmationPhrase": "",
+      "beforeSnapshot": {
+        "status": "active",
+        "isFeatured": false
+      },
+      "afterSnapshot": {
+        "isDeleted": true,
+        "deletedAt": "2026-12-14T09:13:05.843Z"
+      },
+      "removedFiles": [],
+      "status": "success",
+      "errorMessage": "",
+      "createdAt": "2026-12-14T09:13:05.843Z"
     }
   ]
 }

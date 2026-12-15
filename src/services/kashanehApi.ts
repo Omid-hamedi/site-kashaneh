@@ -3,13 +3,10 @@ import {
   INITIAL_ADMIN_SESSIONS,
   INITIAL_ANDROID_APP_CONFIG,
   INITIAL_CODE_HISTORY,
-  INITIAL_CONFIDENTIAL_LOGS,
-  INITIAL_CUSTOMER_REQUESTS,
   INITIAL_HOMEPAGE_CONFIG,
   INITIAL_LOCATIONS,
   INITIAL_LOGS,
   INITIAL_PREFIX_CONFIGS,
-  INITIAL_PROPERTIES,
   INITIAL_PUBLICATION_HISTORY,
   INITIAL_SEO,
   INITIAL_SITE_SETTINGS,
@@ -22,6 +19,7 @@ import {
   drfFetch,
   getApiBaseUrl,
   getStoredAccessToken,
+  getStoredUserScope,
   isRemoteBackendConfigured,
   sameOriginFetch,
   uploadFormDataWithProgress,
@@ -34,15 +32,20 @@ import {
   prefixFromCategory,
 } from '../lib/formatters';
 import { dateToJalali, formatJalaliMonthYear, parseAnyDate } from '../lib/jalali';
+import { setCentralPublicSiteUrl, syncDocumentFavicon } from '../lib/utils';
 import type {
   AboutContactConfig,
   AboutServiceCard,
+  AdPolishResult,
+  AdPreviewMediaItem,
   AdTemplate,
   AdTemplateAuditLogItem,
   AdTemplateDealScope,
   AdTemplateDealType,
   AdTemplateFieldCatalogItem,
   AdTemplateFieldConfig,
+  AdTemplateMediaOrder,
+  AdTemplateMediaPolicy,
   AdTemplatePreviewResult,
   AdTemplateWritePayload,
   AdminCrudAction,
@@ -70,6 +73,9 @@ import type {
   BotPreviewResult,
   CategoryInfo,
   ChatbotAdDraft,
+  ChatbotAdEmojiLevel,
+  ChatbotAdParagraphStyle,
+  ChatbotAdToneStyle,
   ChatbotAdminSettings,
   ChatbotAdminUpdatePayload,
   ChatbotConnectionStatus,
@@ -89,6 +95,16 @@ import type {
   CustomAdminRole,
   CustomerAdRequest,
   CustomerRequestStatus,
+  DataPurgeAuditLogEntry,
+  DataPurgeCandidate,
+  DataPurgeDependencyResult,
+  DataPurgeEntityType,
+  DataPurgePermanentDeleteResult,
+  DataPurgeRecycleBinItem,
+  DataPurgeRestoreResult,
+  DataPurgeSoftDeleteResult,
+  DataPurgeSummary,
+  DataPurgeTargetInput,
   DealType,
   ExternalConnectionEvent,
   ExternalConnectionsOverview,
@@ -123,6 +139,11 @@ import type {
   SeoSettings,
   SeoSuggestionResult,
   SiteSettings,
+  SmsIrEnvironment,
+  SmsIrMessageLog,
+  SmsIrSettings,
+  SmsIrSettingsUpdatePayload,
+  SmsIrTemplate,
   SocialChannelConfig,
   SystemLog,
   TelegramProxyConfig,
@@ -140,12 +161,18 @@ import type {
   UserLoginEvent,
   UserLoginEventSummary,
   UserRole,
+  OtpPurpose,
+  OtpRequestResult,
+  ManagedFaqItem,
+  LegalDocType,
+  LegalContentSection,
+  PublicSiteContentPayload,
+  FaqWritePayload,
+  LegalContentWritePayload,
 } from '../types/kashaneh';
 import { ADMIN_ACTION_KEYS, ADMIN_PERMISSION_KEYS } from '../types/kashaneh';
 
 const STORAGE_KEYS = {
-  properties: 'kashaneh_properties_v3',
-  adminExactLocations: 'kashaneh_admin_exact_locations_v1',
   users: 'kashaneh_users_v3',
   media: 'kashaneh_media_v3',
   seo: 'kashaneh_seo_v3',
@@ -158,14 +185,19 @@ const STORAGE_KEYS = {
   homepage: 'kashaneh_homepage_v3',
   social: 'kashaneh_social_v3',
   pubHistory: 'kashaneh_pub_history_v3',
-  confidentialLogs: 'kashaneh_confidential_logs_v3',
-  customerRequests: 'kashaneh_customer_requests_v3',
   adminSessions: 'kashaneh_admin_sessions_v3',
   androidApp: 'kashaneh_android_app_v1',
   chatbotSettings: 'kashaneh_chatbot_settings_v1',
   chatbotConversations: 'kashaneh_chatbot_conversations_v1',
   chatbotLogs: 'kashaneh_chatbot_logs_v1',
 };
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function coarsenPublicCoord(value: number): number {
   return Number(value.toFixed(2));
@@ -220,14 +252,6 @@ function getDefaultPasswords(): Record<string, string> {
     '09140000002': 'Editor@1404',
     '09140000099': 'User@1404',
   });
-}
-
-function effectivePropertyPrice(p: Property): number {
-  if (p.dealType === 'sale' || p.dealType === 'presale' || p.dealType === 'partnership') {
-    return p.price;
-  }
-  if (p.dealType === 'mortgage') return p.deposit;
-  return p.deposit + p.monthlyRent * 33;
 }
 
 const DEFAULT_OFFICE_ADVISOR = {
@@ -288,6 +312,15 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
       ? Boolean(raw.locationSelected) && hasPubCoords
       : hasPubCoords;
 
+  const findDynamicBool = (key: string): boolean | undefined => {
+    const v = findDynamicVal(key);
+    return typeof v === 'boolean' ? v : undefined;
+  };
+  const findDynamicNum = (key: string): number | undefined => {
+    const v = findDynamicVal(key);
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  };
+
   return {
     id: String(raw.id ?? ''),
     code: String(raw.code ?? ''),
@@ -297,6 +330,23 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
     dealType: String(raw.deal_type ?? raw.dealType ?? 'sale') as Property['dealType'],
     category: categorySlug,
     status: String(raw.status ?? 'active') as Property['status'],
+    version:
+      typeof raw.version === 'number' && Number.isFinite(raw.version)
+        ? raw.version
+        : typeof raw.version === 'string' && Number.isFinite(Number(raw.version))
+        ? Number(raw.version)
+        : undefined,
+    deletionCountdownDays:
+      typeof raw.deletionCountdownDays === 'number'
+        ? raw.deletionCountdownDays
+        : typeof raw.deletion_countdown_days === 'number'
+        ? raw.deletion_countdown_days
+        : undefined,
+    deletionDeadlineAt: raw.deletionDeadlineAt
+      ? String(raw.deletionDeadlineAt)
+      : raw.deletion_deadline_at
+      ? String(raw.deletion_deadline_at)
+      : undefined,
     price: Number(pricing.price ?? raw.price ?? 0) || 0,
     deposit: Number(pricing.deposit ?? raw.deposit ?? 0) || 0,
     monthlyRent: Number(pricing.monthly_rent ?? raw.monthlyRent ?? 0) || 0,
@@ -311,25 +361,77 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
     bedrooms:
       typeof raw.bedrooms === 'number'
         ? raw.bedrooms
-        : typeof findDynamicVal('bedrooms') === 'number'
-        ? (findDynamicVal('bedrooms') as number)
-        : undefined,
+        : findDynamicNum('bedrooms'),
+    bathrooms:
+      typeof raw.bathrooms === 'number'
+        ? raw.bathrooms
+        : findDynamicNum('bathrooms'),
     floor:
       typeof raw.floor === 'number'
         ? raw.floor
-        : typeof findDynamicVal('floor') === 'number'
-        ? (findDynamicVal('floor') as number)
-        : undefined,
+        : findDynamicNum('floor'),
+    totalFloors:
+      typeof raw.totalFloors === 'number'
+        ? raw.totalFloors
+        : typeof raw.total_floors === 'number'
+        ? raw.total_floors
+        : findDynamicNum('total_floors'),
     yearBuilt:
       typeof raw.yearBuilt === 'number'
         ? raw.yearBuilt
-        : typeof findDynamicVal('year_built') === 'number'
-        ? (findDynamicVal('year_built') as number)
-        : undefined,
+        : typeof raw.year_built === 'number'
+        ? raw.year_built
+        : findDynamicNum('year_built'),
+    direction:
+      typeof raw.direction === 'string'
+        ? raw.direction
+        : findDynamicDisplay('direction'),
     documentType:
       typeof raw.documentType === 'string'
         ? raw.documentType
+        : typeof raw.document_type === 'string'
+        ? raw.document_type
         : findDynamicDisplay('document_type'),
+    habitable:
+      typeof raw.habitable === 'boolean' ? raw.habitable : findDynamicBool('habitable'),
+    carAccessibleAlley:
+      typeof raw.carAccessibleAlley === 'boolean'
+        ? raw.carAccessibleAlley
+        : typeof raw.car_accessible_alley === 'boolean'
+        ? raw.car_accessible_alley
+        : findDynamicBool('car_accessible_alley'),
+    hasVilla:
+      typeof raw.hasVilla === 'boolean'
+        ? raw.hasVilla
+        : typeof raw.has_villa === 'boolean'
+        ? raw.has_villa
+        : findDynamicBool('has_villa'),
+    fruitGarden:
+      typeof raw.fruitGarden === 'boolean'
+        ? raw.fruitGarden
+        : typeof raw.fruit_garden === 'boolean'
+        ? raw.fruit_garden
+        : findDynamicBool('fruit_garden'),
+    plantableLand:
+      typeof raw.plantableLand === 'boolean'
+        ? raw.plantableLand
+        : typeof raw.plantable_land === 'boolean'
+        ? raw.plantable_land
+        : findDynamicBool('plantable_land'),
+    waterChannelsCount:
+      typeof raw.waterChannelsCount === 'number'
+        ? raw.waterChannelsCount
+        : typeof raw.water_channels_count === 'number'
+        ? raw.water_channels_count
+        : findDynamicNum('water_channels_count'),
+    utilities: Array.isArray(raw.utilities)
+      ? (raw.utilities as unknown[]).map((u) => String(u)).filter(Boolean)
+      : typeof raw.utilities === 'string'
+      ? raw.utilities.split(/[,،]/).map((u) => u.trim()).filter(Boolean)
+      : undefined,
+    equipment: Array.isArray(raw.equipment)
+      ? (raw.equipment as unknown[]).map((eq) => String(eq)).filter(Boolean)
+      : undefined,
     city: String(raw.city ?? 'تبریز'),
     province: String(raw.province ?? 'آذربایجان شرقی'),
     district: String(raw.district ?? ''),
@@ -359,12 +461,24 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
         order: typeof m.order === 'number' ? m.order : typeof m.sort_order === 'number' ? m.sort_order : idx,
       };
     }),
+    videoUrl:
+      typeof (raw.video_url ?? raw.videoUrl) === 'string' && String(raw.video_url ?? raw.videoUrl).trim()
+        ? String(raw.video_url ?? raw.videoUrl).trim()
+        : undefined,
+    videoTitle:
+      typeof (raw.video_title ?? raw.videoTitle) === 'string' && String(raw.video_title ?? raw.videoTitle).trim()
+        ? String(raw.video_title ?? raw.videoTitle).trim()
+        : undefined,
     advisor: (raw.advisor as Property['advisor']) ?? DEFAULT_OFFICE_ADVISOR,
-    assigneeName: raw.assignee_username ? String(raw.assignee_username) : undefined,
+    assigneeName: raw.assigneeName
+      ? String(raw.assigneeName)
+      : raw.assignee_username
+      ? String(raw.assignee_username)
+      : undefined,
     confidential: (raw.confidential as Property['confidential']) ?? EMPTY_CONFIDENTIAL,
     isFeatured: Boolean(raw.is_featured ?? raw.isFeatured),
     viewsCount: Number(raw.views_count ?? raw.viewsCount ?? 0) || 0,
-    expiresAt: raw.expires_at ? String(raw.expires_at) : undefined,
+    expiresAt: raw.expires_at ? String(raw.expires_at) : raw.expiresAt ? String(raw.expiresAt) : undefined,
     seoTitle: raw.seo_title ? String(raw.seo_title) : raw.seoTitle ? String(raw.seoTitle) : undefined,
     seoDescription: raw.seo_description
       ? String(raw.seo_description)
@@ -418,10 +532,47 @@ function normalizeAdTemplateField(raw: Record<string, unknown>, idx: number): Ad
   };
 }
 
+function normalizeAdTemplateMediaOrder(rawValue: unknown): AdTemplateMediaOrder {
+  const s = String(rawValue ?? 'primary_first').trim();
+  if (s === 'gallery_order' || s === 'videos_first') return s;
+  return 'primary_first';
+}
+
+function normalizeAdPreviewMediaItems(rawList: unknown): AdPreviewMediaItem[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.map((entry, idx) => {
+    const item = (entry || {}) as Record<string, unknown>;
+    const url = String(item.url ?? '');
+    return {
+      id: String(item.id ?? `media-${idx}`),
+      title: String(item.title ?? ''),
+      mediaType: String(item.media_type ?? item.mediaType ?? 'image') === 'video' ? 'video' : 'image',
+      isPrimary: Boolean(item.is_primary ?? item.isPrimary),
+      sortOrder: Number(item.sort_order ?? item.sortOrder ?? idx) || 0,
+      url,
+      thumbnailUrl: String(item.thumbnail_url ?? item.thumbnailUrl ?? url),
+      altText: String(item.alt_text ?? item.altText ?? ''),
+    };
+  });
+}
+
+function normalizeAdTemplateMediaPolicy(rawObj: unknown): AdTemplateMediaPolicy | undefined {
+  if (!rawObj || typeof rawObj !== 'object') return undefined;
+  const raw = rawObj as Record<string, unknown>;
+  return {
+    includeMedia: raw.include_media !== undefined ? Boolean(raw.include_media) : Boolean(raw.includeMedia ?? true),
+    maxImages: Math.max(0, Math.min(10, Number(raw.max_images ?? raw.maxImages ?? 5) || 0)),
+    includeVideo: Boolean(raw.include_video ?? raw.includeVideo),
+    mediaOrder: normalizeAdTemplateMediaOrder(raw.media_order ?? raw.mediaOrder),
+  };
+}
+
 function normalizeAdTemplate(raw: Record<string, unknown>): AdTemplate {
   const rawFields = Array.isArray(raw.fields_config ?? raw.fieldsConfig)
     ? ((raw.fields_config ?? raw.fieldsConfig) as Array<Record<string, unknown>>)
     : [];
+  const rawIncludeMedia = raw.include_media ?? raw.includeMedia;
+  const rawMaxImages = raw.max_images ?? raw.maxImages;
   return {
     id: String(raw.id ?? ''),
     key: String(raw.key ?? ''),
@@ -438,6 +589,13 @@ function normalizeAdTemplate(raw: Record<string, unknown>): AdTemplate {
     includeContactInfo: Boolean(raw.include_contact_info ?? raw.includeContactInfo ?? true),
     includeSocialLinks: Boolean(raw.include_social_links ?? raw.includeSocialLinks ?? true),
     includeSiteUrl: Boolean(raw.include_site_url ?? raw.includeSiteUrl ?? true),
+    includeMedia: rawIncludeMedia !== undefined ? Boolean(rawIncludeMedia) : true,
+    maxImages:
+      rawMaxImages !== undefined && rawMaxImages !== null
+        ? Math.max(0, Math.min(10, Number(rawMaxImages) || 0))
+        : 5,
+    includeVideo: Boolean(raw.include_video ?? raw.includeVideo),
+    mediaOrder: normalizeAdTemplateMediaOrder(raw.media_order ?? raw.mediaOrder),
     fieldsConfig: rawFields.map(normalizeAdTemplateField),
     sortOrder: Number(raw.sort_order ?? raw.sortOrder ?? 100) || 100,
     createdByLabel: String(raw.created_by_label ?? raw.createdByLabel ?? 'system'),
@@ -462,6 +620,10 @@ function toAdTemplateSnakePayload(payload: Partial<AdTemplateWritePayload>): Rec
   if (payload.includeContactInfo !== undefined) out.include_contact_info = payload.includeContactInfo;
   if (payload.includeSocialLinks !== undefined) out.include_social_links = payload.includeSocialLinks;
   if (payload.includeSiteUrl !== undefined) out.include_site_url = payload.includeSiteUrl;
+  if (payload.includeMedia !== undefined) out.include_media = payload.includeMedia;
+  if (payload.maxImages !== undefined) out.max_images = payload.maxImages;
+  if (payload.includeVideo !== undefined) out.include_video = payload.includeVideo;
+  if (payload.mediaOrder !== undefined) out.media_order = payload.mediaOrder;
   if (payload.sortOrder !== undefined) out.sort_order = payload.sortOrder;
   if (payload.fieldsConfig !== undefined) {
     out.fields_config = payload.fieldsConfig.map((f) => ({
@@ -663,450 +825,183 @@ function buildPropertyQueryParams(filters: PropertyFilters): URLSearchParams {
 export const kashanehApi = {
   // ---------------- PUBLIC PROPERTIES ----------------
   async listFeaturedProperties(filters: PropertyFilters = {}): Promise<PaginatedResponse<Property>> {
-    if (isRemoteBackendConfigured()) {
-      const params = buildPropertyQueryParams({ ...filters, onlySpecial: undefined });
-      const query = params.toString();
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/properties/featured/${query ? `?${query}` : ''}`
-      );
-      const normalized = normalizeRemotePaginatedProperties(raw);
-      return {
-        ...normalized,
-        results: normalized.results.filter((p) => p.isFeatured),
-      };
-    }
-
-    return this.listProperties({
-      ...filters,
-      onlySpecial: true,
-      includeAllStatuses: false,
-    });
+    const params = buildPropertyQueryParams({ ...filters, onlySpecial: undefined });
+    const query = params.toString();
+    const endpoint = `/api/v1/properties/featured/${query ? `?${query}` : ''}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const normalized = normalizeRemotePaginatedProperties(raw);
+    return {
+      ...normalized,
+      results: normalized.results.filter((p) => p.isFeatured),
+    };
   },
 
   async listProperties(filters: PropertyFilters = {}): Promise<PaginatedResponse<Property>> {
-    if (isRemoteBackendConfigured()) {
-      if (filters.includeAllStatuses) {
-        const params = new URLSearchParams();
-        if (filters.q) params.set('search', filters.q);
-        if (filters.category && filters.category !== 'all') params.set('category', filters.category);
-        const query = params.toString();
-        const rawList = await drfFetch<Array<Record<string, unknown>>>(
-          `/api/v1/admin/properties/${query ? `?${query}` : ''}`
-        );
-        let mapped = rawList.map(normalizeRemoteProperty);
-        if (filters.dealType && filters.dealType !== 'all') {
-          mapped = mapped.filter((p) => p.dealType === filters.dealType);
-        }
-        if (filters.onlySpecial === true) mapped = mapped.filter((p) => p.isFeatured);
-        else if (filters.onlySpecial === false) mapped = mapped.filter((p) => !p.isFeatured);
-        const page = Math.max(1, filters.page ?? 1);
-        const pageSize = Math.max(1, filters.pageSize ?? 50);
-        const count = mapped.length;
-        const totalPages = Math.max(1, Math.ceil(count / pageSize));
-        const safePage = Math.min(page, totalPages);
-        const start = (safePage - 1) * pageSize;
-        return {
-          results: mapped.slice(start, start + pageSize),
-          count,
-          page: safePage,
-          pageSize,
-          totalPages,
-        };
-      }
-      if (filters.onlySpecial === true) {
-        return this.listFeaturedProperties(filters);
-      }
-      const params = buildPropertyQueryParams(filters);
-      const query = params.toString();
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/properties/${query ? `?${query}` : ''}`
-      );
-      return normalizeRemotePaginatedProperties(raw);
-    }
+    const fetchJson = <T,>(url: string) =>
+      isRemoteBackendConfigured() ? drfFetch<T>(url) : sameOriginFetch<T>(url);
 
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    let filtered = filters.includeAllStatuses
-      ? [...all]
-      : all.filter((item) => item.status === 'active');
+    if (filters.includeAllStatuses) {
+      const params = new URLSearchParams();
+      if (filters.q) params.set('search', filters.q);
+      if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+      if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+      const query = params.toString();
+      const rawResp = await fetchJson<Array<Record<string, unknown>> | { results?: Array<Record<string, unknown>> }>(
+        `/api/v1/admin/properties/${query ? `?${query}` : ''}`
+      );
+      const rawList = Array.isArray(rawResp)
+        ? rawResp
+        : Array.isArray(rawResp?.results)
+        ? rawResp.results
+        : [];
+      let mapped = rawList.map(normalizeRemoteProperty);
+      if (filters.dealType && filters.dealType !== 'all') {
+        mapped = mapped.filter((p) => p.dealType === filters.dealType);
+      }
+      if (filters.onlySpecial === true) mapped = mapped.filter((p) => p.isFeatured);
+      else if (filters.onlySpecial === false) mapped = mapped.filter((p) => !p.isFeatured);
+      if (filters.onlyWithPhotos) mapped = mapped.filter((p) => p.images.length > 0);
+      const page = Math.max(1, filters.page ?? 1);
+      const pageSize = Math.max(1, filters.pageSize ?? 50);
+      const count = mapped.length;
+      const totalPages = Math.max(1, Math.ceil(count / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const start = (safePage - 1) * pageSize;
+      return {
+        results: mapped.slice(start, start + pageSize),
+        count,
+        page: safePage,
+        pageSize,
+        totalPages,
+      };
+    }
 
     if (filters.onlySpecial === true) {
-      filtered = filtered.filter((p) => p.isFeatured === true);
-    } else if (filters.onlySpecial === false) {
-      filtered = filtered.filter((p) => !p.isFeatured);
+      return this.listFeaturedProperties(filters);
     }
 
-    if (filters.onlyWithPhotos) {
-      filtered = filtered.filter((p) => p.images && p.images.length > 0);
-    }
-
-    if (filters.q?.trim()) {
-      const needle = filters.q.trim().toLowerCase();
-      filtered = filtered.filter(
-        (p) =>
-          p.title.toLowerCase().includes(needle) ||
-          p.district.toLowerCase().includes(needle) ||
-          p.city.toLowerCase().includes(needle) ||
-          p.code.toLowerCase().includes(needle) ||
-          p.description.toLowerCase().includes(needle)
-      );
-    }
-
-    if (filters.code?.trim()) {
-      const c = filters.code.trim().toLowerCase();
-      filtered = filtered.filter((p) => p.code.toLowerCase().includes(c));
-    }
-
-    if (filters.dealType && filters.dealType !== 'all') {
-      filtered = filtered.filter((p) => p.dealType === filters.dealType);
-    }
-    if (filters.category && filters.category !== 'all') {
-      filtered = filtered.filter((p) => p.category === filters.category);
-    }
-    if (filters.province?.trim()) {
-      filtered = filtered.filter((p) => (p.province ?? 'آذربایجان شرقی').includes(filters.province!.trim()));
-    }
-    if (filters.city?.trim() && filters.city !== 'all') {
-      filtered = filtered.filter((p) => p.city === filters.city);
-    }
-    if (filters.district?.trim() && filters.district !== 'all') {
-      filtered = filtered.filter((p) => p.district.includes(filters.district!.trim()));
-    }
-
-    if (typeof filters.minPrice === 'number' && filters.minPrice > 0) {
-      filtered = filtered.filter((p) => effectivePropertyPrice(p) >= filters.minPrice!);
-    }
-    if (typeof filters.maxPrice === 'number' && filters.maxPrice > 0) {
-      filtered = filtered.filter((p) => effectivePropertyPrice(p) <= filters.maxPrice!);
-    }
-    if (typeof filters.minDeposit === 'number' && filters.minDeposit > 0) {
-      filtered = filtered.filter((p) => p.deposit >= filters.minDeposit!);
-    }
-    if (typeof filters.maxDeposit === 'number' && filters.maxDeposit > 0) {
-      filtered = filtered.filter((p) => p.deposit <= filters.maxDeposit!);
-    }
-    if (typeof filters.minRent === 'number' && filters.minRent > 0) {
-      filtered = filtered.filter((p) => p.monthlyRent >= filters.minRent!);
-    }
-    if (typeof filters.maxRent === 'number' && filters.maxRent > 0) {
-      filtered = filtered.filter((p) => p.monthlyRent <= filters.maxRent!);
-    }
-
-    if (typeof filters.minArea === 'number' && filters.minArea > 0) {
-      filtered = filtered.filter((p) => (p.area ?? p.landArea ?? 0) >= filters.minArea!);
-    }
-    if (typeof filters.maxArea === 'number' && filters.maxArea > 0) {
-      filtered = filtered.filter((p) => (p.area ?? p.landArea ?? 0) <= filters.maxArea!);
-    }
-    if (typeof filters.bedrooms === 'number' && filters.bedrooms > 0) {
-      filtered = filtered.filter((p) => (p.bedrooms ?? 0) >= filters.bedrooms!);
-    }
-    if (typeof filters.minYear === 'number' && filters.minYear > 0) {
-      filtered = filtered.filter((p) => !p.yearBuilt || p.yearBuilt >= filters.minYear!);
-    }
-    if (typeof filters.maxYear === 'number' && filters.maxYear > 0) {
-      filtered = filtered.filter((p) => !p.yearBuilt || p.yearBuilt <= filters.maxYear!);
-    }
-    if (filters.documentType?.trim()) {
-      filtered = filtered.filter((p) => (p.documentType ?? '').includes(filters.documentType!.trim()));
-    }
-    if (filters.floor?.trim()) {
-      const fNum = Number(filters.floor);
-      if (Number.isFinite(fNum)) {
-        filtered = filtered.filter((p) => p.floor === fNum);
-      }
-    }
-    if (filters.habitableOnly) {
-      filtered = filtered.filter((p) => p.habitable === true);
-    }
-    if (filters.carAccessibleAlleyOnly) {
-      filtered = filtered.filter((p) => p.carAccessibleAlley === true);
-    }
-    if (filters.facilities && filters.facilities.length > 0) {
-      filtered = filtered.filter((p) =>
-        filters.facilities!.every((fac) => p.features.some((f) => f.includes(fac)))
-      );
-    }
-
-    switch (filters.sort) {
-      case 'price_asc':
-        filtered.sort((a, b) => effectivePropertyPrice(a) - effectivePropertyPrice(b));
-        break;
-      case 'price_desc':
-        filtered.sort((a, b) => effectivePropertyPrice(b) - effectivePropertyPrice(a));
-        break;
-      case 'newest':
-      default:
-        filtered.sort(
-          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-        break;
-    }
-
-    const page = Math.max(1, filters.page ?? 1);
-    const pageSize = Math.max(1, filters.pageSize ?? 9);
-    const count = filtered.length;
-    const totalPages = Math.max(1, Math.ceil(count / pageSize));
-    const safePage = Math.min(page, totalPages);
-    const start = (safePage - 1) * pageSize;
-
-    return {
-      results: filtered.slice(start, start + pageSize),
-      count,
-      page: safePage,
-      pageSize,
-      totalPages,
-    };
+    const params = buildPropertyQueryParams(filters);
+    const query = params.toString();
+    const raw = await fetchJson<Record<string, unknown>>(
+      `/api/v1/properties/${query ? `?${query}` : ''}`
+    );
+    return normalizeRemotePaginatedProperties(raw);
   },
 
   async getAvailableLocationsMetadata(): Promise<{
     cities: string[];
     districtsByCity: Record<string, string[]>;
   }> {
-    if (isRemoteBackendConfigured()) {
-      const raw = await drfFetch<{
-        cities?: Array<{ name?: string } | string>;
-        districts_by_city?: Record<string, string[]>;
-        districts?: Array<{ name?: string; city_slug?: string; city?: string }>;
-      }>('/api/v1/locations/available/');
-      const cities = (raw.cities ?? [])
-        .map((c) => (typeof c === 'string' ? c : String(c.name ?? '')))
-        .filter(Boolean);
-      if (raw.districts_by_city && typeof raw.districts_by_city === 'object') {
-        return { cities, districtsByCity: raw.districts_by_city };
-      }
-      const districtsByCity: Record<string, string[]> = {};
-      for (const d of raw.districts ?? []) {
-        const cityName = d.city ? String(d.city) : cities[0] || 'تبریز';
-        const dName = d.name ? String(d.name) : '';
-        if (!dName) continue;
-        if (!districtsByCity[cityName]) districtsByCity[cityName] = [];
-        if (!districtsByCity[cityName].includes(dName)) {
-          districtsByCity[cityName].push(dName);
-        }
-      }
-      return { cities, districtsByCity };
+    const endpoint = '/api/v1/locations/available/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{
+          cities?: Array<{ name?: string } | string>;
+          districts_by_city?: Record<string, string[]>;
+          districtsByCity?: Record<string, string[]>;
+          districts?: Array<{ name?: string; city_slug?: string; city?: string }>;
+        }>(endpoint)
+      : await sameOriginFetch<{
+          cities?: Array<{ name?: string } | string>;
+          districts_by_city?: Record<string, string[]>;
+          districtsByCity?: Record<string, string[]>;
+          districts?: Array<{ name?: string; city_slug?: string; city?: string }>;
+        }>(endpoint);
+    const cities = (raw.cities ?? [])
+      .map((c) => (typeof c === 'string' ? c : String(c.name ?? '')))
+      .filter(Boolean);
+    const dict = raw.districtsByCity ?? raw.districts_by_city;
+    if (dict && typeof dict === 'object') {
+      return { cities, districtsByCity: dict };
     }
-
-    const active = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES).filter(
-      (p) => p.status === 'active'
-    );
-    const cities = Array.from(new Set(active.map((p) => p.city).filter(Boolean)));
     const districtsByCity: Record<string, string[]> = {};
-    for (const p of active) {
-      if (!districtsByCity[p.city]) districtsByCity[p.city] = [];
-      if (p.district && !districtsByCity[p.city].includes(p.district)) {
-        districtsByCity[p.city].push(p.district);
+    for (const d of raw.districts ?? []) {
+      const cityName = d.city ? String(d.city) : cities[0] || 'تبریز';
+      const dName = d.name ? String(d.name) : '';
+      if (!dName) continue;
+      if (!districtsByCity[cityName]) districtsByCity[cityName] = [];
+      if (!districtsByCity[cityName].includes(dName)) {
+        districtsByCity[cityName].push(dName);
       }
     }
     return { cities, districtsByCity };
   },
 
   async getPropertyById(idOrSlug: string): Promise<Property> {
-    if (isRemoteBackendConfigured()) {
-      const isUuid =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
-      try {
-        const raw = await drfFetch<Record<string, unknown>>(
-          `/api/v1/properties/${encodeURIComponent(idOrSlug)}/`
+    const fetchJson = <T,>(url: string) =>
+      isRemoteBackendConfigured() ? drfFetch<T>(url) : sameOriginFetch<T>(url);
+    try {
+      const raw = await fetchJson<Record<string, unknown>>(
+        `/api/v1/properties/${encodeURIComponent(idOrSlug)}/`
+      );
+      return normalizeRemoteProperty(raw);
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 404 && getStoredAccessToken()) {
+        const rawAdmin = await fetchJson<Record<string, unknown>>(
+          `/api/v1/admin/properties/${encodeURIComponent(idOrSlug)}/`
         );
-        return normalizeRemoteProperty(raw);
-      } catch (err) {
-        if (err instanceof ApiRequestError && err.status === 404 && isUuid && getStoredAccessToken()) {
-          const rawAdmin = await drfFetch<Record<string, unknown>>(
-            `/api/v1/admin/properties/${encodeURIComponent(idOrSlug)}/`
-          );
-          return normalizeRemoteProperty(rawAdmin);
-        }
-        throw err;
+        return normalizeRemoteProperty(rawAdmin);
       }
+      throw err;
     }
-
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const found = all.find(
-      (p) => p.id === idOrSlug || p.slug === idOrSlug || p.code.toLowerCase() === idOrSlug.toLowerCase()
-    );
-    if (!found) {
-      throw new ApiRequestError('ملک مورد نظر یافت نشد یا حذف شده است.', 404);
-    }
-    return found;
   },
 
   async getPublicPropertyLocation(idOrSlug: string): Promise<PropertyLocationPublic> {
-    if (isRemoteBackendConfigured()) {
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/properties/${encodeURIComponent(idOrSlug)}/location/`
-      );
-      const selected = Boolean(raw.location_selected ?? raw.locationSelected);
-      const pubLat = raw.public_latitude ?? raw.publicLatitude;
-      const pubLng = raw.public_longitude ?? raw.publicLongitude;
-      const hasValid =
-        selected &&
-        typeof pubLat === 'number' &&
-        Number.isFinite(pubLat) &&
-        typeof pubLng === 'number' &&
-        Number.isFinite(pubLng);
+    const endpoint = `/api/v1/properties/${encodeURIComponent(idOrSlug)}/location/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    if (raw.explicitlyCleared === true) {
       return {
         propertyId: String(raw.property_id ?? raw.propertyId ?? idOrSlug),
-        locationSelected: hasValid,
-        publicLatitude: hasValid ? Number(pubLat.toFixed(2)) : null,
-        publicLongitude: hasValid ? Number(pubLng.toFixed(2)) : null,
+        locationSelected: false,
+        publicLatitude: null,
+        publicLongitude: null,
         isApproximate: true,
       };
     }
-
-    try {
-      const raw = await sameOriginFetch<Record<string, unknown>>(
-        `/api/v1/properties/${encodeURIComponent(idOrSlug)}/location/`
-      );
-      if (raw.explicitlyCleared === true) {
-        return {
-          propertyId: String(raw.propertyId ?? raw.property_id ?? idOrSlug),
-          locationSelected: false,
-          publicLatitude: null,
-          publicLongitude: null,
-          isApproximate: true,
-        };
-      }
-      const selected = Boolean(raw.locationSelected ?? raw.location_selected);
-      const pubLat = raw.publicLatitude ?? raw.public_latitude;
-      const pubLng = raw.publicLongitude ?? raw.public_longitude;
-      if (
-        selected &&
-        typeof pubLat === 'number' &&
-        Number.isFinite(pubLat) &&
-        typeof pubLng === 'number' &&
-        Number.isFinite(pubLng)
-      ) {
-        return {
-          propertyId: String(raw.propertyId ?? raw.property_id ?? idOrSlug),
-          locationSelected: true,
-          publicLatitude: coarsenPublicCoord(pubLat),
-          publicLongitude: coarsenPublicCoord(pubLng),
-          isApproximate: true,
-        };
-      }
-    } catch {
-      // Fallback below checks public-safe approximate cache in localStorage
-    }
-
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const found = all.find(
-      (p) =>
-        p.id === idOrSlug ||
-        p.slug === idOrSlug ||
-        p.code.toLowerCase() === idOrSlug.toLowerCase()
-    );
-    const fallbackLat = found?.publicLatitude ?? found?.coordinates?.lat ?? null;
-    const fallbackLng = found?.publicLongitude ?? found?.coordinates?.lng ?? null;
-    const hasCoords =
-      found?.locationSelected !== false &&
-      typeof fallbackLat === 'number' &&
-      Number.isFinite(fallbackLat) &&
-      typeof fallbackLng === 'number' &&
-      Number.isFinite(fallbackLng);
-
+    const selected = Boolean(raw.location_selected ?? raw.locationSelected);
+    const pubLat = raw.public_latitude ?? raw.publicLatitude;
+    const pubLng = raw.public_longitude ?? raw.publicLongitude;
+    const hasValid =
+      selected &&
+      typeof pubLat === 'number' &&
+      Number.isFinite(pubLat) &&
+      typeof pubLng === 'number' &&
+      Number.isFinite(pubLng);
     return {
-      propertyId: found?.id ?? idOrSlug,
-      locationSelected: hasCoords,
-      publicLatitude: hasCoords ? coarsenPublicCoord(fallbackLat!) : null,
-      publicLongitude: hasCoords ? coarsenPublicCoord(fallbackLng!) : null,
+      propertyId: String(raw.property_id ?? raw.propertyId ?? idOrSlug),
+      locationSelected: hasValid,
+      publicLatitude: hasValid ? coarsenPublicCoord(pubLat) : null,
+      publicLongitude: hasValid ? coarsenPublicCoord(pubLng) : null,
       isApproximate: true,
     };
   },
 
   async getAdminPropertyLocation(propertyId: string): Promise<PropertyLocationAdmin> {
-    if (isRemoteBackendConfigured()) {
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`
-      );
-      const lat = raw.latitude;
-      const lng = raw.longitude;
-      const pubLat = raw.public_latitude ?? raw.publicLatitude;
-      const pubLng = raw.public_longitude ?? raw.publicLongitude;
-      const hasExact =
-        Boolean(raw.location_selected ?? raw.locationSelected) &&
-        typeof lat === 'number' &&
-        Number.isFinite(lat) &&
-        typeof lng === 'number' &&
-        Number.isFinite(lng);
-      return {
-        propertyId: String(raw.property_id ?? raw.propertyId ?? propertyId),
-        locationSelected: hasExact,
-        latitude: hasExact ? lat : null,
-        longitude: hasExact ? lng : null,
-        publicLatitude: typeof pubLat === 'number' ? pubLat : null,
-        publicLongitude: typeof pubLng === 'number' ? pubLng : null,
-        updatedAt: raw.updated_at ? String(raw.updated_at) : null,
-      };
-    }
-
-    try {
-      const raw = await sameOriginFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`
-      );
-      const selected = Boolean(raw.locationSelected ?? raw.location_selected);
-      const lat = raw.latitude;
-      const lng = raw.longitude;
-      const pubLat = raw.publicLatitude ?? raw.public_latitude;
-      const pubLng = raw.publicLongitude ?? raw.public_longitude;
-      if (
-        selected &&
-        typeof lat === 'number' &&
-        Number.isFinite(lat) &&
-        typeof lng === 'number' &&
-        Number.isFinite(lng)
-      ) {
-        return {
-          propertyId: String(raw.propertyId ?? propertyId),
-          locationSelected: true,
-          latitude: lat,
-          longitude: lng,
-          publicLatitude: typeof pubLat === 'number' ? pubLat : coarsenPublicCoord(lat),
-          publicLongitude: typeof pubLng === 'number' ? pubLng : coarsenPublicCoord(lng),
-          updatedAt: raw.updatedAt ? String(raw.updatedAt) : null,
-        };
-      }
-      if (raw.updatedAt) {
-        return {
-          propertyId: String(raw.propertyId ?? propertyId),
-          locationSelected: false,
-          latitude: null,
-          longitude: null,
-          publicLatitude: null,
-          publicLongitude: null,
-          updatedAt: String(raw.updatedAt),
-        };
-      }
-    } catch {
-      // Fall back to local admin cache if offline or session refreshed
-    }
-
-    const adminMap = readStorage<Record<string, PropertyLocationAdmin>>(
-      STORAGE_KEYS.adminExactLocations,
-      {}
-    );
-    if (adminMap[propertyId]) {
-      return adminMap[propertyId];
-    }
-
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const found = all.find((p) => p.id === propertyId);
-    const initLat = found?.coordinates?.lat ?? found?.publicLatitude ?? null;
-    const initLng = found?.coordinates?.lng ?? found?.publicLongitude ?? null;
-    const hasInit =
-      found?.locationSelected !== false &&
-      typeof initLat === 'number' &&
-      Number.isFinite(initLat) &&
-      typeof initLng === 'number' &&
-      Number.isFinite(initLng);
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const lat = raw.latitude;
+    const lng = raw.longitude;
+    const pubLat = raw.public_latitude ?? raw.publicLatitude;
+    const pubLng = raw.public_longitude ?? raw.publicLongitude;
+    const hasExact =
+      Boolean(raw.location_selected ?? raw.locationSelected) &&
+      typeof lat === 'number' &&
+      Number.isFinite(lat) &&
+      typeof lng === 'number' &&
+      Number.isFinite(lng);
     return {
-      propertyId,
-      locationSelected: hasInit,
-      latitude: hasInit ? initLat : null,
-      longitude: hasInit ? initLng : null,
-      publicLatitude: hasInit ? coarsenPublicCoord(initLat!) : null,
-      publicLongitude: hasInit ? coarsenPublicCoord(initLng!) : null,
-      updatedAt: null,
+      propertyId: String(raw.property_id ?? raw.propertyId ?? propertyId),
+      locationSelected: hasExact,
+      latitude: hasExact ? lat : null,
+      longitude: hasExact ? lng : null,
+      publicLatitude: typeof pubLat === 'number' ? pubLat : hasExact ? coarsenPublicCoord(lat) : null,
+      publicLongitude: typeof pubLng === 'number' ? pubLng : hasExact ? coarsenPublicCoord(lng) : null,
+      updatedAt: raw.updated_at ? String(raw.updated_at) : raw.updatedAt ? String(raw.updatedAt) : null,
     };
   },
 
@@ -1124,44 +1019,18 @@ export const kashanehApi = {
     const exactLng = Number(coords.longitude.toFixed(6));
     const pubLat = coarsenPublicCoord(exactLat);
     const pubLng = coarsenPublicCoord(exactLng);
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`;
 
-    if (isRemoteBackendConfigured()) {
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`,
-        {
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
           method: 'PUT',
           body: JSON.stringify({
             property_id: propertyId,
             latitude: exactLat,
             longitude: exactLng,
           }),
-        }
-      );
-      return {
-        propertyId: String(raw.property_id ?? propertyId),
-        locationSelected: Boolean(raw.location_selected ?? true),
-        latitude: Number(raw.latitude ?? exactLat),
-        longitude: Number(raw.longitude ?? exactLng),
-        publicLatitude: Number(raw.public_latitude ?? pubLat),
-        publicLongitude: Number(raw.public_longitude ?? pubLng),
-        updatedAt: raw.updated_at ? String(raw.updated_at) : new Date().toISOString(),
-      };
-    }
-
-    const result: PropertyLocationAdmin = {
-      propertyId,
-      locationSelected: true,
-      latitude: exactLat,
-      longitude: exactLng,
-      publicLatitude: pubLat,
-      publicLongitude: pubLng,
-      updatedAt: new Date().toISOString(),
-    };
-
-    try {
-      const raw = await sameOriginFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`,
-        {
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
           method: 'PUT',
           body: JSON.stringify({
             propertyId,
@@ -1169,81 +1038,30 @@ export const kashanehApi = {
             latitude: exactLat,
             longitude: exactLng,
           }),
-        }
-      );
-      result.latitude = Number(raw.latitude ?? exactLat);
-      result.longitude = Number(raw.longitude ?? exactLng);
-      result.publicLatitude = Number(raw.publicLatitude ?? pubLat);
-      result.publicLongitude = Number(raw.publicLongitude ?? pubLng);
-      result.updatedAt = raw.updatedAt ? String(raw.updatedAt) : result.updatedAt;
-    } catch (err) {
-      if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403 || err.status === 400)) {
-        throw err;
-      }
-    }
-
-    const adminMap = readStorage<Record<string, PropertyLocationAdmin>>(
-      STORAGE_KEYS.adminExactLocations,
-      {}
-    );
-    adminMap[propertyId] = result;
-    writeStorage(STORAGE_KEYS.adminExactLocations, adminMap);
-
-    // Keep public property list strictly approximate (never exact coords)
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const updatedList = all.map((p) =>
-      p.id === propertyId
-        ? {
-            ...p,
-            locationSelected: true,
-            publicLatitude: result.publicLatitude,
-            publicLongitude: result.publicLongitude,
-            coordinates:
-              result.publicLatitude !== null && result.publicLongitude !== null
-                ? { lat: result.publicLatitude, lng: result.publicLongitude }
-                : undefined,
-            updatedAt: new Date().toISOString(),
-          }
-        : p
-    );
-    writeStorage(STORAGE_KEYS.properties, updatedList);
-    void syncCatalogSnapshot(updatedList);
-    return result;
+        });
+    return {
+      propertyId: String(raw.property_id ?? raw.propertyId ?? propertyId),
+      locationSelected: Boolean(raw.location_selected ?? raw.locationSelected ?? true),
+      latitude: Number(raw.latitude ?? exactLat),
+      longitude: Number(raw.longitude ?? exactLng),
+      publicLatitude: Number(raw.public_latitude ?? raw.publicLatitude ?? pubLat),
+      publicLongitude: Number(raw.public_longitude ?? raw.publicLongitude ?? pubLng),
+      updatedAt: raw.updated_at
+        ? String(raw.updated_at)
+        : raw.updatedAt
+        ? String(raw.updatedAt)
+        : new Date().toISOString(),
+    };
   },
 
   async deleteAdminPropertyLocation(propertyId: string): Promise<PropertyLocationAdmin> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`;
     if (isRemoteBackendConfigured()) {
-      await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`,
-        { method: 'DELETE' }
-      );
-      return {
-        propertyId,
-        locationSelected: false,
-        latitude: null,
-        longitude: null,
-        publicLatitude: null,
-        publicLongitude: null,
-        updatedAt: new Date().toISOString(),
-      };
+      await drfFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
+    } else {
+      await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
     }
-
-    try {
-      await sameOriginFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/location/`,
-        { method: 'DELETE' }
-      );
-    } catch (err) {
-      if (err instanceof ApiRequestError && (err.status === 401 || err.status === 403)) {
-        throw err;
-      }
-    }
-
-    const adminMap = readStorage<Record<string, PropertyLocationAdmin>>(
-      STORAGE_KEYS.adminExactLocations,
-      {}
-    );
-    const cleared: PropertyLocationAdmin = {
+    return {
       propertyId,
       locationSelected: false,
       latitude: null,
@@ -1252,25 +1070,6 @@ export const kashanehApi = {
       publicLongitude: null,
       updatedAt: new Date().toISOString(),
     };
-    adminMap[propertyId] = cleared;
-    writeStorage(STORAGE_KEYS.adminExactLocations, adminMap);
-
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const updatedList = all.map((p) =>
-      p.id === propertyId
-        ? {
-            ...p,
-            locationSelected: false,
-            publicLatitude: null,
-            publicLongitude: null,
-            coordinates: undefined,
-            updatedAt: new Date().toISOString(),
-          }
-        : p
-    );
-    writeStorage(STORAGE_KEYS.properties, updatedList);
-    void syncCatalogSnapshot(updatedList);
-    return cleared;
   },
 
   async searchNeshanPlaces(
@@ -1298,7 +1097,7 @@ export const kashanehApi = {
       ? (raw.results as Array<Record<string, unknown>>)
       : [];
     return rawItems
-      .map((item) => {
+      .map((item): NeshanSearchResult | null => {
         const lat = Number(item.lat);
         const lng = Number(item.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -1309,6 +1108,7 @@ export const kashanehApi = {
           region: String(item.region ?? '').trim(),
           type: String(item.type ?? '').trim(),
           category: String(item.category ?? '').trim(),
+          poiHash: String(item.poiHash ?? '').trim() || undefined,
           lat: Number(lat.toFixed(6)),
           lng: Number(lng.toFixed(6)),
         };
@@ -1425,23 +1225,10 @@ export const kashanehApi = {
   },
 
   async listCategories(): Promise<CategoryInfo[]> {
-    if (isRemoteBackendConfigured()) {
-      const rawList = await drfFetch<Array<Record<string, unknown>>>('/api/v1/categories/');
-      return rawList.map(normalizeRemoteCategory);
-    }
-    const active = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES).filter(
-      (p) => p.status === 'active'
-    );
-    return ORDERED_CATEGORIES.map((cat) => ({
-      slug: cat.slug,
-      routePath: `/properties/category/${cat.slug}`,
-      prefix: cat.prefix,
-      title: cat.label,
-      subtitle: `کدهای ${cat.prefix}`,
-      description: `فهرست فایل های فعال در دسته ${cat.label}`,
-      allowedDeals: allowedDealTypesForCategory(cat.slug),
-      count: active.filter((p) => p.category === cat.slug).length,
-    }));
+    const rawList = isRemoteBackendConfigured()
+      ? await drfFetch<Array<Record<string, unknown>>>('/api/v1/categories/')
+      : await sameOriginFetch<Array<Record<string, unknown>>>('/api/v1/categories/');
+    return rawList.map(normalizeRemoteCategory);
   },
 
   async getHomepageConfig(): Promise<HomepageConfig> {
@@ -1450,10 +1237,12 @@ export const kashanehApi = {
       return normalizeRemoteHomepageConfig(raw);
     }
     const stored = readStorage<HomepageConfig>(STORAGE_KEYS.homepage, INITIAL_HOMEPAGE_CONFIG);
-    const active = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES)
-      .filter((p) => p.status === 'active')
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    const activeFeatured = active.filter((p) => p.isFeatured === true);
+    const [regularRes, featuredRes] = await Promise.all([
+      this.listProperties({ page: 1, pageSize: 200, sort: 'newest' }),
+      this.listFeaturedProperties({ page: 1, pageSize: 100, sort: 'newest' }),
+    ]);
+    const active = regularRes.results;
+    const activeFeatured = featuredRes.results;
     const curatedFeatured = stored.featuredPropertyIds
       ?.map((id) => activeFeatured.find((p) => p.id === id))
       .filter((p): p is Property => Boolean(p));
@@ -1473,7 +1262,7 @@ export const kashanehApi = {
         'about',
         'testimonials',
       ],
-      featuredCount: activeFeatured.length,
+      featuredCount: featuredRes.count || activeFeatured.length,
       regularProperties: active.slice(0, 12),
       featuredProperties,
       latestProperties:
@@ -1507,109 +1296,69 @@ export const kashanehApi = {
   },
 
   // ---------------- AUTHENTICATION ----------------
-  async loginWithPhonePassword(phone: string, password: string): Promise<AuthSession> {
-    if (isRemoteBackendConfigured()) {
-      return drfFetch<AuthSession>('/api/v1/auth/login/', {
-        method: 'POST',
-        body: JSON.stringify({ phone, password }),
-      });
-    }
-
-    const users = readStorage<UserAccount[]>(STORAGE_KEYS.users, INITIAL_USERS);
-    const passwords = getDefaultPasswords();
-    const cleanPhone = phone.trim();
-    const user = users.find((u) => u.phone === cleanPhone);
-
-    if (!user || passwords[cleanPhone] !== password) {
-      void this.recordAuthEvent({
-        userId: user?.id ?? '',
-        userName: user?.fullName ?? cleanPhone,
-        phone: cleanPhone,
-        role: user?.role ?? 'user',
-        eventType: 'failed_login',
-        status: 'failed',
-        methodLabel: 'ورود با رمز عبور (ناموفق)',
-      });
-      throw new ApiRequestError('شماره تلفن یا رمز عبور نادرست است.', 401);
-    }
-    if (!user.isActive) {
-      throw new ApiRequestError('حساب کاربری شما غیرفعال شده است.', 403);
-    }
-
-    const updatedUser = { ...user, lastLoginAt: new Date().toISOString() };
-    writeStorage(
-      STORAGE_KEYS.users,
-      users.map((u) => (u.id === user.id ? updatedUser : u))
-    );
-    appendLocalLog('info', 'auth', updatedUser.phone, 'ورود کاربر با رمز عبور', 'نشست کاربری صادر شد.');
-    if (updatedUser.role === 'user') {
-      void this.recordAuthEvent({
-        userId: updatedUser.id,
-        userName: updatedUser.fullName,
-        phone: updatedUser.phone,
-        role: updatedUser.role,
-        eventType: 'login',
-        status: 'success',
-        methodLabel: 'ورود با رمز عبور',
-      });
-    }
-
+  async requestOtp(phone: string, purpose: OtpPurpose = 'login_otp'): Promise<OtpRequestResult> {
+    const endpoint = '/api/v1/auth/otp/request/';
+    const body = JSON.stringify({ phone, purpose });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
     return {
-      access: `kashaneh_jwt_${Date.now()}`,
-      refresh: `kashaneh_ref_${Date.now()}`,
-      user: updatedUser,
+      message: String(raw.message ?? 'کد تایید پیامکی ارسال شد.'),
+      maskedPhone: String(raw.masked_phone ?? raw.maskedPhone ?? ''),
+      environment: raw.environment ? String(raw.environment) : undefined,
+      expiresInSeconds: Number(raw.expires_in_seconds ?? raw.expiresInSeconds ?? 120) || 120,
+      cooldownSeconds: Number(raw.cooldown_seconds ?? raw.cooldownSeconds ?? 60) || 60,
+      otpLength: Number(raw.otp_length ?? raw.otpLength ?? 5) || 5,
+    };
+  },
+
+  async verifyPhoneOtp(phone: string, code: string): Promise<{ message: string; user: UserAccount }> {
+    const endpoint = '/api/v1/auth/verify-phone/';
+    const body = JSON.stringify({ phone, code });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ message?: string; user?: Record<string, unknown> }>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<{ message?: string; user?: Record<string, unknown> }>(endpoint, { method: 'POST', body });
+    return {
+      message: String(raw.message ?? 'شماره همراه تایید شد.'),
+      user: normalizeRemoteCustomerUser(raw.user ?? {}),
+    };
+  },
+
+  async loginWithPhonePassword(phone: string, password: string): Promise<AuthSession> {
+    const endpoint = '/api/v1/auth/login/';
+    const body = JSON.stringify({ phone, password });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        })
+      : await sameOriginFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        });
+    return {
+      access: String(raw.access ?? ''),
+      refresh: String(raw.refresh ?? ''),
+      user: normalizeRemoteCustomerUser(raw.user ?? {}),
     };
   },
 
   async loginWithOtpUi(phone: string, otpCode: string): Promise<AuthSession> {
-    if (isRemoteBackendConfigured()) {
-      return drfFetch<AuthSession>('/api/v1/auth/login-otp/', {
-        method: 'POST',
-        body: JSON.stringify({ phone, code: otpCode }),
-      });
-    }
-
-    const cleanPhone = phone.trim();
-    if (otpCode.trim().length < 4) {
-      throw new ApiRequestError('کد تایید پیامکی باید حداقل ۴ رقم باشد.', 400);
-    }
-
-    const users = readStorage<UserAccount[]>(STORAGE_KEYS.users, INITIAL_USERS);
-    let user = users.find((u) => u.phone === cleanPhone);
-
-    if (!user) {
-      user = {
-        id: `usr-${Date.now()}`,
-        firstName: 'کاربر',
-        lastName: 'گرامی',
-        fullName: 'کاربر گرامی',
-        phone: cleanPhone,
-        role: 'user',
-        isActive: true,
-        joinedAt: new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-      };
-      writeStorage(STORAGE_KEYS.users, [user, ...users]);
-    } else if (!user.isActive) {
-      throw new ApiRequestError('حساب کاربری غیرفعال است.', 403);
-    }
-
-    appendLocalLog('info', 'auth', cleanPhone, 'ورود آزمایشی با کد یکبار مصرف (OTP)', 'شبیه سازی تایید کد پیامکی انجام شد.');
-    if (user.role === 'user') {
-      void this.recordAuthEvent({
-        userId: user.id,
-        userName: user.fullName,
-        phone: user.phone,
-        role: user.role,
-        eventType: 'login',
-        status: 'success',
-        methodLabel: 'ورود با کد یکبار مصرف',
-      });
-    }
+    const endpoint = '/api/v1/auth/login-otp/';
+    const body = JSON.stringify({ phone, code: otpCode });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        })
+      : await sameOriginFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        });
     return {
-      access: `kashaneh_otp_jwt_${Date.now()}`,
-      refresh: `kashaneh_otp_ref_${Date.now()}`,
-      user,
+      access: String(raw.access ?? ''),
+      refresh: String(raw.refresh ?? ''),
+      user: normalizeRemoteCustomerUser(raw.user ?? {}),
     };
   },
 
@@ -1687,72 +1436,35 @@ export const kashanehApi = {
     phone: string;
     password: string;
   }): Promise<AuthSession> {
-    if (isRemoteBackendConfigured()) {
-      return drfFetch<AuthSession>('/api/v1/auth/register/', {
-        method: 'POST',
-        body: JSON.stringify({
-          first_name: payload.firstName,
-          last_name: payload.lastName,
-          phone: payload.phone,
-          password: payload.password,
-        }),
-      });
-    }
-
-    const users = readStorage<UserAccount[]>(STORAGE_KEYS.users, INITIAL_USERS);
-    const cleanPhone = payload.phone.trim();
-    if (users.some((u) => u.phone === cleanPhone)) {
-      throw new ApiRequestError('این شماره تلفن قبلا در سامانه ثبت شده است.', 400, {
-        phone: 'شماره تلفن تکراری است.',
-      });
-    }
-
-    const fullName = `${payload.firstName.trim()} ${payload.lastName.trim()}`.trim();
-    const newUser: UserAccount = {
-      id: `usr-${Date.now()}`,
-      firstName: payload.firstName.trim(),
-      lastName: payload.lastName.trim(),
-      fullName,
-      phone: cleanPhone,
-      role: 'user',
-      isActive: true,
-      joinedAt: new Date().toISOString(),
-      lastLoginAt: new Date().toISOString(),
-    };
-
-    const passwords = getDefaultPasswords();
-    passwords[cleanPhone] = payload.password;
-    writeStorage(STORAGE_KEYS.passwords, passwords);
-    writeStorage(STORAGE_KEYS.users, [newUser, ...users]);
-    appendLocalLog('info', 'auth', cleanPhone, 'ثبت نام کاربر جدید', fullName);
-    void this.recordAuthEvent({
-      userId: newUser.id,
-      userName: newUser.fullName,
-      phone: newUser.phone,
-      role: newUser.role,
-      eventType: 'register',
-      status: 'success',
-      methodLabel: 'ثبت نام حساب کاربری',
+    const endpoint = '/api/v1/auth/register/';
+    const body = JSON.stringify({
+      first_name: payload.firstName,
+      last_name: payload.lastName,
+      phone: payload.phone,
+      password: payload.password,
     });
-
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        })
+      : await sameOriginFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        });
     return {
-      access: `kashaneh_jwt_${Date.now()}`,
-      refresh: `kashaneh_ref_${Date.now()}`,
-      user: newUser,
+      access: String(raw.access ?? ''),
+      refresh: String(raw.refresh ?? ''),
+      user: normalizeRemoteCustomerUser(raw.user ?? {}),
     };
   },
 
   async requestPasswordReset(phone: string): Promise<{ message: string }> {
-    if (isRemoteBackendConfigured()) {
-      return drfFetch<{ message: string }>('/api/v1/auth/password-reset/', {
-        method: 'POST',
-        body: JSON.stringify({ phone }),
-      });
-    }
-    appendLocalLog('info', 'auth', phone, 'درخواست بازیابی رمز عبور', 'رابط درخواست بازیابی ثبت شد.');
-    return {
-      message: 'در نسخه متصل به سرور، کد تایید بازیابی به شماره تلفن شما پیامک می شود.',
-    };
+    const endpoint = '/api/v1/auth/password-reset/';
+    const body = JSON.stringify({ phone });
+    return isRemoteBackendConfigured()
+      ? drfFetch<{ message: string }>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<{ message: string }>(endpoint, { method: 'POST', body });
   },
 
   async confirmPasswordReset(payload: {
@@ -1760,32 +1472,15 @@ export const kashanehApi = {
     token: string;
     newPassword: string;
   }): Promise<{ message: string }> {
-    if (isRemoteBackendConfigured()) {
-      return drfFetch<{ message: string }>('/api/v1/auth/password-reset/confirm/', {
-        method: 'POST',
-        body: JSON.stringify({
-          phone: payload.phone,
-          token: payload.token,
-          new_password: payload.newPassword,
-        }),
-      });
-    }
-
-    const users = readStorage<UserAccount[]>(STORAGE_KEYS.users, INITIAL_USERS);
-    const cleanPhone = payload.phone.trim();
-    const user = users.find((u) => u.phone === cleanPhone);
-    if (!user) {
-      throw new ApiRequestError('حساب کاربری با این شماره تلفن یافت نشد.', 404);
-    }
-    if (payload.token.trim().length < 4) {
-      throw new ApiRequestError('کد بازیابی نامعتبر است.', 400);
-    }
-
-    const passwords = getDefaultPasswords();
-    passwords[cleanPhone] = payload.newPassword;
-    writeStorage(STORAGE_KEYS.passwords, passwords);
-    appendLocalLog('info', 'auth', cleanPhone, 'تغییر رمز عبور کاربر', 'رمز عبور جدید ذخیره شد.');
-    return { message: 'رمز عبور جدید با موفقیت تنظیم شد. اکنون می توانید وارد شوید.' };
+    const endpoint = '/api/v1/auth/password-reset/confirm/';
+    const body = JSON.stringify({
+      phone: payload.phone,
+      token: payload.token,
+      new_password: payload.newPassword,
+    });
+    return isRemoteBackendConfigured()
+      ? drfFetch<{ message: string }>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<{ message: string }>(endpoint, { method: 'POST', body });
   },
 
   // ---------------- FAVORITES (PER USER) ----------------
@@ -1830,77 +1525,46 @@ export const kashanehApi = {
       'id' | 'trackingCode' | 'isSampleTracking' | 'status' | 'createdAt' | 'updatedAt'
     >
   ): Promise<CustomerAdRequest> {
+    const headers = { 'Idempotency-Key': generateIdempotencyKey() };
+    const body = JSON.stringify({
+      ...payload,
+      proposed_price_per_meter: payload.proposedPricePerMeter ?? 0,
+    });
     if (isRemoteBackendConfigured()) {
       return drfFetch<CustomerAdRequest>('/api/v1/customer-requests/', {
         method: 'POST',
-        body: JSON.stringify({
-          ...payload,
-          proposed_price_per_meter: payload.proposedPricePerMeter ?? 0,
-        }),
+        headers,
+        body,
       });
     }
-    const all = readStorage<CustomerAdRequest[]>(
-      STORAGE_KEYS.customerRequests,
-      INITIAL_CUSTOMER_REQUESTS
-    );
-    const now = new Date().toISOString();
-    const randomNum = Math.floor(200 + Math.random() * 799);
-    const created: CustomerAdRequest = {
-      ...payload,
-      id: `req-${Date.now()}`,
-      trackingCode: `REQ-SAMPLE-${randomNum} (نمونه)`,
-      isSampleTracking: true,
-      status: 'pending_review',
-      createdAt: now,
-      updatedAt: now,
-    };
-    writeStorage(STORAGE_KEYS.customerRequests, [created, ...all]);
-    appendLocalLog(
-      'info',
-      'requests',
-      payload.requesterName,
-      `ثبت درخواست مشتری ${created.trackingCode}`,
-      `${categoryLabel(created.category)} - ${created.city}`
-    );
-    return created;
+    return sameOriginFetch<CustomerAdRequest>('/api/v1/customer-requests/', {
+      method: 'POST',
+      headers,
+      body,
+    });
   },
 
   async listMyCustomerRequests(userId: string): Promise<CustomerAdRequest[]> {
     if (isRemoteBackendConfigured()) {
       return drfFetch<CustomerAdRequest[]>('/api/v1/customer-requests/mine/');
     }
-    const all = readStorage<CustomerAdRequest[]>(
-      STORAGE_KEYS.customerRequests,
-      INITIAL_CUSTOMER_REQUESTS
-    );
-    return all
-      .filter((r) => r.userId === userId)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+    return sameOriginFetch<CustomerAdRequest[]>(`/api/v1/customer-requests/mine/${query}`);
   },
 
   async listAdminCustomerRequests(): Promise<CustomerAdRequest[]> {
     if (isRemoteBackendConfigured()) {
       return drfFetch<CustomerAdRequest[]>('/api/v1/admin/customer-requests/');
     }
-    return readStorage<CustomerAdRequest[]>(
-      STORAGE_KEYS.customerRequests,
-      INITIAL_CUSTOMER_REQUESTS
-    ).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return sameOriginFetch<CustomerAdRequest[]>('/api/v1/admin/customer-requests/');
   },
 
   async getAdminCustomerRequestById(id: string): Promise<CustomerAdRequest> {
+    const endpoint = `/api/v1/admin/customer-requests/${encodeURIComponent(id)}/`;
     if (isRemoteBackendConfigured()) {
-      return drfFetch<CustomerAdRequest>(`/api/v1/admin/customer-requests/${id}/`);
+      return drfFetch<CustomerAdRequest>(endpoint);
     }
-    const all = readStorage<CustomerAdRequest[]>(
-      STORAGE_KEYS.customerRequests,
-      INITIAL_CUSTOMER_REQUESTS
-    );
-    const found = all.find((r) => r.id === id);
-    if (!found) {
-      throw new ApiRequestError('درخواست مورد نظر یافت نشد.', 404);
-    }
-    return found;
+    return sameOriginFetch<CustomerAdRequest>(endpoint);
   },
 
   async updateAdminCustomerRequest(
@@ -1911,29 +1575,19 @@ export const kashanehApi = {
       internalNotes?: string;
       convertedPropertyId?: string;
     },
-    actor = 'مدیر سیستم'
+    _actor = 'مدیر سیستم'
   ): Promise<CustomerAdRequest> {
-    const all = readStorage<CustomerAdRequest[]>(
-      STORAGE_KEYS.customerRequests,
-      INITIAL_CUSTOMER_REQUESTS
-    );
-    const idx = all.findIndex((r) => r.id === id);
-    if (idx === -1) throw new ApiRequestError('درخواست یافت نشد.', 404);
-    const updated: CustomerAdRequest = {
-      ...all[idx],
+    const endpoint = `/api/v1/admin/customer-requests/${encodeURIComponent(id)}/`;
+    const body = JSON.stringify({
       ...patch,
-      updatedAt: new Date().toISOString(),
-    };
-    all[idx] = updated;
-    writeStorage(STORAGE_KEYS.customerRequests, all);
-    appendLocalLog(
-      'info',
-      'requests',
-      actor,
-      `بروزرسانی درخواست مشتری ${updated.trackingCode}`,
-      `وضعیت: ${updated.status}`
-    );
-    return updated;
+      status_reason_or_note: patch.statusReasonOrNote,
+      internal_notes: patch.internalNotes,
+      converted_property_id: patch.convertedPropertyId,
+    });
+    if (isRemoteBackendConfigured()) {
+      return drfFetch<CustomerAdRequest>(endpoint, { method: 'PATCH', body });
+    }
+    return sameOriginFetch<CustomerAdRequest>(endpoint, { method: 'PATCH', body });
   },
 
   // ---------------- ADMIN OVERVIEW & REPORTS ----------------
@@ -1941,116 +1595,16 @@ export const kashanehApi = {
     startDate?: string;
     endDate?: string;
   }): Promise<AdminOverviewStats> {
+    const params = new URLSearchParams();
+    if (range?.startDate) params.set('start_date', range.startDate);
+    if (range?.endDate) params.set('end_date', range.endDate);
+    const query = params.toString();
+    const endpoint = `/api/v1/admin/analytics/overview/${query ? `?${query}` : ''}`;
     if (isRemoteBackendConfigured()) {
-      const params = new URLSearchParams();
-      if (range?.startDate) params.set('start_date', range.startDate);
-      if (range?.endDate) params.set('end_date', range.endDate);
-      const query = params.toString();
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/analytics/overview/${query ? `?${query}` : ''}`
-      );
+      const raw = await drfFetch<Record<string, unknown>>(endpoint);
       return normalizeRemoteAdminOverview(raw);
     }
-
-    const allProperties = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const allRequests = readStorage<CustomerAdRequest[]>(
-      STORAGE_KEYS.customerRequests,
-      INITIAL_CUSTOMER_REQUESTS
-    );
-    const allUsers = readStorage<UserAccount[]>(STORAGE_KEYS.users, INITIAL_USERS);
-
-    const startBound = range?.startDate ? parseAnyDate(range.startDate) : null;
-    const endBound = range?.endDate ? parseAnyDate(range.endDate) : null;
-    if (startBound) startBound.setHours(0, 0, 0, 0);
-    if (endBound) endBound.setHours(23, 59, 59, 999);
-
-    const inRange = (iso?: string) => {
-      if (!startBound && !endBound) return true;
-      const dt = parseAnyDate(iso);
-      if (!dt) return false;
-      if (startBound && dt < startBound) return false;
-      if (endBound && dt > endBound) return false;
-      return true;
-    };
-
-    const properties = allProperties.filter((p) => inRange(p.createdAt));
-    const requests = allRequests.filter((r) => inRange(r.createdAt));
-    const total = properties.length;
-
-    const categoryDistribution = ORDERED_CATEGORIES.map((cat) => {
-      const count = properties.filter((p) => p.category === cat.slug).length;
-      return {
-        label: cat.label,
-        count,
-        percentage: total > 0 ? Math.round((count / total) * 100) : 0,
-      };
-    });
-
-    const dealKeys: DealType[] = ['sale', 'presale', 'mortgage', 'rent', 'partnership'];
-    const dealDistribution = dealKeys
-      .map((dt) => {
-        const count = properties.filter((p) => p.dealType === dt).length;
-        return {
-          dealType: dt,
-          label: dealTypeLabel(dt),
-          count,
-          percentage: total > 0 ? Math.round((count / total) * 100) : 0,
-        };
-      })
-      .filter((item) => item.count > 0 || total === 0);
-
-    // Group real properties into Jalali month buckets
-    const bucketMap = new Map<string, { sortKey: number; month: string; listings: number; views: number }>();
-    for (const p of properties) {
-      const dt = parseAnyDate(p.createdAt);
-      if (!dt) continue;
-      const j = dateToJalali(dt);
-      const sortKey = j.jy * 100 + j.jm;
-      const key = String(sortKey);
-      const existing = bucketMap.get(key) ?? {
-        sortKey,
-        month: formatJalaliMonthYear(j.jy, j.jm),
-        listings: 0,
-        views: 0,
-      };
-      existing.listings += 1;
-      existing.views += Number(p.viewsCount || 0);
-      bucketMap.set(key, existing);
-    }
-    const monthlySeries = Array.from(bucketMap.values())
-      .sort((a, b) => a.sortKey - b.sortKey)
-      .map(({ month, listings, views }) => ({ month, listings, views }));
-
-    const activeProperties = properties.filter((p) => p.status === 'active').length;
-    const inactiveProperties = properties.filter((p) => p.status !== 'active').length;
-
-    return {
-      totalProperties: total,
-      activeProperties,
-      inactiveProperties,
-      registeredUsersCount: allUsers.length,
-      totalRequestsCount: requests.length,
-      saleCount: properties.filter(
-        (p) => p.dealType === 'sale' || p.dealType === 'presale' || p.dealType === 'partnership'
-      ).length,
-      rentMortgageCount: properties.filter(
-        (p) => p.dealType === 'rent' || p.dealType === 'mortgage'
-      ).length,
-      featuredCount: properties.filter((p) => p.isFeatured).length,
-      soldCount: properties.filter((p) => p.status === 'sold').length,
-      rentedCount: properties.filter((p) => p.status === 'rented').length,
-      pendingDeletionCount: properties.filter((p) => p.status === 'pending_deletion').length,
-      pendingRequestsCount: requests.filter(
-        (r) => r.status === 'pending_review' || r.status === 'coordinating'
-      ).length,
-      totalViews: properties.reduce((acc, item) => acc + item.viewsCount, 0),
-      isSampleData: false,
-      startDate: range?.startDate,
-      endDate: range?.endDate,
-      monthlySeries,
-      dealDistribution,
-      categoryDistribution,
-    };
+    return sameOriginFetch<AdminOverviewStats>(endpoint);
   },
 
   // ---------------- ADMIN PROPERTIES & BULK ----------------
@@ -2084,6 +1638,38 @@ export const kashanehApi = {
         latitude: hasPickedCoords ? payload.coordinates!.lat : null,
         longitude: hasPickedCoords ? payload.coordinates!.lng : null,
         description: payload.description ?? '',
+        video_url: payload.videoUrl ?? '',
+        video_title: payload.videoTitle ?? '',
+        ...(typeof payload.version === 'number' ? { expected_version: payload.version } : {}),
+        dynamic_fields: {
+          ...(typeof payload.bedrooms === 'number' ? { bedrooms: payload.bedrooms } : {}),
+          ...(typeof payload.bathrooms === 'number' ? { bathrooms: payload.bathrooms } : {}),
+          ...(typeof payload.floor === 'number' ? { floor: payload.floor } : {}),
+          ...(typeof payload.totalFloors === 'number' ? { total_floors: payload.totalFloors } : {}),
+          ...(typeof payload.yearBuilt === 'number' ? { year_built: payload.yearBuilt } : {}),
+          ...(payload.direction ? { direction: payload.direction } : {}),
+          ...(payload.documentType ? { document_type: payload.documentType } : {}),
+          ...(typeof payload.habitable === 'boolean' ? { habitable: payload.habitable } : {}),
+          ...(typeof payload.carAccessibleAlley === 'boolean'
+            ? { car_accessible_alley: payload.carAccessibleAlley }
+            : {}),
+          ...(typeof payload.hasVilla === 'boolean' ? { has_villa: payload.hasVilla } : {}),
+          ...(typeof payload.fruitGarden === 'boolean'
+            ? { fruit_garden: payload.fruitGarden }
+            : {}),
+          ...(typeof payload.plantableLand === 'boolean'
+            ? { plantable_land: payload.plantableLand }
+            : {}),
+          ...(typeof payload.waterChannelsCount === 'number'
+            ? { water_channels_count: payload.waterChannelsCount }
+            : {}),
+          ...(Array.isArray(payload.utilities) && payload.utilities.length > 0
+            ? { utilities: payload.utilities.join('، ') }
+            : {}),
+          ...(Array.isArray(payload.equipment) && payload.equipment.length > 0
+            ? { equipment: payload.equipment }
+            : {}),
+        },
         expires_at: payload.expiresAt ?? null,
         slug: payload.slug ?? '',
         seo_title: payload.seoTitle ?? '',
@@ -2098,7 +1684,7 @@ export const kashanehApi = {
       };
       if (payload.id) {
         const raw = await drfFetch<Record<string, unknown>>(
-          `/api/v1/admin/properties/${payload.id}/`,
+          `/api/v1/admin/properties/${encodeURIComponent(payload.id)}/`,
           {
             method: 'PATCH',
             body: JSON.stringify(body),
@@ -2108,316 +1694,169 @@ export const kashanehApi = {
       }
       const raw = await drfFetch<Record<string, unknown>>('/api/v1/admin/properties/', {
         method: 'POST',
+        headers: { 'Idempotency-Key': generateIdempotencyKey() },
         body: JSON.stringify(body),
       });
       return normalizeRemoteProperty(raw);
     }
 
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const now = new Date().toISOString();
-    const publicLat = hasPickedCoords ? coarsenPublicCoord(payload.coordinates!.lat) : null;
-    const publicLng = hasPickedCoords ? coarsenPublicCoord(payload.coordinates!.lng) : null;
-    const publicCoords =
-      hasPickedCoords && publicLat !== null && publicLng !== null
-        ? { lat: publicLat, lng: publicLng }
-        : undefined;
+    const expressBody: Record<string, unknown> = {
+      ...payload,
+      prefix: payload.prefix ?? prefixFromCategory(payload.category),
+      locationSelected: hasPickedCoords,
+      coordinates: hasPickedCoords ? payload.coordinates : undefined,
+      latitude: hasPickedCoords ? payload.coordinates!.lat : undefined,
+      longitude: hasPickedCoords ? payload.coordinates!.lng : undefined,
+      assigneeName: payload.assigneeName || actor,
+      ...(typeof payload.version === 'number' ? { expectedVersion: payload.version } : {}),
+    };
 
     if (payload.id) {
-      const index = all.findIndex((p) => p.id === payload.id);
-      if (index === -1) {
-        throw new ApiRequestError('ملک مورد نظر برای ویرایش یافت نشد.', 404);
-      }
-      const updated: Property = {
-        ...all[index],
-        ...payload,
-        locationSelected: hasPickedCoords,
-        publicLatitude: publicLat,
-        publicLongitude: publicLng,
-        coordinates: publicCoords,
-        prefix: payload.prefix ?? prefixFromCategory(payload.category),
-        updatedAt: now,
-      };
-      all[index] = updated;
-      writeStorage(STORAGE_KEYS.properties, all);
-      if (hasPickedCoords && payload.coordinates) {
-        void this.saveAdminPropertyLocation(updated.id, {
-          latitude: payload.coordinates.lat,
-          longitude: payload.coordinates.lng,
-          code: updated.code,
-        }).catch(() => {});
-      } else {
-        void this.deleteAdminPropertyLocation(updated.id).catch(() => {});
-      }
-      void syncCatalogSnapshot(all);
-      appendLocalLog('info', 'properties', actor, `ویرایش ملک ${updated.code}`, updated.title);
-      return updated;
+      const raw = await sameOriginFetch<Record<string, unknown>>(
+        `/api/v1/admin/properties/${encodeURIComponent(payload.id)}/`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(expressBody),
+        }
+      );
+      return normalizeRemoteProperty(raw);
     }
 
-    const created: Property = {
-      ...payload,
-      id: `prop-${Date.now()}`,
-      locationSelected: hasPickedCoords,
-      publicLatitude: publicLat,
-      publicLongitude: publicLng,
-      coordinates: publicCoords,
-      prefix: payload.prefix ?? prefixFromCategory(payload.category),
-      viewsCount: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const nextList = [created, ...all];
-    writeStorage(STORAGE_KEYS.properties, nextList);
-    if (hasPickedCoords && payload.coordinates) {
-      void this.saveAdminPropertyLocation(created.id, {
-        latitude: payload.coordinates.lat,
-        longitude: payload.coordinates.lng,
-        code: created.code,
-      }).catch(() => {});
-    }
-    void syncCatalogSnapshot(nextList);
-    appendLocalLog('info', 'properties', actor, `ثبت ملک جدید ${created.code}`, created.title);
-
-    const history = readStorage<CodeHistoryEntry[]>(STORAGE_KEYS.codeHistory, INITIAL_CODE_HISTORY);
-    writeStorage(STORAGE_KEYS.codeHistory, [
-      {
-        id: `ch-${Date.now()}`,
-        code: created.code,
-        prefix: created.prefix,
-        propertyTitle: created.title,
-        createdAt: now,
-        createdBy: actor,
-      },
-      ...history,
-    ]);
-    void sameOriginFetch('/api/v1/admin/coding/allocate/', {
+    const raw = await sameOriginFetch<Record<string, unknown>>('/api/v1/admin/properties/', {
       method: 'POST',
-      body: JSON.stringify({
-        category: created.category,
-        prefix: created.prefix,
-        code: created.code,
-        propertyId: created.id,
-        propertyTitle: created.title,
-        actor,
-      }),
-    }).catch(() => {});
-    return created;
+      headers: { 'Idempotency-Key': generateIdempotencyKey() },
+      body: JSON.stringify(expressBody),
+    });
+    return normalizeRemoteProperty(raw);
   },
 
-  async duplicateProperty(id: string, actor = 'مدیر سیستم'): Promise<Property> {
-    if (isRemoteBackendConfigured()) {
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${id}/duplicate/`,
-        { method: 'POST' }
-      );
-      return normalizeRemoteProperty(raw);
-    }
-    const original = await this.getPropertyById(id);
-    const newCode = `${original.prefix}-${Math.floor(1055 + Math.random() * 8900)}`;
-    return this.saveProperty(
-      {
-        ...original,
-        id: undefined,
-        code: newCode,
-        slug: `${original.slug}-copy-${Date.now()}`,
-        title: `${original.title} (رونوشت)`,
-        status: 'active',
-        isFeatured: false,
-      },
-      actor
-    );
+  async duplicateProperty(id: string, _actor = 'مدیر سیستم'): Promise<Property> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(id)}/duplicate/`;
+    const headers = { 'Idempotency-Key': generateIdempotencyKey() };
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', headers })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', headers });
+    return normalizeRemoteProperty(raw);
   },
 
-  async cancelPendingDeletion(id: string, actor = 'مدیر سیستم'): Promise<Property> {
-    if (isRemoteBackendConfigured()) {
-      const raw = await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${id}/cancel-deletion/`,
-        { method: 'POST' }
-      );
-      return normalizeRemoteProperty(raw);
-    }
-    const original = await this.getPropertyById(id);
-    const updated = await this.saveProperty(
-      {
-        ...original,
-        status: 'active',
-        deletionCountdownDays: undefined,
-        deletionDeadlineAt: undefined,
-      },
-      actor
-    );
-    appendLocalLog('info', 'properties', actor, `لغو حذف ملک ${updated.code}`, 'وضعیت ملک به موجود و فعال بازگشت.');
-    return updated;
+  async cancelPendingDeletion(id: string, _actor = 'مدیر سیستم'): Promise<Property> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(id)}/cancel-deletion/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST' });
+    return normalizeRemoteProperty(raw);
   },
 
   async bulkUpdatePropertyStatus(
     ids: string[],
     status: PropertyStatus,
-    actor = 'مدیر سیستم'
+    _actor = 'مدیر سیستم'
   ): Promise<void> {
+    const endpoint = '/api/v1/admin/properties/bulk-status/';
+    const body = JSON.stringify({ property_ids: ids, propertyIds: ids, status });
     if (isRemoteBackendConfigured()) {
-      await drfFetch<Record<string, unknown>>('/api/v1/admin/properties/bulk-status/', {
-        method: 'POST',
-        body: JSON.stringify({ property_ids: ids, status }),
-      });
+      await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
       return;
     }
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const updated = all.map((p) =>
-      ids.includes(p.id)
-        ? {
-            ...p,
-            status,
-            deletionCountdownDays: status === 'pending_deletion' ? 7 : undefined,
-            updatedAt: new Date().toISOString(),
-          }
-        : p
-    );
-    writeStorage(STORAGE_KEYS.properties, updated);
-    appendLocalLog(
-      status === 'pending_deletion' ? 'warning' : 'info',
-      'properties',
-      actor,
-      `تغییر گروهی وضعیت ${ids.length} ملک`,
-      `وضعیت جدید: ${status}`
-    );
+    await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
   },
 
-  async deleteProperty(id: string, actor = 'مدیر سیستم'): Promise<void> {
+  async deleteProperty(id: string, _actor = 'مدیر سیستم'): Promise<void> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(id)}/`;
     if (isRemoteBackendConfigured()) {
-      await drfFetch(`/api/v1/admin/properties/${id}/`, { method: 'DELETE' });
+      await drfFetch(endpoint, { method: 'DELETE' });
       return;
     }
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const target = all.find((p) => p.id === id);
-    const remaining = all.filter((p) => p.id !== id);
-    writeStorage(STORAGE_KEYS.properties, remaining);
-    void syncCatalogSnapshot(remaining);
-    if (target) {
-      appendLocalLog('warning', 'properties', actor, `حذف ملک ${target.code}`, target.title);
-    }
+    await sameOriginFetch(endpoint, { method: 'DELETE' });
   },
 
   async updatePropertyPrice(
     id: string,
-    pricing: { price: number; deposit: number; monthlyRent: number; pricePerMeter?: number },
-    actor = 'مدیر سیستم'
+    pricing: {
+      price: number;
+      deposit: number;
+      monthlyRent: number;
+      pricePerMeter?: number;
+      expectedVersion?: number;
+    },
+    _actor = 'مدیر سیستم'
   ): Promise<Property> {
-    if (isRemoteBackendConfigured()) {
-      const body: Record<string, unknown> = {
-        price: pricing.price,
-        deposit: pricing.deposit,
-        monthly_rent: pricing.monthlyRent,
-      };
-      if (pricing.pricePerMeter !== undefined && pricing.pricePerMeter > 0) {
-        body.price_per_meter = pricing.pricePerMeter;
-      }
-      const raw = await drfFetch<Record<string, unknown>>(`/api/v1/admin/properties/${id}/price/`, {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      });
-      return normalizeRemoteProperty(raw);
-    }
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const idx = all.findIndex((p) => p.id === id);
-    if (idx === -1) throw new ApiRequestError('ملک یافت نشد.', 404);
-    const prop = all[idx];
-    const areaVal = prop.area ?? prop.landArea ?? 0;
-    const isSaleLike =
-      prop.dealType === 'sale' || prop.dealType === 'presale' || prop.dealType === 'partnership';
-    const pricePerMeter =
-      isSaleLike && pricing.pricePerMeter !== undefined && pricing.pricePerMeter > 0
-        ? Math.round(pricing.pricePerMeter)
-        : isSaleLike && areaVal > 0
-        ? Math.round(pricing.price / areaVal)
-        : 0;
-
-    const updated: Property = {
-      ...prop,
+    const body: Record<string, unknown> = {
       price: pricing.price,
       deposit: pricing.deposit,
+      monthly_rent: pricing.monthlyRent,
       monthlyRent: pricing.monthlyRent,
-      pricePerMeter,
-      updatedAt: new Date().toISOString(),
     };
-    all[idx] = updated;
-    writeStorage(STORAGE_KEYS.properties, all);
-    void syncCatalogSnapshot(all);
-    appendLocalLog('info', 'properties', actor, `بروزرسانی قیمت ${updated.code}`, updated.title);
-    return updated;
+    if (pricing.pricePerMeter !== undefined && pricing.pricePerMeter > 0) {
+      body.price_per_meter = pricing.pricePerMeter;
+      body.pricePerMeter = pricing.pricePerMeter;
+    }
+    if (typeof pricing.expectedVersion === 'number') {
+      body.expected_version = pricing.expectedVersion;
+      body.expectedVersion = pricing.expectedVersion;
+    }
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(id)}/price/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body: JSON.stringify(body) });
+    return normalizeRemoteProperty(raw);
   },
 
   // ---------------- CONFIDENTIAL INFO ----------------
   async updateConfidentialInfo(
     propertyId: string,
     confidential: PropertyConfidentialInfo,
-    actor = 'مدیر سیستم'
+    _actor = 'مدیر سیستم'
   ): Promise<Property> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/confidential/`;
     if (isRemoteBackendConfigured()) {
       const latestNeg = confidential.negotiationHistory?.[0]?.summary ?? '';
-      const rawConf = await drfFetch<Record<string, unknown>>(
-        `/api/v1/admin/properties/${propertyId}/confidential/`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            owner_name: confidential.ownerName,
-            owner_phone: confidential.ownerPhone,
-            exact_address: confidential.exactAddress,
-            internal_notes: confidential.internalNotes,
-            negotiation_summary: latestNeg,
-          }),
-        }
-      );
+      const rawConf = await drfFetch<Record<string, unknown>>(endpoint, {
+        method: 'PUT',
+        body: JSON.stringify({
+          owner_name: confidential.ownerName,
+          owner_phone: confidential.ownerPhone,
+          exact_address: confidential.exactAddress,
+          internal_notes: confidential.internalNotes,
+          negotiation_summary: latestNeg,
+        }),
+      });
       const prop = await this.getPropertyById(propertyId);
       return {
         ...prop,
         confidential: normalizeRemoteConfidential(rawConf),
       };
     }
-    const all = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    const idx = all.findIndex((p) => p.id === propertyId);
-    if (idx === -1) throw new ApiRequestError('ملک یافت نشد.', 404);
-    all[idx] = {
-      ...all[idx],
-      confidential,
-      updatedAt: new Date().toISOString(),
-    };
-    writeStorage(STORAGE_KEYS.properties, all);
 
-    const cl = readStorage<ConfidentialAccessLog[]>(
-      STORAGE_KEYS.confidentialLogs,
-      INITIAL_CONFIDENTIAL_LOGS
-    );
-    writeStorage(STORAGE_KEYS.confidentialLogs, [
-      {
-        id: `clog-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        actor,
-        propertyCode: all[idx].code,
-        action: 'ویرایش اطلاعات محرمانه و سابقه مذاکره',
-      },
-      ...cl,
-    ]);
-    appendLocalLog('info', 'confidential', actor, `ویرایش محرمانه ${all[idx].code}`, 'اطلاعات مالک بروزرسانی شد.');
-    return all[idx];
+    const rawConf = await sameOriginFetch<Record<string, unknown>>(endpoint, {
+      method: 'PUT',
+      body: JSON.stringify({
+        ownerName: confidential.ownerName,
+        ownerPhone: confidential.ownerPhone,
+        exactAddress: confidential.exactAddress,
+        internalNotes: confidential.internalNotes,
+        negotiationHistory: confidential.negotiationHistory ?? [],
+      }),
+    });
+    const prop = await this.getPropertyById(propertyId);
+    return {
+      ...prop,
+      confidential: normalizeRemoteConfidential(rawConf),
+    };
   },
 
   async listConfidentialLogs(): Promise<ConfidentialAccessLog[]> {
-    if (isRemoteBackendConfigured()) {
-      const rawList = await drfFetch<Array<Record<string, unknown>>>(
-        '/api/v1/admin/confidential-logs/'
-      );
-      return rawList.map((row, idx) => ({
-        id: String(row.id ?? `clog-${idx}`),
-        timestamp: String(row.created_at ?? row.timestamp ?? new Date().toISOString()),
-        actor: String(row.actor_username ?? row.actor ?? 'admin'),
-        propertyCode: String(row.property_code ?? row.propertyCode ?? ''),
-        action: String(row.action ?? ''),
-      }));
-    }
-    return readStorage<ConfidentialAccessLog[]>(
-      STORAGE_KEYS.confidentialLogs,
-      INITIAL_CONFIDENTIAL_LOGS
-    );
+    const endpoint = '/api/v1/admin/confidential-logs/';
+    const rawList = isRemoteBackendConfigured()
+      ? await drfFetch<Array<Record<string, unknown>>>(endpoint)
+      : await sameOriginFetch<Array<Record<string, unknown>>>(endpoint);
+    return rawList.map((row, idx) => ({
+      id: String(row.id ?? `clog-${idx}`),
+      timestamp: String(row.created_at ?? row.timestamp ?? new Date().toISOString()),
+      actor: String(row.actor_username ?? row.actor ?? 'admin'),
+      propertyCode: String(row.property_code ?? row.propertyCode ?? ''),
+      action: String(row.action ?? ''),
+    }));
   },
 
   // ---------------- CODING, PREFIXES & TEMPLATES ----------------
@@ -2890,16 +2329,6 @@ export const kashanehApi = {
     const unlinkedUrls = Array.isArray(raw.unlinkedUrls ?? raw.unlinked_urls)
       ? ((raw.unlinkedUrls ?? raw.unlinked_urls) as unknown[]).map((u) => String(u))
       : [];
-    if (unlinkedUrls.length > 0 && !isRemoteBackendConfigured()) {
-      const props = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-      const nextProps = props.map((p) => ({
-        ...p,
-        images: p.images.filter((img) => !unlinkedUrls.includes(img.url)),
-        videoUrl: p.videoUrl && unlinkedUrls.includes(p.videoUrl) ? undefined : p.videoUrl,
-      }));
-      writeStorage(STORAGE_KEYS.properties, nextProps);
-      void syncCatalogSnapshot(nextProps);
-    }
     return {
       action: String(raw.action ?? payload.action) as MediaBatchActionResult['action'],
       updatedCount: Number(raw.updatedCount ?? raw.updated_count ?? 0),
@@ -2965,6 +2394,32 @@ export const kashanehApi = {
     return this.updateMediaMetadata(id, { alt });
   },
 
+  async setPrimaryMedia(id: string): Promise<MediaAsset> {
+    const endpoint = `/api/v1/admin/media/${encodeURIComponent(id)}/set-primary/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    return normalizeMediaAsset(raw);
+  },
+
+  async reorderPropertyMedia(
+    propertyIdOrCode: string,
+    mediaIds: string[]
+  ): Promise<{ propertyId: string; propertyCode: string; orderedIds: string[] }> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyIdOrCode)}/media/reorder/`;
+    const body = JSON.stringify({ media_ids: mediaIds, mediaIds });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return {
+      propertyId: String(raw.property_id ?? raw.propertyId ?? propertyIdOrCode),
+      propertyCode: String(raw.property_code ?? raw.propertyCode ?? propertyIdOrCode),
+      orderedIds: Array.isArray(raw.ordered_ids ?? raw.orderedIds)
+        ? ((raw.ordered_ids ?? raw.orderedIds) as unknown[]).map((x) => String(x))
+        : mediaIds,
+    };
+  },
+
   async replaceMediaFile(
     id: string,
     file: File,
@@ -2984,26 +2439,12 @@ export const kashanehApi = {
 
   async deleteMedia(id: string, forceUnlink = false): Promise<void> {
     const query = forceUnlink ? '?force_unlink=true' : '';
-    const raw = isRemoteBackendConfigured()
-      ? await drfFetch<Record<string, unknown>>(
-          `/api/v1/admin/media/${encodeURIComponent(id)}/${query}`,
-          { method: 'DELETE' }
-        )
-      : await sameOriginFetch<Record<string, unknown>>(
-          `/api/v1/admin/media/${encodeURIComponent(id)}/${query}`,
-          { method: 'DELETE' }
-        );
-    const unlinkedUrl = raw?.unlinkedUrl ?? raw?.unlinked_url;
-    if (typeof unlinkedUrl === 'string' && unlinkedUrl && !isRemoteBackendConfigured()) {
-      const props = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-      const nextProps = props.map((p) => ({
-        ...p,
-        images: p.images.filter((img) => img.url !== unlinkedUrl),
-        videoUrl: p.videoUrl === unlinkedUrl ? undefined : p.videoUrl,
-      }));
-      writeStorage(STORAGE_KEYS.properties, nextProps);
-      void syncCatalogSnapshot(nextProps);
+    const endpoint = `/api/v1/admin/media/${encodeURIComponent(id)}/${query}`;
+    if (isRemoteBackendConfigured()) {
+      await drfFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
+      return;
     }
+    await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
   },
 
   // ---------------- USERS, CUSTOM RBAC ROLES & PANEL LAYOUT PREFERENCES ----------------
@@ -3198,8 +2639,10 @@ export const kashanehApi = {
     const body = {
       name: payload.name,
       key: payload.key,
+      slug: payload.key,
       description: payload.description ?? '',
       permissions: payload.permissions,
+      drawer_permissions: payload.permissions,
       crud_permissions: payload.crudPermissions,
       crudPermissions: payload.crudPermissions,
       action_permissions: payload.actionPermissions,
@@ -3220,8 +2663,15 @@ export const kashanehApi = {
     return normalizeCustomRole(raw);
   },
 
-  async deleteAdminRole(id: string): Promise<void> {
-    const endpoint = `/api/v1/admin/roles/${encodeURIComponent(id)}/`;
+  async deleteAdminRole(
+    id: string,
+    options?: { unassignUsers?: boolean; reassignRoleId?: string | null }
+  ): Promise<void> {
+    const params = new URLSearchParams();
+    if (options?.unassignUsers) params.set('unassign_users', 'true');
+    if (options?.reassignRoleId) params.set('reassign_role_id', options.reassignRoleId);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const endpoint = `/api/v1/admin/roles/${encodeURIComponent(id)}/${qs}`;
     if (isRemoteBackendConfigured()) {
       await drfFetch(endpoint, { method: 'DELETE' });
     } else {
@@ -3335,7 +2785,11 @@ export const kashanehApi = {
 
   async updateSocialChannel(
     id: string,
-    patch: Partial<SocialChannelConfig> & { telethonPatch?: TelethonWritePayload }
+    patch: Partial<SocialChannelConfig> & {
+      telethonPatch?: TelethonWritePayload;
+      botToken?: string;
+      clearBotToken?: boolean;
+    }
   ): Promise<SocialChannelConfig> {
     let platform = patch.platform;
     if (!platform) {
@@ -3362,8 +2816,20 @@ export const kashanehApi = {
     if (patch.includePriceInCaption !== undefined) {
       body.include_price_in_caption = patch.includePriceInCaption;
     }
+    if (patch.allowedAdminIds !== undefined) {
+      body.allowed_admin_ids = patch.allowedAdminIds
+        .map((item) => String(item || '').trim())
+        .filter(Boolean);
+    }
     if (patch.commands !== undefined) {
       body.commands_config = patch.commands;
+    }
+    if (platform === 'telegram' || platform === 'rubika') {
+      if (patch.clearBotToken) {
+        body.clear_bot_token = true;
+      } else if (patch.botToken !== undefined && patch.botToken.trim()) {
+        body.bot_token = patch.botToken.trim();
+      }
     }
     if (patch.telethonPatch && platform === 'telegram_supplemental') {
       const tp = patch.telethonPatch;
@@ -3435,7 +2901,12 @@ export const kashanehApi = {
       }
     }
 
-    const { telethonPatch: _omitSecrets, ...safePatch } = patch;
+    const {
+      telethonPatch: _omitSecrets,
+      botToken: _omitBotToken,
+      clearBotToken: _omitClearBotToken,
+      ...safePatch
+    } = patch;
     const list = readStorage<SocialChannelConfig[]>(STORAGE_KEYS.social, INITIAL_SOCIAL_CHANNELS);
     const idx = list.findIndex((c) => c.id === id);
     if (idx === -1) throw new ApiRequestError('کانال یافت نشد.', 404);
@@ -3859,7 +3330,6 @@ export const kashanehApi = {
     propertyCode?: string;
     contentText?: string;
   }): Promise<SeoAnalysisResult> {
-    const localProps = readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
     const body = {
       ...payload,
       og_title: payload.ogTitle,
@@ -3870,16 +3340,6 @@ export const kashanehApi = {
       canonical_url: payload.canonicalUrl,
       property_id: payload.propertyId,
       content_text: payload.contentText,
-      catalogRows: isRemoteBackendConfigured()
-        ? undefined
-        : localProps.map((p) => ({
-            id: p.id,
-            code: p.code,
-            title: p.title,
-            seoTitle: p.seoTitle || p.title,
-            seoDescription: p.seoDescription || p.description,
-            slug: p.slug,
-          })),
     };
     const endpoint = '/api/v1/admin/seo/analyze/';
     const raw = isRemoteBackendConfigured()
@@ -3962,6 +3422,45 @@ export const kashanehApi = {
     return readStorage<SystemLog[]>(STORAGE_KEYS.logs, INITIAL_LOGS);
   },
 
+  async getPublicSiteSummary(): Promise<{
+    brandName: string;
+    tagline: string;
+    brandLogoUrl: string;
+    faviconUrl: string;
+    publicSiteUrl: string;
+  }> {
+    try {
+      const raw = isRemoteBackendConfigured()
+        ? await drfFetch<Record<string, unknown>>('/api/v1/settings/public/site/').catch(async () =>
+            drfFetch<Record<string, unknown>>('/api/v1/settings/public/brand/'),
+          )
+        : await sameOriginFetch<Record<string, unknown>>('/api/v1/settings/public/site/').catch(
+            async () => sameOriginFetch<Record<string, unknown>>('/api/v1/settings/public/brand/'),
+          );
+      const summary = {
+        brandName: String(raw.brand_name ?? raw.brandName ?? INITIAL_SITE_SETTINGS.brandName),
+        tagline: String(raw.tagline ?? INITIAL_SITE_SETTINGS.tagline),
+        brandLogoUrl: String(raw.brand_logo_url ?? raw.brandLogoUrl ?? ''),
+        faviconUrl: String(raw.favicon_url ?? raw.faviconUrl ?? ''),
+        publicSiteUrl: String(raw.public_site_url ?? raw.publicSiteUrl ?? ''),
+      };
+      setCentralPublicSiteUrl(summary.publicSiteUrl);
+      syncDocumentFavicon(summary.faviconUrl, summary.brandLogoUrl);
+      return summary;
+    } catch {
+      const local = readStorage<SiteSettings>(STORAGE_KEYS.settings, INITIAL_SITE_SETTINGS);
+      setCentralPublicSiteUrl(local.publicSiteUrl);
+      syncDocumentFavicon(local.faviconUrl, local.brandLogoUrl);
+      return {
+        brandName: local.brandName,
+        tagline: local.tagline,
+        brandLogoUrl: local.brandLogoUrl || '',
+        faviconUrl: local.faviconUrl || '',
+        publicSiteUrl: local.publicSiteUrl || '',
+      };
+    }
+  },
+
   async getSiteSettings(): Promise<SiteSettings> {
     if (isRemoteBackendConfigured()) {
       const [rawSite, rawCommission] = await Promise.all([
@@ -3973,7 +3472,10 @@ export const kashanehApi = {
         }),
         drfFetch<Record<string, unknown>>('/api/v1/commission/config/').catch(() => ({})),
       ]);
-      return normalizeRemoteSiteSettings(rawSite, rawCommission);
+      const normalized = normalizeRemoteSiteSettings(rawSite, rawCommission);
+      setCentralPublicSiteUrl(normalized.publicSiteUrl);
+      syncDocumentFavicon(normalized.faviconUrl, normalized.brandLogoUrl);
+      return normalized;
     }
     const local = readStorage<SiteSettings>(STORAGE_KEYS.settings, INITIAL_SITE_SETTINGS);
     try {
@@ -3985,6 +3487,8 @@ export const kashanehApi = {
         commissionConfig: merged.commissionConfig || local.commissionConfig,
       };
       writeStorage(STORAGE_KEYS.settings, synced);
+      setCentralPublicSiteUrl(synced.publicSiteUrl);
+      syncDocumentFavicon(synced.faviconUrl, synced.brandLogoUrl);
       return synced;
     } catch {
       try {
@@ -3993,13 +3497,18 @@ export const kashanehApi = {
           tagline?: string;
           brandLogoUrl?: string;
         }>('/api/v1/settings/public/brand/');
-        return {
+        const nextLocal: SiteSettings = {
           ...local,
           brandName: brand.brandName || local.brandName,
           tagline: brand.tagline || local.tagline,
           brandLogoUrl: brand.brandLogoUrl ?? local.brandLogoUrl ?? '',
         };
+        setCentralPublicSiteUrl(nextLocal.publicSiteUrl);
+        syncDocumentFavicon(nextLocal.faviconUrl, nextLocal.brandLogoUrl);
+        return nextLocal;
       } catch {
+        setCentralPublicSiteUrl(local.publicSiteUrl);
+        syncDocumentFavicon(local.faviconUrl, local.brandLogoUrl);
         return local;
       }
     }
@@ -4011,6 +3520,8 @@ export const kashanehApi = {
       if (patch.brandName !== undefined) siteBody.brand_name = patch.brandName;
       if (patch.tagline !== undefined) siteBody.tagline = patch.tagline;
       if (patch.brandLogoUrl !== undefined) siteBody.brand_logo_url = patch.brandLogoUrl;
+      if (patch.faviconUrl !== undefined) siteBody.favicon_url = patch.faviconUrl;
+      if (patch.publicSiteUrl !== undefined) siteBody.public_site_url = patch.publicSiteUrl;
       if (patch.primaryColor !== undefined) siteBody.primary_color = patch.primaryColor;
       if (patch.secondaryColor !== undefined) siteBody.secondary_color = patch.secondaryColor;
       if (patch.mainPhone !== undefined) siteBody.main_phone = patch.mainPhone;
@@ -4058,6 +3569,8 @@ export const kashanehApi = {
         rawSite,
         rawCommission ?? (await drfFetch<Record<string, unknown>>('/api/v1/commission/config/').catch(() => ({})))
       );
+      setCentralPublicSiteUrl(updated.publicSiteUrl);
+      syncDocumentFavicon(updated.faviconUrl, updated.brandLogoUrl);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kashaneh:site-settings-updated', { detail: updated }));
       }
@@ -4072,6 +3585,8 @@ export const kashanehApi = {
     });
     const updated = normalizeRemoteSiteSettings(rawSaved, {});
     writeStorage(STORAGE_KEYS.settings, updated);
+    setCentralPublicSiteUrl(updated.publicSiteUrl);
+    syncDocumentFavicon(updated.faviconUrl, updated.brandLogoUrl);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('kashaneh:site-settings-updated', { detail: updated }));
       window.dispatchEvent(new CustomEvent('kashaneh:about-contact-updated'));
@@ -4424,6 +3939,19 @@ export const kashanehApi = {
           ...(patch.rateLimitPerDay !== undefined ? { rate_limit_per_day: patch.rateLimitPerDay } : {}),
           ...(patch.welcomeMessage !== undefined ? { welcome_message: patch.welcomeMessage } : {}),
           ...(patch.systemPrompt !== undefined ? { system_prompt: patch.systemPrompt } : {}),
+          ...(patch.adPromptMaster !== undefined ? { ad_prompt_master: patch.adPromptMaster } : {}),
+          ...(patch.adPromptEmojiLevel !== undefined
+            ? { ad_prompt_emoji_level: patch.adPromptEmojiLevel }
+            : {}),
+          ...(patch.adPromptParagraphStyle !== undefined
+            ? { ad_prompt_paragraph_style: patch.adPromptParagraphStyle }
+            : {}),
+          ...(patch.adPromptToneStyle !== undefined
+            ? { ad_prompt_tone_style: patch.adPromptToneStyle }
+            : {}),
+          ...(patch.adPromptStructure !== undefined
+            ? { ad_prompt_structure: patch.adPromptStructure }
+            : {}),
         }
       : {
           ...patch,
@@ -4845,13 +4373,14 @@ export const kashanehApi = {
 
   async previewBotProperty(
     platform: BotPlatform,
-    payload: { propertyId: string; templateId?: string; templateKey?: string }
+    payload: { propertyId: string; templateId?: string; templateKey?: string; mediaIds?: string[] }
   ): Promise<BotPreviewResult> {
     const endpoint = `/api/v1/admin/bots/${platform}/preview/`;
     const body = {
       property_id: payload.propertyId,
       ...(payload.templateId ? { template_id: payload.templateId } : {}),
       ...(payload.templateKey ? { template_key: payload.templateKey } : {}),
+      ...(Array.isArray(payload.mediaIds) ? { media_ids: payload.mediaIds } : {}),
     };
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
@@ -4863,6 +4392,7 @@ export const kashanehApi = {
         : rawPlat === 'telegram_supplemental'
           ? 'telegram_supplemental'
           : 'telegram';
+    const mediaItems = normalizeAdPreviewMediaItems(raw.media_items ?? raw.mediaItems);
     return {
       platform: normalizedPlat,
       destination: String(raw.destination ?? ''),
@@ -4876,6 +4406,10 @@ export const kashanehApi = {
       skippedFields: Array.isArray(raw.skipped_fields ?? raw.skippedFields)
         ? ((raw.skipped_fields ?? raw.skippedFields) as unknown[]).map((x) => String(x))
         : [],
+      mediaItems,
+      availableMedia: normalizeAdPreviewMediaItems(raw.available_media ?? raw.availableMedia),
+      mediaPolicy: normalizeAdTemplateMediaPolicy(raw.media_policy ?? raw.mediaPolicy),
+      mediaCount: Number(raw.media_count ?? raw.mediaCount ?? mediaItems.length) || 0,
     };
   },
 
@@ -4887,6 +4421,7 @@ export const kashanehApi = {
       templateKey?: string;
       captionOverride?: string;
       destination?: string;
+      mediaIds?: string[];
     }
   ): Promise<PublicationHistoryItem> {
     const endpoint = `/api/v1/admin/bots/${platform}/publish/`;
@@ -4896,6 +4431,7 @@ export const kashanehApi = {
       ...(payload.templateKey ? { template_key: payload.templateKey } : {}),
       ...(payload.captionOverride ? { caption_override: payload.captionOverride } : {}),
       ...(payload.destination ? { destination: payload.destination } : {}),
+      ...(Array.isArray(payload.mediaIds) ? { media_ids: payload.mediaIds } : {}),
     });
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
@@ -4992,6 +4528,7 @@ export const kashanehApi = {
     sampleDealType?: string;
     templateOverride?: Partial<AdTemplateWritePayload>;
     propertyData?: Record<string, unknown>;
+    mediaIds?: string[];
   }): Promise<AdTemplatePreviewResult> {
     if (!isRemoteBackendConfigured()) {
       await syncCatalogSnapshot();
@@ -5004,6 +4541,7 @@ export const kashanehApi = {
       ...(payload.includePrice !== undefined ? { include_price: payload.includePrice } : {}),
       ...(payload.sampleDealType ? { sample_deal_type: payload.sampleDealType } : {}),
       ...(payload.propertyData ? { property_data: payload.propertyData } : {}),
+      ...(Array.isArray(payload.mediaIds) ? { media_ids: payload.mediaIds } : {}),
       ...(payload.templateOverride
         ? { template_override: toAdTemplateSnakePayload(payload.templateOverride) }
         : {}),
@@ -5011,6 +4549,7 @@ export const kashanehApi = {
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
       : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) });
+    const mediaItems = normalizeAdPreviewMediaItems(raw.media_items ?? raw.mediaItems);
     return {
       renderedText: String(raw.rendered_text ?? raw.renderedText ?? ''),
       templateId: String(raw.template_id ?? raw.templateId ?? ''),
@@ -5025,7 +4564,81 @@ export const kashanehApi = {
         : [],
       propertyCode: String(raw.property_code ?? raw.propertyCode ?? ''),
       propertyTitle: String(raw.property_title ?? raw.propertyTitle ?? ''),
+      mediaItems,
+      availableMedia: normalizeAdPreviewMediaItems(raw.available_media ?? raw.availableMedia),
+      mediaPolicy: normalizeAdTemplateMediaPolicy(raw.media_policy ?? raw.mediaPolicy),
+      mediaCount: Number(raw.media_count ?? raw.mediaCount ?? mediaItems.length) || 0,
     };
+  },
+
+  async polishAdWithChatbot(payload: {
+    renderedText: string;
+    propertyId?: string;
+    propertyCode?: string;
+  }): Promise<AdPolishResult> {
+    const endpoint = '/api/v1/admin/ad-templates/polish-with-ai/';
+    const body = {
+      rendered_text: payload.renderedText,
+      ...(payload.propertyId ? { property_id: payload.propertyId } : {}),
+      ...(payload.propertyCode ? { property_code: payload.propertyCode } : {}),
+    };
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify(body) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+    return {
+      polishedText: String(raw.polished_text ?? raw.polishedText ?? ''),
+      usedAiModel: Boolean(raw.used_ai_model ?? raw.usedAiModel),
+      mode:
+        (raw.mode === 'llm' ? 'llm' : 'structured_fallback') as 'llm' | 'structured_fallback',
+      notice: String(raw.notice ?? ''),
+    };
+  },
+
+  async downloadPropertyMediaZip(propertyId: string, filenameHint?: string): Promise<void> {
+    const cleanId = propertyId.trim();
+    if (!cleanId) {
+      throw new ApiRequestError('ابتدا یک ملک مبنا را انتخاب کنید.', 400);
+    }
+    const baseUrl = isRemoteBackendConfigured() ? getApiBaseUrl() : '';
+    const token = getStoredAccessToken();
+    const scopeUser = getStoredUserScope();
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (scopeUser) headers.set('X-Kashaneh-User', scopeUser);
+
+    const response = await fetch(
+      `${baseUrl}/api/v1/admin/properties/${encodeURIComponent(cleanId)}/media-zip/`,
+      {
+        method: 'GET',
+        headers,
+      }
+    );
+
+    if (!response.ok) {
+      let detail = 'امکان دریافت فایل فشرده رسانه های این ملک وجود ندارد.';
+      try {
+        const errPayload = (await response.json()) as { detail?: string };
+        if (errPayload?.detail) detail = errPayload.detail;
+      } catch {
+        // non-JSON response fallback
+      }
+      throw new ApiRequestError(detail, response.status);
+    }
+
+    const blob = await response.blob();
+    const safeHint = (filenameHint || cleanId).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'property';
+    const downloadName = `property-${safeHint}-media.zip`;
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = downloadName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
   },
 
   async listAdTemplateHistory(filters?: {
@@ -5092,7 +4705,423 @@ export const kashanehApi = {
       draft: normalizeChatbotAdDraft((raw.draft as Record<string, unknown>) ?? {}),
     };
   },
+
+  // ---------------- DATA PURGE & RECYCLE BIN ----------------
+  async getDataPurgeSummary(): Promise<DataPurgeSummary> {
+    const endpoint = '/api/v1/admin/data-purge/summary/';
+    return isRemoteBackendConfigured()
+      ? drfFetch<DataPurgeSummary>(endpoint)
+      : sameOriginFetch<DataPurgeSummary>(endpoint);
+  },
+
+  async listDataPurgeCandidates(filters?: {
+    entityType?: DataPurgeEntityType | 'all';
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResponse<DataPurgeCandidate>> {
+    const params = new URLSearchParams();
+    if (filters?.entityType && filters.entityType !== 'all') {
+      params.set('entityType', filters.entityType);
+    }
+    if (filters?.q?.trim()) params.set('q', filters.q.trim());
+    if (filters?.page) params.set('page', String(filters.page));
+    if (filters?.pageSize) params.set('pageSize', String(filters.pageSize));
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/data-purge/candidates/${qs ? `?${qs}` : ''}`;
+    return isRemoteBackendConfigured()
+      ? drfFetch<PaginatedResponse<DataPurgeCandidate>>(endpoint)
+      : sameOriginFetch<PaginatedResponse<DataPurgeCandidate>>(endpoint);
+  },
+
+  async listDataPurgeRecycleBin(filters?: {
+    entityType?: DataPurgeEntityType | 'all';
+    deletedBy?: string;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResponse<DataPurgeRecycleBinItem>> {
+    const params = new URLSearchParams();
+    if (filters?.entityType && filters.entityType !== 'all') {
+      params.set('entityType', filters.entityType);
+    }
+    if (filters?.deletedBy?.trim()) params.set('deletedBy', filters.deletedBy.trim());
+    if (filters?.q?.trim()) params.set('q', filters.q.trim());
+    if (filters?.page) params.set('page', String(filters.page));
+    if (filters?.pageSize) params.set('pageSize', String(filters.pageSize));
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/data-purge/recycle-bin/${qs ? `?${qs}` : ''}`;
+    return isRemoteBackendConfigured()
+      ? drfFetch<PaginatedResponse<DataPurgeRecycleBinItem>>(endpoint)
+      : sameOriginFetch<PaginatedResponse<DataPurgeRecycleBinItem>>(endpoint);
+  },
+
+  async softDeleteDataPurge(payload: {
+    targets: DataPurgeTargetInput[];
+    reason?: string;
+  }): Promise<DataPurgeSoftDeleteResult> {
+    const endpoint = '/api/v1/admin/data-purge/soft-delete/';
+    const body = JSON.stringify({
+      targets: payload.targets,
+      reason: payload.reason?.trim() ?? '',
+    });
+    return isRemoteBackendConfigured()
+      ? drfFetch<DataPurgeSoftDeleteResult>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<DataPurgeSoftDeleteResult>(endpoint, { method: 'POST', body });
+  },
+
+  async restoreDataPurge(payload: {
+    targets: DataPurgeTargetInput[];
+    reason?: string;
+  }): Promise<DataPurgeRestoreResult> {
+    const endpoint = '/api/v1/admin/data-purge/restore/';
+    const body = JSON.stringify({
+      targets: payload.targets,
+      reason: payload.reason?.trim() ?? '',
+    });
+    return isRemoteBackendConfigured()
+      ? drfFetch<DataPurgeRestoreResult>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<DataPurgeRestoreResult>(endpoint, { method: 'POST', body });
+  },
+
+  async analyzeDataPurgeDependencies(
+    targets: DataPurgeTargetInput[]
+  ): Promise<{ results: DataPurgeDependencyResult[] }> {
+    const endpoint = '/api/v1/admin/data-purge/dependencies/';
+    const body = JSON.stringify({ targets });
+    return isRemoteBackendConfigured()
+      ? drfFetch<{ results: DataPurgeDependencyResult[] }>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<{ results: DataPurgeDependencyResult[] }>(endpoint, { method: 'POST', body });
+  },
+
+  async permanentDeleteDataPurge(payload: {
+    targets: DataPurgeTargetInput[];
+    secondaryConfirmed: boolean;
+    confirmationPhrase: string;
+    reason?: string;
+  }): Promise<DataPurgePermanentDeleteResult> {
+    const endpoint = '/api/v1/admin/data-purge/permanent-delete/';
+    const body = JSON.stringify({
+      targets: payload.targets,
+      secondaryConfirmed: payload.secondaryConfirmed,
+      confirmationPhrase: payload.confirmationPhrase.trim(),
+      reason: payload.reason?.trim() ?? '',
+    });
+    return isRemoteBackendConfigured()
+      ? drfFetch<DataPurgePermanentDeleteResult>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<DataPurgePermanentDeleteResult>(endpoint, { method: 'POST', body });
+  },
+
+  async listDataPurgeAuditLogs(filters?: {
+    entityType?: DataPurgeEntityType | 'all';
+    actionType?: string;
+    actor?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResponse<DataPurgeAuditLogEntry>> {
+    const params = new URLSearchParams();
+    if (filters?.entityType && filters.entityType !== 'all') {
+      params.set('entityType', filters.entityType);
+    }
+    if (filters?.actionType && filters.actionType !== 'all') {
+      params.set('actionType', filters.actionType);
+    }
+    if (filters?.actor?.trim()) params.set('actor', filters.actor.trim());
+    if (filters?.page) params.set('page', String(filters.page));
+    if (filters?.pageSize) params.set('pageSize', String(filters.pageSize));
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/data-purge/audit-logs/${qs ? `?${qs}` : ''}`;
+    return isRemoteBackendConfigured()
+      ? drfFetch<PaginatedResponse<DataPurgeAuditLogEntry>>(endpoint)
+      : sameOriginFetch<PaginatedResponse<DataPurgeAuditLogEntry>>(endpoint);
+  },
+
+  // ---------------- SMS.IR OTP GATEWAY ----------------
+  async getSmsSettings(): Promise<SmsIrSettings> {
+    const endpoint = '/api/v1/admin/sms/settings/';
+    return isRemoteBackendConfigured()
+      ? drfFetch<SmsIrSettings>(endpoint)
+      : sameOriginFetch<SmsIrSettings>(endpoint);
+  },
+
+  async updateSmsSettings(payload: SmsIrSettingsUpdatePayload): Promise<SmsIrSettings> {
+    const endpoint = '/api/v1/admin/sms/settings/';
+    const body = JSON.stringify(payload);
+    return isRemoteBackendConfigured()
+      ? drfFetch<SmsIrSettings>(endpoint, { method: 'PUT', body })
+      : sameOriginFetch<SmsIrSettings>(endpoint, { method: 'PUT', body });
+  },
+
+  async testSmsConnection(environment?: SmsIrEnvironment): Promise<{
+    ok: boolean;
+    environment: SmsIrEnvironment;
+    credit: number | null;
+    linesCount: number;
+    message: string;
+    settings: SmsIrSettings;
+  }> {
+    const endpoint = '/api/v1/admin/sms/test/';
+    const body = JSON.stringify(environment ? { environment } : {});
+    return isRemoteBackendConfigured()
+      ? drfFetch(endpoint, { method: 'POST', body })
+      : sameOriginFetch(endpoint, { method: 'POST', body });
+  },
+
+  async getSmsCredit(environment?: SmsIrEnvironment): Promise<{
+    environment: SmsIrEnvironment;
+    credit: number;
+    simulated?: boolean;
+  }> {
+    const qs = environment ? `?environment=${encodeURIComponent(environment)}` : '';
+    const endpoint = `/api/v1/admin/sms/credit/${qs}`;
+    return isRemoteBackendConfigured() ? drfFetch(endpoint) : sameOriginFetch(endpoint);
+  },
+
+  async getSmsLines(environment?: SmsIrEnvironment): Promise<{
+    environment: SmsIrEnvironment;
+    lines: string[];
+    simulated?: boolean;
+  }> {
+    const qs = environment ? `?environment=${encodeURIComponent(environment)}` : '';
+    const endpoint = `/api/v1/admin/sms/lines/${qs}`;
+    return isRemoteBackendConfigured() ? drfFetch(endpoint) : sameOriginFetch(endpoint);
+  },
+
+  async listSmsTemplates(environment?: SmsIrEnvironment): Promise<{
+    environment: SmsIrEnvironment;
+    results: SmsIrTemplate[];
+    isolatedSandbox: boolean;
+  }> {
+    const qs = environment ? `?environment=${encodeURIComponent(environment)}` : '';
+    const endpoint = `/api/v1/admin/sms/templates/${qs}`;
+    return isRemoteBackendConfigured() ? drfFetch(endpoint) : sameOriginFetch(endpoint);
+  },
+
+  async createSmsTemplate(payload: {
+    name: string;
+    content: string;
+    environment?: SmsIrEnvironment;
+  }): Promise<SmsIrTemplate> {
+    const endpoint = '/api/v1/admin/sms/templates/';
+    const body = JSON.stringify(payload);
+    return isRemoteBackendConfigured()
+      ? drfFetch<SmsIrTemplate>(endpoint, { method: 'POST', body })
+      : sameOriginFetch<SmsIrTemplate>(endpoint, { method: 'POST', body });
+  },
+
+  async updateSmsTemplate(
+    templateId: number,
+    payload: { name: string; content: string; environment?: SmsIrEnvironment }
+  ): Promise<SmsIrTemplate> {
+    const endpoint = `/api/v1/admin/sms/templates/${templateId}/`;
+    const body = JSON.stringify(payload);
+    return isRemoteBackendConfigured()
+      ? drfFetch<SmsIrTemplate>(endpoint, { method: 'PUT', body })
+      : sameOriginFetch<SmsIrTemplate>(endpoint, { method: 'PUT', body });
+  },
+
+  async deleteSmsTemplate(
+    templateId: number,
+    environment?: SmsIrEnvironment
+  ): Promise<{ deleted: boolean; templateId: number }> {
+    const qs = environment ? `?environment=${encodeURIComponent(environment)}` : '';
+    const endpoint = `/api/v1/admin/sms/templates/${templateId}/${qs}`;
+    return isRemoteBackendConfigured()
+      ? drfFetch(endpoint, { method: 'DELETE' })
+      : sameOriginFetch(endpoint, { method: 'DELETE' });
+  },
+
+  async listSmsLogs(filters?: {
+    environment?: SmsIrEnvironment | 'all';
+    status?: string;
+  }): Promise<{ results: SmsIrMessageLog[] }> {
+    const params = new URLSearchParams();
+    if (filters?.environment && filters.environment !== 'all') {
+      params.set('environment', filters.environment);
+    }
+    if (filters?.status && filters.status !== 'all') {
+      params.set('status', filters.status);
+    }
+    const qs = params.toString();
+    const endpoint = `/api/v1/admin/sms/logs/${qs ? `?${qs}` : ''}`;
+    return isRemoteBackendConfigured() ? drfFetch(endpoint) : sameOriginFetch(endpoint);
+  },
+
+  async checkSmsLogDelivery(messageId: string): Promise<SmsIrMessageLog> {
+    const endpoint = `/api/v1/admin/sms/logs/${encodeURIComponent(messageId)}/check-delivery/`;
+    return isRemoteBackendConfigured()
+      ? drfFetch<SmsIrMessageLog>(endpoint, { method: 'POST', body: '{}' })
+      : sameOriginFetch<SmsIrMessageLog>(endpoint, { method: 'POST', body: '{}' });
+  },
+
+  // ---------------- SITE CONTENT (FAQ, PRIVACY, TERMS) ----------------
+  async getPublicSiteContent(docType?: 'faq' | 'privacy' | 'terms'): Promise<PublicSiteContentPayload> {
+    const qs = docType ? `?doc_type=${encodeURIComponent(docType)}` : '';
+    const endpoint = `/api/v1/content/public/${qs}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return {
+      faqs: Array.isArray(raw.faqs)
+        ? (raw.faqs as Array<Record<string, unknown>>).map(normalizeManagedFaqItem)
+        : [],
+      privacy: Array.isArray(raw.privacy)
+        ? (raw.privacy as Array<Record<string, unknown>>).map(normalizeLegalContentSection)
+        : [],
+      terms: Array.isArray(raw.terms)
+        ? (raw.terms as Array<Record<string, unknown>>).map(normalizeLegalContentSection)
+        : [],
+    };
+  },
+
+  async listAdminFaqs(): Promise<ManagedFaqItem[]> {
+    const endpoint = '/api/v1/admin/site-content/faqs/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ results?: Array<Record<string, unknown>> }>(endpoint)
+      : await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>(endpoint);
+    return Array.isArray(raw.results) ? raw.results.map(normalizeManagedFaqItem) : [];
+  },
+
+  async createAdminFaq(payload: FaqWritePayload): Promise<ManagedFaqItem> {
+    const body = JSON.stringify({
+      category: payload.category,
+      question: payload.question,
+      answer: payload.answer,
+      is_active: payload.isActive ?? true,
+      sort_order: payload.sortOrder,
+    });
+    const endpoint = '/api/v1/admin/site-content/faqs/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return normalizeManagedFaqItem(raw);
+  },
+
+  async updateAdminFaq(id: string, patch: Partial<FaqWritePayload>): Promise<ManagedFaqItem> {
+    const payload: Record<string, unknown> = {};
+    if (patch.category !== undefined) payload.category = patch.category;
+    if (patch.question !== undefined) payload.question = patch.question;
+    if (patch.answer !== undefined) payload.answer = patch.answer;
+    if (patch.isActive !== undefined) payload.is_active = patch.isActive;
+    if (patch.sortOrder !== undefined) payload.sort_order = patch.sortOrder;
+    const body = JSON.stringify(payload);
+    const endpoint = `/api/v1/admin/site-content/faqs/${encodeURIComponent(id)}/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body });
+    return normalizeManagedFaqItem(raw);
+  },
+
+  async deleteAdminFaq(id: string): Promise<{ deleted: boolean; id: string }> {
+    const endpoint = `/api/v1/admin/site-content/faqs/${encodeURIComponent(id)}/`;
+    return isRemoteBackendConfigured()
+      ? drfFetch(endpoint, { method: 'DELETE' })
+      : sameOriginFetch(endpoint, { method: 'DELETE' });
+  },
+
+  async reorderAdminFaqs(orderedIds: string[]): Promise<ManagedFaqItem[]> {
+    const body = JSON.stringify({ ordered_ids: orderedIds });
+    const endpoint = '/api/v1/admin/site-content/faqs/reorder/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ results?: Array<Record<string, unknown>> }>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>(endpoint, { method: 'POST', body });
+    return Array.isArray(raw.results) ? raw.results.map(normalizeManagedFaqItem) : [];
+  },
+
+  async listAdminLegalSections(docType?: LegalDocType): Promise<LegalContentSection[]> {
+    const qs = docType ? `?doc_type=${encodeURIComponent(docType)}` : '';
+    const endpoint = `/api/v1/admin/site-content/legal/${qs}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ results?: Array<Record<string, unknown>> }>(endpoint)
+      : await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>(endpoint);
+    return Array.isArray(raw.results) ? raw.results.map(normalizeLegalContentSection) : [];
+  },
+
+  async createAdminLegalSection(payload: LegalContentWritePayload): Promise<LegalContentSection> {
+    const body = JSON.stringify({
+      doc_type: payload.docType,
+      title: payload.title,
+      summary: payload.summary ?? '',
+      content: payload.content,
+      is_active: payload.isActive ?? true,
+      sort_order: payload.sortOrder,
+      version_label: payload.versionLabel ?? 'آذر ۱۴۰۴',
+    });
+    const endpoint = '/api/v1/admin/site-content/legal/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return normalizeLegalContentSection(raw);
+  },
+
+  async updateAdminLegalSection(
+    id: string,
+    patch: Partial<LegalContentWritePayload>
+  ): Promise<LegalContentSection> {
+    const payload: Record<string, unknown> = {};
+    if (patch.docType !== undefined) payload.doc_type = patch.docType;
+    if (patch.title !== undefined) payload.title = patch.title;
+    if (patch.summary !== undefined) payload.summary = patch.summary;
+    if (patch.content !== undefined) payload.content = patch.content;
+    if (patch.isActive !== undefined) payload.is_active = patch.isActive;
+    if (patch.sortOrder !== undefined) payload.sort_order = patch.sortOrder;
+    if (patch.versionLabel !== undefined) payload.version_label = patch.versionLabel;
+    const body = JSON.stringify(payload);
+    const endpoint = `/api/v1/admin/site-content/legal/${encodeURIComponent(id)}/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body });
+    return normalizeLegalContentSection(raw);
+  },
+
+  async deleteAdminLegalSection(id: string): Promise<{ deleted: boolean; id: string }> {
+    const endpoint = `/api/v1/admin/site-content/legal/${encodeURIComponent(id)}/`;
+    return isRemoteBackendConfigured()
+      ? drfFetch(endpoint, { method: 'DELETE' })
+      : sameOriginFetch(endpoint, { method: 'DELETE' });
+  },
+
+  async reorderAdminLegalSections(
+    docType: LegalDocType,
+    orderedIds: string[]
+  ): Promise<LegalContentSection[]> {
+    const body = JSON.stringify({ doc_type: docType, ordered_ids: orderedIds });
+    const endpoint = '/api/v1/admin/site-content/legal/reorder/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ results?: Array<Record<string, unknown>> }>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<{ results?: Array<Record<string, unknown>> }>(endpoint, { method: 'POST', body });
+    return Array.isArray(raw.results) ? raw.results.map(normalizeLegalContentSection) : [];
+  },
 };
+
+function normalizeManagedFaqItem(raw: Record<string, unknown>): ManagedFaqItem {
+  return {
+    id: String(raw.id ?? ''),
+    category: String(raw.category ?? 'عمومی'),
+    question: String(raw.question ?? ''),
+    answer: String(raw.answer ?? ''),
+    isActive: Boolean(raw.is_active ?? raw.isActive ?? true),
+    sortOrder: Number(raw.sort_order ?? raw.sortOrder ?? 1) || 1,
+    createdAt: raw.created_at ? String(raw.created_at) : undefined,
+    updatedAt: raw.updated_at ? String(raw.updated_at) : undefined,
+  };
+}
+
+function normalizeLegalContentSection(raw: Record<string, unknown>): LegalContentSection {
+  const docType = String(raw.doc_type ?? raw.docType ?? 'privacy') === 'terms' ? 'terms' : 'privacy';
+  return {
+    id: String(raw.id ?? ''),
+    docType,
+    title: String(raw.title ?? ''),
+    summary: String(raw.summary ?? ''),
+    content: String(raw.content ?? ''),
+    isActive: Boolean(raw.is_active ?? raw.isActive ?? true),
+    sortOrder: Number(raw.sort_order ?? raw.sortOrder ?? 1) || 1,
+    versionLabel: String(raw.version_label ?? raw.versionLabel ?? 'آذر ۱۴۰۴'),
+    createdAt: raw.created_at ? String(raw.created_at) : undefined,
+    updatedAt: raw.updated_at ? String(raw.updated_at) : undefined,
+  };
+}
 
 const FORBIDDEN_PLACEHOLDER_HOSTS = ['change_me', 'example.com', 'example.invalid', 'localhost'];
 
@@ -5410,6 +5439,23 @@ function normalizeRemoteAdminUser(raw: Record<string, unknown>): UserAccount {
   };
 }
 
+function normalizeRemoteCustomerUser(raw: Record<string, unknown>): UserAccount {
+  const firstName = String(raw.first_name ?? raw.firstName ?? 'کاربر');
+  const lastName = String(raw.last_name ?? raw.lastName ?? '');
+  const fullName = String(raw.full_name ?? raw.fullName ?? `${firstName} ${lastName}`.trim());
+  return {
+    id: String(raw.id ?? ''),
+    firstName,
+    lastName,
+    fullName,
+    phone: String(raw.phone ?? ''),
+    role: 'user',
+    isActive: true,
+    joinedAt: String(raw.joined_at ?? raw.joinedAt ?? new Date().toISOString()),
+    lastLoginAt: new Date().toISOString(),
+  };
+}
+
 function normalizeTelethonChannelConfig(
   raw: Record<string, unknown> | null | undefined
 ): TelethonChannelConfig | null {
@@ -5471,6 +5517,13 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
     raw.telethon && typeof raw.telethon === 'object'
       ? (raw.telethon as Record<string, unknown>)
       : null;
+  const allowedAdminsRaw = Array.isArray(raw.allowed_admin_ids)
+    ? raw.allowed_admin_ids
+    : Array.isArray(raw.allowedAdminIds)
+      ? raw.allowedAdminIds
+      : [];
+  const tokenConfiguredVal =
+    raw.token_configured !== undefined ? Boolean(raw.token_configured) : undefined;
   return {
     id: String(raw.id ?? platform),
     platform,
@@ -5479,8 +5532,17 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
     envEnabled: raw.env_enabled !== undefined ? Boolean(raw.env_enabled) : undefined,
     connectionStatus: conn,
     statusReason: raw.status_reason ? String(raw.status_reason) : undefined,
-    tokenConfigured:
-      raw.token_configured !== undefined ? Boolean(raw.token_configured) : undefined,
+    tokenConfigured: tokenConfiguredVal,
+    hasToken:
+      raw.has_token !== undefined
+        ? Boolean(raw.has_token)
+        : raw.hasToken !== undefined
+          ? Boolean(raw.hasToken)
+          : tokenConfiguredVal,
+    tokenMasked: String(raw.token_masked ?? raw.tokenMasked ?? ''),
+    credentialSource: String(raw.credential_source ?? raw.credentialSource ?? 'none'),
+    envTokenConfigured: Boolean(raw.env_token_configured ?? raw.envTokenConfigured ?? false),
+    allowedAdminIds: allowedAdminsRaw.map((x) => String(x || '').trim()).filter(Boolean),
     pollingActive:
       raw.polling_active !== undefined ? Boolean(raw.polling_active) : undefined,
     botUsername: raw.bot_username ? String(raw.bot_username) : undefined,
@@ -5579,6 +5641,9 @@ function normalizeRemoteSeoSettings(
         new Date().toISOString()
     ),
     indexedUrlsCount: Number(raw.indexedUrlsCount ?? indexedUrlsCount) || indexedUrlsCount,
+    effectivePublicSiteUrl: String(
+      raw.effectivePublicSiteUrl ?? raw.effective_public_site_url ?? '',
+    ),
   };
 }
 
@@ -5595,6 +5660,8 @@ function normalizeRemoteSiteSettings(
     brandName: String(rawSite.brand_name ?? rawSite.brandName ?? INITIAL_SITE_SETTINGS.brandName),
     tagline: String(rawSite.tagline ?? INITIAL_SITE_SETTINGS.tagline),
     brandLogoUrl: String(rawSite.brand_logo_url ?? rawSite.brandLogoUrl ?? ''),
+    faviconUrl: String(rawSite.favicon_url ?? rawSite.faviconUrl ?? ''),
+    publicSiteUrl: String(rawSite.public_site_url ?? rawSite.publicSiteUrl ?? ''),
     primaryColor: String(
       rawSite.primary_color ?? rawSite.primaryColor ?? INITIAL_SITE_SETTINGS.primaryColor
     ),
@@ -5731,6 +5798,12 @@ const DEFAULT_CHATBOT_ADMIN_SETTINGS: ChatbotAdminSettings = {
     'سلام! من دستیار هوشمند املاک کاشانه هستم. درباره خرید، فروش، رهن، اجاره یا جست و جوی ملک در تبریز سوال خود را بپرسید.',
   systemPrompt:
     'شما دستیار هوشمند و مودب سامانه املاک کاشانه هستید و به زبان فارسی پاسخ های دقیق و کاربردی ارائه می دهید.',
+  adPromptMaster:
+    'شما متخصص نگارش و بهینه سازی آگهی های املاک کاشانه هستید. متن آگهی را حرفه ای، خوانا، جذاب و با بندبندی منظم آماده انتشار در تلگرام و روبیکا بازنویسی کنید.',
+  adPromptEmojiLevel: 'balanced',
+  adPromptParagraphStyle: 'balanced',
+  adPromptToneStyle: 'formal',
+  adPromptStructure: ['عنوان جذاب', 'مشخصات فنی', 'شرایط مالی', 'اطلاعات تماس'],
   lastConnectionStatus: 'not_tested',
   lastTestedAt: null,
   lastErrorMessage: '',
@@ -5791,6 +5864,35 @@ function normalizeRemoteChatbotAdminSettings(raw: Record<string, unknown>): Chat
         'سلام! من دستیار هوشمند املاک کاشانه هستم. سوال خود را درباره خرید، فروش، رهن یا اجاره بپرسید.'
     ),
     systemPrompt: String(raw.system_prompt ?? raw.systemPrompt ?? ''),
+    adPromptMaster: String(
+      raw.ad_prompt_master ??
+        raw.adPromptMaster ??
+        'متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن.'
+    ),
+    adPromptEmojiLevel: ((): ChatbotAdEmojiLevel => {
+      const val = String(raw.ad_prompt_emoji_level ?? raw.adPromptEmojiLevel ?? 'balanced');
+      return val === 'none' || val === 'high' ? val : 'balanced';
+    })(),
+    adPromptParagraphStyle: ((): ChatbotAdParagraphStyle => {
+      const val = String(raw.ad_prompt_paragraph_style ?? raw.adPromptParagraphStyle ?? 'balanced');
+      return val === 'compact' || val === 'spacious' ? val : 'balanced';
+    })(),
+    adPromptToneStyle: ((): ChatbotAdToneStyle => {
+      const val = String(raw.ad_prompt_tone_style ?? raw.adPromptToneStyle ?? 'formal');
+      return val === 'persuasive' || val === 'luxury' ? val : 'formal';
+    })(),
+    adPromptStructure: Array.isArray(raw.ad_prompt_structure ?? raw.adPromptStructure)
+      ? ((raw.ad_prompt_structure ?? raw.adPromptStructure) as unknown[])
+          .map((x) => String(x || '').trim())
+          .filter(Boolean)
+      : [
+          'عنوان جذاب و معرفی کوتاه ملک',
+          'کد ملک، نوع معامله و محدوده جغرافیایی',
+          'متراژ، تعداد اتاق و مشخصات فنی',
+          'شرایط قیمت یا رهن و اجاره',
+          'امکانات و مزایای شاخص',
+          'فراخوان تماس با دفتر املاک کاشانه',
+        ],
     lastConnectionStatus: (String(
       raw.last_connection_status ?? raw.lastConnectionStatus ?? 'not_tested'
     ) as ChatbotConnectionStatus),
@@ -5875,7 +5977,10 @@ function normalizeMediaAsset(raw: Record<string, unknown>): MediaAsset {
     dimensions: String(raw.dimensions ?? (mime.startsWith('video/') ? 'ویدئو' : 'تصویر استاندارد')),
     sizeLabel: String(raw.sizeLabel ?? raw.size_label ?? ''),
     sizeBytes: Number(raw.sizeBytes ?? raw.size_bytes ?? 0) || undefined,
+    contentHash: raw.contentHash ?? raw.content_hash ? String(raw.contentHash ?? raw.content_hash) : undefined,
     scope: (raw.scope ? String(raw.scope) : 'library') as MediaAsset['scope'],
+    isPrimary: Boolean(raw.isPrimary ?? raw.is_primary),
+    sortOrder: Number(raw.sortOrder ?? raw.sort_order ?? 0) || 0,
     linkedProperties,
     cmsUsages,
     usageCount: Number(raw.usageCount ?? raw.usage_count ?? linkedProperties.length + cmsUsages.length),
@@ -5885,27 +5990,51 @@ function normalizeMediaAsset(raw: Record<string, unknown>): MediaAsset {
 
 function normalizeCustomRole(raw: Record<string, unknown>): CustomAdminRole {
   const validKeys = new Set<string>(ADMIN_PERMISSION_KEYS);
-  const perms = Array.isArray(raw.permissions)
-    ? (raw.permissions as unknown[]).map((x) => String(x)).filter((k): k is AdminPermissionKey => validKeys.has(k))
+  const rawPermsList = raw.permissions ?? raw.drawer_permissions;
+  const perms = Array.isArray(rawPermsList)
+    ? (rawPermsList as unknown[]).map((x) => String(x)).filter((k): k is AdminPermissionKey => validKeys.has(k))
     : [];
-  const rawActions = (raw.actionPermissions ?? raw.action_permissions ?? {}) as Record<string, unknown>;
-  const actionPermissions = Object.fromEntries(
-    ADMIN_ACTION_KEYS.map((ak) => [ak, Boolean(rawActions[ak])])
-  ) as Record<AdminStandaloneActionKey, boolean>;
+  const rawActions = raw.actionPermissions ?? raw.action_permissions;
+  const actionPermissions = Array.isArray(rawActions)
+    ? (Object.fromEntries(
+        ADMIN_ACTION_KEYS.map((ak) => [ak, rawActions.includes(ak)])
+      ) as Record<AdminStandaloneActionKey, boolean>)
+    : (Object.fromEntries(
+        ADMIN_ACTION_KEYS.map((ak) => [
+          ak,
+          Boolean((rawActions as Record<string, unknown> | undefined)?.[ak]),
+        ])
+      ) as Record<AdminStandaloneActionKey, boolean>);
+
+  const rawSubs = (raw.subsectionPermissions ?? raw.subsection_permissions ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const subsectionPermissions: Record<string, Record<string, boolean>> = {};
+  for (const [mod, val] of Object.entries(rawSubs)) {
+    if (Array.isArray(val)) {
+      subsectionPermissions[mod] = Object.fromEntries(
+        val.map((s) => [String(s), true])
+      );
+    } else if (val && typeof val === 'object') {
+      subsectionPermissions[mod] = Object.fromEntries(
+        Object.entries(val as Record<string, unknown>).map(([k, flag]) => [k, Boolean(flag)])
+      );
+    }
+  }
+
   return {
     id: String(raw.id ?? ''),
-    key: String(raw.key ?? ''),
+    key: String(raw.key ?? raw.slug ?? ''),
     name: String(raw.name ?? ''),
     description: String(raw.description ?? ''),
     permissions: perms,
     crudPermissions: (raw.crudPermissions ?? raw.crud_permissions ?? {}) as Record<string, CrudGrantMap>,
     actionPermissions,
-    subsectionPermissions: (raw.subsectionPermissions ?? raw.subsection_permissions ?? {}) as Record<
-      string,
-      Record<string, boolean>
-    >,
-    isSystemDefault: Boolean(raw.isSystemDefault ?? raw.is_system_default),
+    subsectionPermissions,
+    isSystemDefault: Boolean(raw.isSystemDefault ?? raw.is_system_default ?? raw.is_system),
     isActive: Boolean(raw.isActive ?? raw.is_active ?? true),
+    membersCount: Number(raw.membersCount ?? raw.members_count ?? 0) || 0,
     createdAt: raw.createdAt ? String(raw.createdAt) : raw.created_at ? String(raw.created_at) : undefined,
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : raw.updated_at ? String(raw.updated_at) : undefined,
   };
@@ -6148,82 +6277,8 @@ function toAboutContactSnakePayload(patch: Partial<AboutContactConfig>): Record<
   return out;
 }
 
-async function syncCatalogSnapshot(overrideProps?: Property[]): Promise<void> {
-  if (isRemoteBackendConfigured()) return;
-  try {
-    const props =
-      overrideProps ?? readStorage<Property[]>(STORAGE_KEYS.properties, INITIAL_PROPERTIES);
-    await sameOriginFetch('/api/v1/sync/catalog/', {
-      method: 'POST',
-      body: JSON.stringify({
-        properties: props.map((p) => {
-          const joinedFeatures = [...(p.features ?? []), ...(p.equipment ?? [])].join(' ');
-          return {
-            id: p.id,
-            code: p.code,
-            prefix: p.prefix,
-            slug: p.slug || p.code,
-            title: p.title,
-            dealType: p.dealType,
-            category: p.category,
-            city: p.city,
-            district: p.district,
-            publicLocationLabel: p.publicLocationLabel,
-            price: p.price,
-            pricePerMeter: p.pricePerMeter,
-            deposit: p.deposit,
-            monthlyRent: p.monthlyRent,
-            area: p.area ?? p.landArea,
-            landArea: p.landArea,
-            bedrooms: p.bedrooms,
-            bathrooms: p.bathrooms,
-            floor: p.floor,
-            totalFloors: p.totalFloors,
-            yearBuilt: p.yearBuilt,
-            documentType: p.documentType,
-            habitable: p.habitable,
-            carAccessibleAlley: p.carAccessibleAlley,
-            utilities: p.utilities,
-            equipment: p.equipment,
-            features: p.features,
-            description: p.description,
-            hasElevator: joinedFeatures.includes('آسانسور'),
-            hasParking: joinedFeatures.includes('پارکینگ'),
-            status: p.status,
-            isFeatured: p.isFeatured,
-            locationSelected: p.locationSelected !== false && Boolean(p.publicLatitude ?? p.coordinates),
-            publicLatitude:
-              typeof p.publicLatitude === 'number'
-                ? coarsenPublicCoord(p.publicLatitude)
-                : p.coordinates
-                ? coarsenPublicCoord(p.coordinates.lat)
-                : null,
-            publicLongitude:
-              typeof p.publicLongitude === 'number'
-                ? coarsenPublicCoord(p.publicLongitude)
-                : p.coordinates
-                ? coarsenPublicCoord(p.coordinates.lng)
-                : null,
-            images: Array.isArray(p.images)
-              ? p.images.map((img) => ({ id: img.id, url: img.url, alt: img.alt }))
-              : [],
-            videoUrl: p.videoUrl,
-            seoTitle: p.seoTitle,
-            seoDescription: p.seoDescription,
-            seoKeywords: p.seoKeywords,
-            ogTitle: p.ogTitle,
-            ogDescription: p.ogDescription,
-            ogImageUrl: p.ogImageUrl,
-            canonicalUrl: p.canonicalUrl,
-            schemaType: p.schemaType,
-            noIndex: p.noIndex,
-          };
-        }),
-      }),
-    });
-  } catch {
-    // Non-blocking sync
-  }
+async function syncCatalogSnapshot(_overrideProps?: Property[]): Promise<void> {
+  return;
 }
 
 function normalizeExternalServiceProfile(raw: Record<string, unknown>): ExternalServiceProfile {

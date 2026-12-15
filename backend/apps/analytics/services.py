@@ -16,7 +16,7 @@ from django.db.models.functions import TruncDate
 
 from apps.accounts.models import CustomerUser
 from apps.core.jalali import format_jalali_date
-from apps.customer_requests.models import CustomerAdRequest
+from apps.requests_flow.models import CustomerAdRequest
 from apps.favorites_compare.models import Favorite
 from apps.properties.models import Property
 
@@ -72,7 +72,7 @@ def record_property_view(
 
 
 def build_analytics_overview(*, start_date: date, end_date: date) -> dict[str, Any]:
-    all_props = Property.objects.all()
+    all_props = Property.objects.filter(is_deleted=False)
     status_rows = dict(
         all_props.values_list("status").annotate(c=Count("id")).values_list("status", "c")
     )
@@ -146,7 +146,7 @@ def build_analytics_overview(*, start_date: date, end_date: date) -> dict[str, A
     ]
 
     registered_users_count = CustomerUser.objects.count()
-    all_requests = CustomerAdRequest.objects.all()
+    all_requests = CustomerAdRequest.objects.filter(is_deleted=False)
     total_requests_count = all_requests.count()
     pending_requests_count = all_requests.filter(
         status=CustomerAdRequest.Status.PENDING_REVIEW
@@ -239,7 +239,7 @@ def build_property_analytics_detail(
 def export_analytics_rows(*, start_date: date, end_date: date) -> list[dict[str, Any]]:
     """Return exportable analytics rows (strictly excluding confidential owner/location fields)."""
     props = (
-        Property.objects.select_related("category", "city", "district")
+        Property.objects.filter(is_deleted=False).select_related("category", "city", "district")
         .annotate(
             period_views=Count(
                 "view_events",

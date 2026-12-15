@@ -170,6 +170,11 @@ const AdminAboutContactSettingsPage = lazy(() =>
     default: m.AdminAboutContactSettingsPage,
   }))
 );
+const AdminSiteContentPage = lazy(() =>
+  import('./pages/admin/AdminSiteContentPage').then((m) => ({
+    default: m.AdminSiteContentPage,
+  }))
+);
 const AdminExternalConnectionsPage = lazy(() =>
   import('./pages/admin/AdminExternalConnectionsPage').then((m) => ({
     default: m.AdminExternalConnectionsPage,
@@ -193,6 +198,11 @@ const AdminAdTemplatesPage = lazy(() =>
 const AdminPanelLayoutPage = lazy(() =>
   import('./pages/admin/AdminPanelLayoutPage').then((m) => ({
     default: m.AdminPanelLayoutPage,
+  }))
+);
+const AdminDataPurgePage = lazy(() =>
+  import('./pages/admin/AdminDataPurgePage').then((m) => ({
+    default: m.AdminDataPurgePage,
   }))
 );
 
@@ -301,6 +311,7 @@ export default function App() {
                     path="/admin/about-contact-settings"
                     element={<AdminAboutContactSettingsPage />}
                   />
+                  <Route path="/admin/site-content" element={<AdminSiteContentPage />} />
                   <Route path="/admin/media" element={<AdminMediaPage />} />
                   <Route path="/admin/pricing" element={<AdminPricingPage />} />
                   <Route path="/admin/seo" element={<AdminSeoPage />} />
@@ -310,6 +321,7 @@ export default function App() {
                   <Route path="/admin/ads" element={<AdminAdTemplatesPage />} />
                   <Route path="/admin/ad-templates" element={<AdminAdTemplatesPage />} />
                   <Route path="/admin/panel-layout" element={<AdminPanelLayoutPage />} />
+                  <Route path="/admin/data-purge" element={<AdminDataPurgePage />} />
 
                   {/* Fallback */}
                   <Route path="*" element={<NotFoundPage />} />

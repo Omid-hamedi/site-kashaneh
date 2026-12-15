@@ -5,7 +5,9 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Home,
   ImagePlus,
+  Lock,
   MapPin,
   RefreshCw,
   Save,
@@ -13,8 +15,10 @@ import {
   Trash2,
   Upload,
   Video,
+  Wallet,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import {
   PropertySeoEditorCard,
   type PropertySeoFormValues,
@@ -23,7 +27,7 @@ import { InteractiveLocationMap } from '../../components/property/InteractiveLoc
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Switch } from '../../components/ui/Dialog';
-import { Input, Select, Textarea } from '../../components/ui/FormControls';
+import { FormattedPriceInput, Input, Select, Textarea } from '../../components/ui/FormControls';
 import { JalaliDatePicker } from '../../components/ui/JalaliDatePicker';
 import { SafeImage } from '../../components/ui/SafeImage';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
@@ -36,7 +40,9 @@ import {
   allowedDealTypesForCategory,
   categoryHasBedrooms,
   categoryHasFloor,
+  categoryHasTotalFloors,
   categoryHasYearBuilt,
+  categoryIsVillaGarden,
   facilityOptionsForCategory,
   formatNumberFa,
   formatPropertyCodeSample,
@@ -88,8 +94,13 @@ const FIELD_ORDER = [
   'monthlyRent',
   'area',
   'landArea',
+  'documentType',
+  'hasVilla',
+  'totalFloors',
   'bedrooms',
   'bathrooms',
+  'yearBuilt',
+  'waterChannelsCount',
   'description',
   'images',
   'ownerPhone',
@@ -133,8 +144,13 @@ const FIELD_LABELS: Record<string, string> = {
   monthlyRent: 'اجاره ماهیانه',
   area: 'متراژ بنا',
   landArea: 'متراژ زمین',
+  documentType: 'نوع سند',
+  hasVilla: 'وضعیت ویلا',
+  totalFloors: 'تعداد طبقات',
   bedrooms: 'تعداد خواب',
-  bathrooms: 'تعداد سرویس',
+  bathrooms: 'تعداد سرویس بهداشتی',
+  yearBuilt: 'سال ساخت',
+  waterChannelsCount: 'تعداد راه آب',
   description: 'توضیحات عمومی ملک',
   images: 'تصاویر ملک',
   ownerPhone: 'شماره تماس مالک',
@@ -174,8 +190,18 @@ const BACKEND_FIELD_MAP: Record<string, string> = {
   area: 'area',
   land_area: 'landArea',
   landArea: 'landArea',
+  document_type: 'documentType',
+  documentType: 'documentType',
+  has_villa: 'hasVilla',
+  hasVilla: 'hasVilla',
+  total_floors: 'totalFloors',
+  totalFloors: 'totalFloors',
   bedrooms: 'bedrooms',
   bathrooms: 'bathrooms',
+  year_built: 'yearBuilt',
+  yearBuilt: 'yearBuilt',
+  water_channels_count: 'waterChannelsCount',
+  waterChannelsCount: 'waterChannelsCount',
   description: 'description',
   images: 'images',
   owner_phone: 'ownerPhone',
@@ -208,6 +234,7 @@ export function AdminPropertyFormPage() {
   const [loading, setLoading] = useState(isEditing);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [propertyVersion, setPropertyVersion] = useState<number | undefined>(undefined);
   const [prefixConfigs, setPrefixConfigs] = useState<PropertyTypePrefixConfig[]>([]);
   const [generatingCode, setGeneratingCode] = useState(false);
 
@@ -256,6 +283,10 @@ export function AdminPropertyFormPage() {
   const [documentType, setDocumentType] = useState(fromRequest?.documentType ?? 'تک برگ');
   const [habitable, setHabitable] = useState(true);
   const [carAccessibleAlley, setCarAccessibleAlley] = useState(true);
+  const [hasVilla, setHasVilla] = useState(true);
+  const [fruitGarden, setFruitGarden] = useState(false);
+  const [plantableLand, setPlantableLand] = useState(false);
+  const [waterChannelsCount, setWaterChannelsCount] = useState('');
   const [utilitiesText, setUtilitiesText] = useState('آب، برق، گاز');
   const [equipmentText, setEquipmentText] = useState('');
 
@@ -390,6 +421,7 @@ export function AdminPropertyFormPage() {
         const prop = propResult.value;
         if (!active) return;
         setCode(prop.code);
+        setPropertyVersion(prop.version);
         setTitle(prop.title);
         setDealType(prop.dealType);
         setCategory(prop.category);
@@ -435,6 +467,24 @@ export function AdminPropertyFormPage() {
         setDocumentType(prop.documentType ?? '');
         setHabitable(prop.habitable ?? true);
         setCarAccessibleAlley(prop.carAccessibleAlley ?? true);
+        const inferredHasVilla =
+          typeof prop.hasVilla === 'boolean'
+            ? prop.hasVilla
+            : prop.category === 'villa_garden'
+            ? Boolean(
+                (typeof prop.bedrooms === 'number' && prop.bedrooms > 0) ||
+                  (typeof prop.bathrooms === 'number' && prop.bathrooms > 0) ||
+                  (typeof prop.totalFloors === 'number' && prop.totalFloors > 0) ||
+                  (typeof prop.yearBuilt === 'number' && prop.yearBuilt > 0) ||
+                  (typeof prop.area === 'number' && prop.area > 0)
+              ) || !(prop.fruitGarden === true || prop.plantableLand === true)
+            : true;
+        setHasVilla(inferredHasVilla);
+        setFruitGarden(Boolean(prop.fruitGarden));
+        setPlantableLand(Boolean(prop.plantableLand));
+        setWaterChannelsCount(
+          typeof prop.waterChannelsCount === 'number' ? String(prop.waterChannelsCount) : ''
+        );
         setUtilitiesText((prop.utilities ?? []).join('، '));
         setEquipmentText((prop.equipment ?? []).join('، '));
         setPrice(String(prop.price));
@@ -918,12 +968,45 @@ export function AdminPropertyFormPage() {
       next.landArea = 'متراژ زمین نمی تواند منفی باشد.';
     }
 
-    if (categoryHasBedrooms(category)) {
-      if (bedrooms.trim() && (!Number.isFinite(Number(bedrooms)) || Number(bedrooms) < 0)) {
-        next.bedrooms = 'تعداد خواب نمی تواند منفی باشد.';
+    const showVillaNumericSpecs = !categoryIsVillaGarden(category) || hasVilla;
+    if (categoryHasBedrooms(category) && showVillaNumericSpecs) {
+      if (
+        bedrooms.trim() &&
+        (!Number.isFinite(Number(bedrooms)) || Number(bedrooms) < 0 || !Number.isInteger(Number(bedrooms)))
+      ) {
+        next.bedrooms = 'تعداد اتاق خواب نمی تواند منفی یا اعشاری باشد.';
       }
-      if (bathrooms.trim() && (!Number.isFinite(Number(bathrooms)) || Number(bathrooms) < 0)) {
-        next.bathrooms = 'تعداد سرویس نمی تواند منفی باشد.';
+      if (
+        bathrooms.trim() &&
+        (!Number.isFinite(Number(bathrooms)) ||
+          Number(bathrooms) < 0 ||
+          !Number.isInteger(Number(bathrooms)))
+      ) {
+        next.bathrooms = 'تعداد سرویس بهداشتی نمی تواند منفی یا اعشاری باشد.';
+      }
+    }
+    if (categoryHasTotalFloors(category) && showVillaNumericSpecs) {
+      if (
+        totalFloors.trim() &&
+        (!Number.isFinite(Number(totalFloors)) ||
+          Number(totalFloors) < 0 ||
+          !Number.isInteger(Number(totalFloors)))
+      ) {
+        next.totalFloors = 'تعداد طبقات باید یک عدد صحیح غیرمنفی باشد.';
+      }
+    }
+    if (categoryHasYearBuilt(category) && showVillaNumericSpecs) {
+      if (
+        yearBuilt.trim() &&
+        (!Number.isFinite(Number(yearBuilt)) || Number(yearBuilt) < 0 || !Number.isInteger(Number(yearBuilt)))
+      ) {
+        next.yearBuilt = 'سال ساخت معتبر وارد کنید.';
+      }
+    }
+    if (waterChannelsCount.trim()) {
+      const wcNum = Number(waterChannelsCount);
+      if (!Number.isFinite(wcNum) || wcNum < 0 || !Number.isInteger(wcNum)) {
+        next.waterChannelsCount = 'تعداد راه آب باید یک عدد صحیح غیرمنفی باشد.';
       }
     }
 
@@ -1034,6 +1117,7 @@ export function AdminPropertyFormPage() {
       const saved = await kashanehApi.saveProperty(
         {
           id,
+          version: propertyVersion,
           code: code.trim(),
           prefix,
           slug: computedSlug,
@@ -1058,17 +1142,39 @@ export function AdminPropertyFormPage() {
           pricePerMeter: numericPricePerMeter,
           area: numericArea,
           landArea: numericLand,
-          bedrooms: categoryHasBedrooms(category) && bedrooms ? Number(bedrooms) : undefined,
-          bathrooms: categoryHasBedrooms(category) && bathrooms ? Number(bathrooms) : undefined,
-          floor: categoryHasFloor(category) && floor !== '' ? Number(floor) : undefined,
+          bedrooms:
+            categoryHasBedrooms(category) && (!categoryIsVillaGarden(category) || hasVilla) && bedrooms !== ''
+              ? Number(bedrooms)
+              : undefined,
+          bathrooms:
+            categoryHasBedrooms(category) && (!categoryIsVillaGarden(category) || hasVilla) && bathrooms !== ''
+              ? Number(bathrooms)
+              : undefined,
+          floor:
+            !categoryIsVillaGarden(category) && categoryHasFloor(category) && floor !== ''
+              ? Number(floor)
+              : undefined,
           totalFloors:
-            categoryHasFloor(category) && totalFloors ? Number(totalFloors) : undefined,
+            categoryHasTotalFloors(category) &&
+            (!categoryIsVillaGarden(category) || hasVilla) &&
+            totalFloors !== ''
+              ? Number(totalFloors)
+              : undefined,
           yearBuilt:
-            categoryHasYearBuilt(category) && yearBuilt ? Number(yearBuilt) : undefined,
+            categoryHasYearBuilt(category) && (!categoryIsVillaGarden(category) || hasVilla) && yearBuilt !== ''
+              ? Number(yearBuilt)
+              : undefined,
           direction: direction.trim() || undefined,
           documentType: documentType.trim() || undefined,
           habitable: category === 'courtyard' ? habitable : undefined,
           carAccessibleAlley: category === 'courtyard' ? carAccessibleAlley : undefined,
+          hasVilla: categoryIsVillaGarden(category) ? hasVilla : undefined,
+          fruitGarden: categoryIsVillaGarden(category) && !hasVilla ? fruitGarden : undefined,
+          plantableLand: categoryIsVillaGarden(category) && !hasVilla ? plantableLand : undefined,
+          waterChannelsCount:
+            waterChannelsCount.trim() !== '' && Number.isFinite(Number(waterChannelsCount))
+              ? Math.max(0, Math.floor(Number(waterChannelsCount)))
+              : undefined,
           utilities: utilitiesText
             .split(/[,،]/)
             .map((u) => u.trim())
@@ -1129,6 +1235,14 @@ export function AdminPropertyFormPage() {
       showToast(isEditing ? 'ملک بروزرسانی شد' : 'ملک جدید ثبت شد', saved.title, 'success');
       navigate(`/admin/properties/${saved.id}`);
     } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409) {
+        showToast(
+          'تغییر همزمان ملک',
+          err.message || 'این پرونده همزمان توسط مدیر دیگری تغییر یافته است. لطفا صفحه را بروزرسانی کنید.',
+          'error'
+        );
+        return;
+      }
       if (err instanceof ApiRequestError && err.fieldErrors) {
         const mapped: Record<string, string> = {};
         for (const [rawKey, msg] of Object.entries(err.fieldErrors)) {
@@ -1216,10 +1330,14 @@ export function AdminPropertyFormPage() {
           )}
 
           {/* Base & Category */}
-          <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              ۱. اطلاعات پایه، نوع کاربری شش گانه و وضعیت
-            </h2>
+          <AdminSection
+            title="۱. اطلاعات پایه، نوع کاربری شش گانه و موقعیت"
+            description="کد ملک، دسته بندی، نوع معامله، وضعیت و مختصات مکانی"
+            icon={<Home className="h-4 w-4" />}
+            variant="default"
+            persistKey="prop_form_base"
+            bodyClassName="space-y-5"
+          >
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
               <div data-field="category">
@@ -1545,48 +1663,46 @@ export function AdminPropertyFormPage() {
                 </div>
               </div>
             </div>
-          </div>
+          </AdminSection>
 
           {/* Pricing & Technical Specs */}
-          <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              ۲. شرایط مالی و مشخصات متناسب با نوع ملک
-            </h2>
+          <AdminSection
+            title="۲. شرایط مالی و مشخصات متناسب با نوع ملک"
+            description="قیمت کل، ودیعه و اجاره، متراژ، امکانات و توضیحات عمومی"
+            icon={<Wallet className="h-4 w-4" />}
+            variant="jade"
+            persistKey="prop_form_specs"
+            bodyClassName="space-y-5"
+          >
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {isPriceDeal ? (
                 <>
                   <div data-field="price">
-                    <Input
+                    <FormattedPriceInput
                       label="قیمت کل پیشنهادی (تومان)"
-                      type="number"
-                      dir="ltr"
                       value={price}
-                      onChange={(e) => handlePriceChange(e.target.value)}
+                      onValueChange={handlePriceChange}
                       error={errors.price}
                     />
                   </div>
                   <div data-field="pricePerMeter">
-                    <Input
+                    <FormattedPriceInput
                       label="قیمت هر متر مربع (تومان)"
-                      type="number"
-                      dir="ltr"
-                      placeholder="مثال: 45000000"
+                      placeholder="مثال: 45,000,000"
                       value={pricePerMeter}
-                      onChange={(e) => handlePricePerMeterChange(e.target.value)}
+                      onValueChange={handlePricePerMeterChange}
                       error={errors.pricePerMeter}
                     />
                   </div>
                 </>
               ) : (
                 <div data-field="deposit">
-                  <Input
+                  <FormattedPriceInput
                     label="مبلغ ودیعه / رهن (تومان)"
-                    type="number"
-                    dir="ltr"
                     value={deposit}
-                    onChange={(e) => {
-                      setDeposit(e.target.value);
+                    onValueChange={(val) => {
+                      setDeposit(val);
                       clearFieldError('deposit');
                     }}
                     error={errors.deposit}
@@ -1596,13 +1712,11 @@ export function AdminPropertyFormPage() {
 
               {dealType === 'rent' && (
                 <div data-field="monthlyRent">
-                  <Input
+                  <FormattedPriceInput
                     label="اجاره ماهیانه (تومان)"
-                    type="number"
-                    dir="ltr"
                     value={monthlyRent}
-                    onChange={(e) => {
-                      setMonthlyRent(e.target.value);
+                    onValueChange={(val) => {
+                      setMonthlyRent(val);
                       clearFieldError('monthlyRent');
                       clearFieldError('deposit');
                     }}
@@ -1640,98 +1754,296 @@ export function AdminPropertyFormPage() {
               </p>
             )}
 
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-              {categoryHasBedrooms(category) && (
-                <>
-                  <div data-field="bedrooms">
-                    <Input
-                      label="تعداد خواب"
-                      type="number"
-                      dir="ltr"
-                      value={bedrooms}
+            {categoryIsVillaGarden(category) ? (
+              <div className="space-y-4">
+                {/* بخش مستقل اطلاعات سند ملک برای باغ و ویلا */}
+                <div
+                  data-field="documentType"
+                  className="rounded-xl border border-[#C59B27]/40 bg-[#C59B27]/5 p-4 dark:border-[#C59B27]/30 dark:bg-[#060F1D]"
+                >
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
+                        بخش سند ملک
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        اطلاعات سند باغ و ویلا به صورت مستقل ثبت می شود.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Select
+                      label="نوع سند"
+                      value={documentType}
                       onChange={(e) => {
-                        setBedrooms(e.target.value);
-                        clearFieldError('bedrooms');
+                        setDocumentType(e.target.value);
+                        clearFieldError('documentType');
                       }}
-                      error={errors.bedrooms}
+                      error={errors.documentType}
+                    >
+                      <option value="">مشخص نشده</option>
+                      {DOCUMENT_TYPE_OPTIONS.map((doc) => (
+                        <option key={doc} value={doc}>
+                          {doc}
+                        </option>
+                      ))}
+                    </Select>
+                    <Input
+                      label="جهت ملک"
+                      value={direction}
+                      onChange={(e) => setDirection(e.target.value)}
                     />
                   </div>
-                  <div data-field="bathrooms">
-                    <Input
-                      label="سرویس"
-                      type="number"
-                      dir="ltr"
-                      value={bathrooms}
-                      onChange={(e) => {
-                        setBathrooms(e.target.value);
-                        clearFieldError('bathrooms');
-                      }}
-                      error={errors.bathrooms}
-                    />
+                </div>
+
+                {/* بخش وضعیت ویلا و فیلدهای شرطی اختصاصی باغ و ویلا */}
+                <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div data-field="hasVilla">
+                      <Select
+                        label="ویلا دارد؟"
+                        value={hasVilla ? 'yes' : 'no'}
+                        onChange={(e) => {
+                          setHasVilla(e.target.value === 'yes');
+                          clearFieldError('hasVilla');
+                        }}
+                        error={errors.hasVilla}
+                      >
+                        <option value="yes">بله</option>
+                        <option value="no">خیر</option>
+                      </Select>
+                    </div>
                   </div>
-                </>
-              )}
-              {categoryHasFloor(category) && (
-                <>
-                  <Input
-                    label="طبقه"
-                    type="number"
-                    dir="ltr"
-                    value={floor}
-                    onChange={(e) => setFloor(e.target.value)}
-                  />
-                  <Input
-                    label="کل طبقات"
-                    type="number"
-                    dir="ltr"
-                    value={totalFloors}
-                    onChange={(e) => setTotalFloors(e.target.value)}
-                  />
-                </>
-              )}
-              {categoryHasYearBuilt(category) && (
-                <Input
-                  label="سال ساخت"
-                  type="number"
-                  dir="ltr"
-                  value={yearBuilt}
-                  onChange={(e) => setYearBuilt(e.target.value)}
-                />
-              )}
-            </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Input label="جهت ملک" value={direction} onChange={(e) => setDirection(e.target.value)} />
-              <Select
-                label="نوع سند (فیلد مستقل)"
-                value={documentType}
-                onChange={(e) => setDocumentType(e.target.value)}
-              >
-                <option value="">مشخص نشده</option>
-                {DOCUMENT_TYPE_OPTIONS.map((doc) => (
-                  <option key={doc} value={doc}>
-                    {doc}
-                  </option>
-                ))}
-              </Select>
-            </div>
-
-            {category === 'courtyard' && (
-              <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-[#060F1D]">
-                <Switch
-                  checked={habitable}
-                  onChange={setHabitable}
-                  label="وضعیت سکونت حیاط: قابل سکونت (مستقل از نوع سند)"
-                />
-                <Switch
-                  checked={carAccessibleAlley}
-                  onChange={setCarAccessibleAlley}
-                  label="دسترسی کوچه: کوچه ماشین رو"
-                />
+                  {hasVilla ? (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                      <div data-field="totalFloors">
+                        <Input
+                          label="تعداد طبقات"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={totalFloors}
+                          onChange={(e) => {
+                            setTotalFloors(e.target.value);
+                            clearFieldError('totalFloors');
+                          }}
+                          error={errors.totalFloors}
+                        />
+                      </div>
+                      <div data-field="bedrooms">
+                        <Input
+                          label="تعداد اتاق خواب"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={bedrooms}
+                          onChange={(e) => {
+                            setBedrooms(e.target.value);
+                            clearFieldError('bedrooms');
+                          }}
+                          error={errors.bedrooms}
+                        />
+                      </div>
+                      <div data-field="bathrooms">
+                        <Input
+                          label="تعداد سرویس بهداشتی"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={bathrooms}
+                          onChange={(e) => {
+                            setBathrooms(e.target.value);
+                            clearFieldError('bathrooms');
+                          }}
+                          error={errors.bathrooms}
+                        />
+                      </div>
+                      <div data-field="yearBuilt">
+                        <Input
+                          label="سال ساخت"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={yearBuilt}
+                          onChange={(e) => {
+                            setYearBuilt(e.target.value);
+                            clearFieldError('yearBuilt');
+                          }}
+                          error={errors.yearBuilt}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div
+                        data-field="fruitGarden"
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-[#0B172A]"
+                      >
+                        <Switch
+                          checked={fruitGarden}
+                          onChange={setFruitGarden}
+                          label="باغ میوه"
+                        />
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          {fruitGarden ? 'بله' : 'خیر'}
+                        </span>
+                      </div>
+                      <div
+                        data-field="plantableLand"
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-[#0B172A]"
+                      >
+                        <Switch
+                          checked={plantableLand}
+                          onChange={setPlantableLand}
+                          label="زمین خالی مناسب برای کاشت"
+                        />
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          {plantableLand ? 'بله' : 'خیر'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+                  {categoryHasBedrooms(category) && (
+                    <>
+                      <div data-field="bedrooms">
+                        <Input
+                          label="تعداد خواب"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={bedrooms}
+                          onChange={(e) => {
+                            setBedrooms(e.target.value);
+                            clearFieldError('bedrooms');
+                          }}
+                          error={errors.bedrooms}
+                        />
+                      </div>
+                      <div data-field="bathrooms">
+                        <Input
+                          label="سرویس"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={bathrooms}
+                          onChange={(e) => {
+                            setBathrooms(e.target.value);
+                            clearFieldError('bathrooms');
+                          }}
+                          error={errors.bathrooms}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {categoryHasFloor(category) && (
+                    <>
+                      <Input
+                        label="طبقه"
+                        type="number"
+                        dir="ltr"
+                        value={floor}
+                        onChange={(e) => setFloor(e.target.value)}
+                      />
+                      <div data-field="totalFloors">
+                        <Input
+                          label="کل طبقات"
+                          type="number"
+                          min={0}
+                          dir="ltr"
+                          value={totalFloors}
+                          onChange={(e) => {
+                            setTotalFloors(e.target.value);
+                            clearFieldError('totalFloors');
+                          }}
+                          error={errors.totalFloors}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {categoryHasYearBuilt(category) && (
+                    <div data-field="yearBuilt">
+                      <Input
+                        label="سال ساخت"
+                        type="number"
+                        min={0}
+                        dir="ltr"
+                        value={yearBuilt}
+                        onChange={(e) => {
+                          setYearBuilt(e.target.value);
+                          clearFieldError('yearBuilt');
+                        }}
+                        error={errors.yearBuilt}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input
+                    label="جهت ملک"
+                    value={direction}
+                    onChange={(e) => setDirection(e.target.value)}
+                  />
+                  <div data-field="documentType">
+                    <Select
+                      label="نوع سند (فیلد مستقل)"
+                      value={documentType}
+                      onChange={(e) => {
+                        setDocumentType(e.target.value);
+                        clearFieldError('documentType');
+                      }}
+                      error={errors.documentType}
+                    >
+                      <option value="">مشخص نشده</option>
+                      {DOCUMENT_TYPE_OPTIONS.map((doc) => (
+                        <option key={doc} value={doc}>
+                          {doc}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+
+                {category === 'courtyard' && (
+                  <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-[#060F1D]">
+                    <Switch
+                      checked={habitable}
+                      onChange={setHabitable}
+                      label="وضعیت سکونت حیاط: قابل سکونت (مستقل از نوع سند)"
+                    />
+                    <Switch
+                      checked={carAccessibleAlley}
+                      onChange={setCarAccessibleAlley}
+                      label="دسترسی کوچه: کوچه ماشین رو"
+                    />
+                  </div>
+                )}
+              </>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* فیلدهای عمومی قابل استفاده برای تمام انواع ملک */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div data-field="waterChannelsCount">
+                <Input
+                  label="تعداد راه آب"
+                  type="number"
+                  min={0}
+                  dir="ltr"
+                  placeholder="مثال: 1"
+                  value={waterChannelsCount}
+                  onChange={(e) => {
+                    setWaterChannelsCount(e.target.value);
+                    clearFieldError('waterChannelsCount');
+                  }}
+                  error={errors.waterChannelsCount}
+                />
+              </div>
               <Input
                 label="انشعابات (با ویرگول جدا کنید)"
                 value={utilitiesText}
@@ -1794,27 +2106,23 @@ export function AdminPropertyFormPage() {
               onChange={setIsFeatured}
               label="نمایش در بخش ملک های ویژه صفحه اصلی"
             />
-          </div>
+          </AdminSection>
 
           {/* 30-image Media Manager & Video */}
-          <div
-            data-field="images"
-            className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]"
+          <div data-field="images">
+          <AdminSection
+            title={`۳. مدیریت گالری تصاویر (${formatNumberFa(images.length)} از ۳۰) و ویدیو ملک`}
+            description="امکان تغییر ترتیب، انتخاب تصویر شاخص و پیوست تور ویدئویی"
+            icon={<ImagePlus className="h-4 w-4" />}
+            variant="sky"
+            persistKey="prop_form_media"
+            bodyClassName="space-y-5"
           >
-            <div>
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                ۳. مدیریت گالری تصاویر (تا ۳۰ تصویر) و ویدیو ملک
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                تعداد فعلی: {formatNumberFa(images.length)} از ۳۰ تصویر مجاز — امکان تغییر ترتیب و
-                انتخاب تصویر شاخص
+            {errors.images && (
+              <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {errors.images}
               </p>
-              {errors.images && (
-                <p className="mt-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
-                  {errors.images}
-                </p>
-              )}
-            </div>
+            )}
 
             {/* Real PC Multi-Image Upload */}
             <div className="rounded-xl border border-dashed border-[#0B1F3A]/30 bg-slate-50 p-4 dark:border-slate-700 dark:bg-[#060F1D]">
@@ -2074,18 +2382,18 @@ export function AdminPropertyFormPage() {
                 </div>
               )}
             </div>
+          </AdminSection>
           </div>
 
           {/* Confidential Info (Admin Only) */}
-          <div className="space-y-5 rounded-2xl border border-[#C59B27]/40 bg-white p-6 dark:bg-[#0B172A]">
-            <div>
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
-                ۴. اطلاعات محرمانه (عدم نمایش در صفحات عمومی)
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                شماره مالک و نشانی دقیق فقط در بخش «اطلاعات محرمانه» پنل مدیریت نمایش داده می شوند.
-              </p>
-            </div>
+          <AdminSection
+            title="۴. اطلاعات محرمانه (عدم نمایش در صفحات عمومی)"
+            description="شماره مالک و نشانی دقیق فقط در بخش «اطلاعات محرمانه» پنل مدیریت نمایش داده می شوند."
+            icon={<Lock className="h-4 w-4" />}
+            variant="cream"
+            persistKey="prop_form_confidential"
+            bodyClassName="space-y-5"
+          >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
                 label="نام مالک"
@@ -2122,7 +2430,7 @@ export function AdminPropertyFormPage() {
               value={internalNotes}
               onChange={(e) => setInternalNotes(e.target.value)}
             />
-          </div>
+          </AdminSection>
 
           {/* Collapsible 5. Per-Property SEO & Social Settings */}
           <PropertySeoEditorCard

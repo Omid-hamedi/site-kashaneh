@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  formatCommaSeparatedDigits,
   formatNumberFa,
   formatToman,
+  numberToPersianWords,
   parseNumericInput,
-  toEnglishDigits,
   toPersianDigits,
 } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
@@ -83,20 +84,32 @@ export function DualRangeSlider({
   }, [valueMax, focusedField, isPlainNumber]);
 
   const handleMinTextChange = (raw: string) => {
-    setMinDraft(raw);
     const parsed = parseNumericInput(raw);
     if (parsed !== null) {
       const bounded = Math.max(0, parsed);
+      setMinDraft(
+        isPlainNumber
+          ? toPersianDigits(String(bounded))
+          : toPersianDigits(formatCommaSeparatedDigits(bounded))
+      );
       onChange(bounded, valueMax);
+    } else {
+      setMinDraft('');
     }
   };
 
   const handleMaxTextChange = (raw: string) => {
-    setMaxDraft(raw);
     const parsed = parseNumericInput(raw);
     if (parsed !== null) {
       const bounded = Math.max(0, parsed);
+      setMaxDraft(
+        isPlainNumber
+          ? toPersianDigits(String(bounded))
+          : toPersianDigits(formatCommaSeparatedDigits(bounded))
+      );
       onChange(valueMin, bounded);
+    } else {
+      setMaxDraft('');
     }
   };
 
@@ -161,7 +174,7 @@ export function DualRangeSlider({
               value={minDraft}
               onFocus={() => {
                 setFocusedField('min');
-                setMinDraft(isPlainNumber ? String(valueMin) : toEnglishDigits(valueMin));
+                setMinDraft(formatDisplayInput(valueMin));
               }}
               onChange={(e) => handleMinTextChange(e.target.value)}
               onBlur={handleMinBlur}
@@ -172,6 +185,11 @@ export function DualRangeSlider({
               <span className="shrink-0 text-[10px] font-medium text-slate-400">{unitLabel}</span>
             )}
           </div>
+          {isCurrency && valueMin > 0 && (
+            <p className="mt-1 truncate text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+              {numberToPersianWords(valueMin)} تومان
+            </p>
+          )}
         </div>
 
         <div
@@ -202,7 +220,7 @@ export function DualRangeSlider({
               value={maxDraft}
               onFocus={() => {
                 setFocusedField('max');
-                setMaxDraft(isPlainNumber ? String(valueMax) : toEnglishDigits(valueMax));
+                setMaxDraft(formatDisplayInput(valueMax));
               }}
               onChange={(e) => handleMaxTextChange(e.target.value)}
               onBlur={handleMaxBlur}
@@ -213,6 +231,11 @@ export function DualRangeSlider({
               <span className="shrink-0 text-[10px] font-medium text-slate-400">{unitLabel}</span>
             )}
           </div>
+          {isCurrency && valueMax > 0 && (
+            <p className="mt-1 truncate text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+              {numberToPersianWords(valueMax)} تومان
+            </p>
+          )}
         </div>
       </div>
 

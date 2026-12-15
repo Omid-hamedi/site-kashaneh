@@ -55,6 +55,7 @@ export interface StoredBotRuntimeConfig {
   name: string;
   enabled: boolean;
   connectionStatus: BotConnectionStatus;
+  botTokenEncrypted?: string;
   destination: string;
   secondaryDestination: string;
   autoShareFeatured: boolean;
@@ -113,6 +114,10 @@ export interface BotCatalogEntry {
   documentType?: string;
   habitable?: boolean;
   carAccessibleAlley?: boolean;
+  hasVilla?: boolean;
+  fruitGarden?: boolean;
+  plantableLand?: boolean;
+  waterChannelsCount?: number;
   utilities?: string;
   equipment?: string[];
   features?: string[];
@@ -123,6 +128,9 @@ export interface BotCatalogEntry {
   parkingCount?: number;
   status: string;
   isFeatured?: boolean;
+  videoUrl?: string;
+  videoTitle?: string;
+  isDeleted?: boolean;
 }
 
 export interface BotContactContext {
@@ -141,6 +149,10 @@ export interface BotEvaluationResult {
   statusReason: string;
   envEnabled: boolean;
   tokenConfigured: boolean;
+  hasToken: boolean;
+  tokenMasked: string;
+  credentialSource: 'panel' | 'env' | 'none';
+  envTokenConfigured: boolean;
   pollingActive: boolean;
 }
 
@@ -1049,6 +1061,96 @@ export async function telegramHttpJsonRequest<T = Record<string, unknown>>(param
   });
 }
 
+export async function telegramHttpMultipartRequest<T = Record<string, unknown>>(params: {
+  path: string;
+  formData: FormData;
+  proxyUrl?: string | null;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<{ status: number; data: T }> {
+  const baseUrl = resolveTelegramApiBaseUrl();
+  const fullUrl = new URL(`${baseUrl}${params.path.startsWith('/') ? '' : '/'}${params.path}`);
+  const isHttps = fullUrl.protocol === 'https:';
+  const reqLib = isHttps ? https : http;
+  const agent = createProxyAgentForUrl(params.proxyUrl);
+  const timeoutMs = Math.max(5000, params.timeoutMs || 25000);
+
+  const formResp = new Response(params.formData);
+  const contentType = formResp.headers.get('content-type') || 'multipart/form-data';
+  const bodyBuf = Buffer.from(await formResp.arrayBuffer());
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = reqLib.request(
+      fullUrl,
+      {
+        method: 'POST',
+        agent,
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': contentType,
+          'Content-Length': String(bodyBuf.byteLength),
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let parsed: T = {} as T;
+          try {
+            parsed = (raw ? JSON.parse(raw) : {}) as T;
+          } catch {
+            parsed = {} as T;
+          }
+          resolve({ status: res.statusCode || 0, data: parsed });
+        });
+      },
+    );
+
+    const cleanupAbort = () => {
+      if (params.signal) {
+        params.signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const failWith = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanupAbort();
+      reject(err);
+    };
+
+    const onAbort = () => {
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      req.destroy(abortErr);
+      failWith(abortErr);
+    };
+
+    if (params.signal) {
+      if (params.signal.aborted) {
+        onAbort();
+        return;
+      }
+      params.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    req.on('timeout', () => {
+      const err = new Error('Telegram API request timed out');
+      req.destroy(err);
+      failWith(err);
+    });
+    req.on('error', (err) => failWith(err));
+    req.on('close', cleanupAbort);
+    req.write(bodyBuf);
+    req.end();
+  });
+}
+
 export function classifyExpressTelegramFailure(err: unknown): {
   failoverEligible: boolean;
   safeToRetrySend: boolean;
@@ -1797,7 +1899,7 @@ export function resolveTelethonRuntimeSecrets(
   const activeSecret = authMode === 'bot_token' ? botToken : sessionString;
   const hasActiveAuth = Boolean(activeSecret) || (authMode === 'user_session' && sessionFileExists);
   const credentialsReady = Boolean(apiId && /^\d+$/.test(apiId) && apiHash && hasActiveAuth);
-  const credentialSource = hasDbAny ? 'panel' : hasEnvAny ? 'env' : 'none';
+  const credentialSource: 'panel' | 'env' | 'none' = hasDbAny ? 'panel' : hasEnvAny ? 'env' : 'none';
 
   return {
     authMode,
@@ -1922,6 +2024,81 @@ export function resolvePlatformEnvConfig(platform: BotPlatform): {
   };
 }
 
+export function validateBotTokenInput(platform: BotPlatform, rawToken: unknown): string {
+  const clean = String(rawToken || '').trim();
+  if (!clean) {
+    return '';
+  }
+  if (isPlaceholderBotToken(clean)) {
+    throw new ExpressProxyValidationError(
+      'bot_token',
+      'توکن نمونه قابل ثبت نیست؛ لطفا توکن واقعی ربات را وارد کنید.',
+    );
+  }
+  if (/\s/.test(clean) || clean.length < 12) {
+    throw new ExpressProxyValidationError(
+      'bot_token',
+      'فرمت توکن ربات معتبر نیست (حداقل ۱۲ کاراکتر بدون فاصله).',
+    );
+  }
+  if (platform === 'telegram' && !clean.includes(':')) {
+    throw new ExpressProxyValidationError(
+      'bot_token',
+      'فرمت توکن ربات تلگرام نامعتبر است (باید شامل کاراکتر «:» باشد).',
+    );
+  }
+  return clean;
+}
+
+export function resolveExpressBotToken(
+  cfg: StoredBotRuntimeConfig,
+  encryptionSecret = '',
+): {
+  token: string;
+  dbToken: string;
+  envToken: string;
+  hasToken: boolean;
+  tokenMasked: string;
+  credentialSource: 'panel' | 'env' | 'none';
+  envTokenConfigured: boolean;
+} {
+  const envCfg = resolvePlatformEnvConfig(cfg.platform);
+  if (cfg.platform === 'telegram_supplemental') {
+    const resolved = resolveTelethonRuntimeSecrets(cfg, encryptionSecret);
+    const rawEnvToken = isPlaceholderBotToken(envCfg.token) ? '' : envCfg.token.trim();
+    const effToken = resolved.botToken || '';
+    return {
+      token: effToken,
+      dbToken: resolved.credentialSource === 'panel' ? effToken : '',
+      envToken: rawEnvToken,
+      hasToken: Boolean(resolved.credentialsReady),
+      tokenMasked: effToken ? maskProxySecret(effToken) : '',
+      credentialSource: resolved.credentialSource,
+      envTokenConfigured: Boolean(rawEnvToken),
+    };
+  }
+
+  let dbToken = '';
+  if (cfg.botTokenEncrypted && encryptionSecret) {
+    const dec = decryptProxyPassword(cfg.botTokenEncrypted, encryptionSecret).trim();
+    if (!isPlaceholderBotToken(dec)) {
+      dbToken = dec;
+    }
+  }
+  const envToken = isPlaceholderBotToken(envCfg.token) ? '' : envCfg.token.trim();
+  const effectiveToken = dbToken || envToken;
+  const credentialSource: 'panel' | 'env' | 'none' = dbToken ? 'panel' : envToken ? 'env' : 'none';
+  return {
+    token: effectiveToken,
+    dbToken,
+    envToken,
+    hasToken: Boolean(effectiveToken),
+    tokenMasked: effectiveToken ? maskProxySecret(effectiveToken) : '',
+    credentialSource,
+    envTokenConfigured: Boolean(envToken),
+  };
+}
+
 export function evaluateExpressBotState(
   cfg: StoredBotRuntimeConfig,
   nowMs: number = Date.now(),
@@ -1932,10 +2109,18 @@ export function evaluateExpressBotState(
   const telethonSecrets = isTelethon
     ? resolveTelethonRuntimeSecrets(cfg, encryptionSecret)
     : null;
+  const tokenInfo = resolveExpressBotToken(cfg, encryptionSecret);
   const tokenConfigured = isTelethon
     ? Boolean(telethonSecrets?.credentialsReady)
-    : !isPlaceholderBotToken(envCfg.token);
+    : tokenInfo.hasToken;
   const effectiveEnabled = Boolean(cfg.enabled || envCfg.envEnabled);
+
+  const metaFields = {
+    hasToken: tokenConfigured,
+    tokenMasked: tokenInfo.tokenMasked,
+    credentialSource: tokenInfo.credentialSource,
+    envTokenConfigured: tokenInfo.envTokenConfigured,
+  };
 
   const heartbeatMs = cfg.lastHeartbeatAt ? Date.parse(cfg.lastHeartbeatAt) : NaN;
   const heartbeatFresh =
@@ -1948,6 +2133,7 @@ export function evaluateExpressBotState(
       statusReason: 'ربات در تنظیمات پنل مدیریت یا متغیر محیطی غیرفعال است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured,
+      ...metaFields,
       pollingActive: false,
     };
   }
@@ -1957,9 +2143,11 @@ export function evaluateExpressBotState(
       connectionStatus: 'error',
       statusReason: isTelethon
         ? 'اطلاعات احراز هویت Telethon (API ID / API Hash و توکن یا Session) هنوز تکمیل نشده است.'
-        : 'توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.',
+        : 'توکن ربات در پنل مدیریت یا فایل env تنظیم نشده است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: false,
+      ...metaFields,
+      hasToken: false,
       pollingActive: false,
     };
   }
@@ -1976,6 +2164,7 @@ export function evaluateExpressBotState(
       statusReason: cfg.lastErrorMessage.trim(),
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
+      ...metaFields,
       pollingActive: false,
     };
   }
@@ -1988,6 +2177,7 @@ export function evaluateExpressBotState(
         : 'سرویس دریافت پیام در حال برقراری اتصال اولیه با سرور پیام رسان است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
+      ...metaFields,
       pollingActive: false,
     };
   }
@@ -2000,6 +2190,7 @@ export function evaluateExpressBotState(
         : 'سرویس دریافت پیام (Long Polling) فعال و پاسخگویی برقرار است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
+      ...metaFields,
       pollingActive: true,
     };
   }
@@ -2012,6 +2203,7 @@ export function evaluateExpressBotState(
         : 'اتصال API تایید شده است، اما سرویس دریافت پیام (Listener) فعال نیست یا Heartbeat منقضی شده است.',
       envEnabled: envCfg.envEnabled,
       tokenConfigured: true,
+      ...metaFields,
       pollingActive: false,
     };
   }
@@ -2023,6 +2215,7 @@ export function evaluateExpressBotState(
       : 'توکن ثبت شده است، اما سرویس دریافت پیام هنوز راه اندازی نشده است.',
     envEnabled: envCfg.envEnabled,
     tokenConfigured: true,
+    ...metaFields,
     pollingActive: false,
   };
 }
@@ -2050,6 +2243,10 @@ export function serializeBotConfigForAdmin(
     last_published_at: cfg.lastPublishedAt,
     last_report: cfg.lastReport,
     token_configured: evaluated.tokenConfigured,
+    has_token: evaluated.hasToken,
+    token_masked: evaluated.tokenMasked,
+    credential_source: evaluated.credentialSource,
+    env_token_configured: evaluated.envTokenConfigured,
     polling_active: evaluated.pollingActive,
     bot_username: cfg.botUsername,
     last_heartbeat_at: cfg.lastHeartbeatAt,
@@ -2252,6 +2449,11 @@ export function parseIncomingBotText(
     return { command: '/search', queryText: term };
   }
 
+  if (lowered.startsWith('cmd:detail:')) {
+    const ref = cleaned.slice('cmd:detail:'.length).trim();
+    return { command: '/detail', queryText: ref };
+  }
+
   if (lowered.startsWith('menu:')) {
     const sub = cleaned.slice(5).trim();
     if (sub.startsWith('/')) {
@@ -2358,6 +2560,10 @@ export function renderBotCatalogCaption(
     document_type: item.documentType,
     habitable: item.habitable,
     car_accessible_alley: item.carAccessibleAlley,
+    has_villa: item.hasVilla,
+    fruit_garden: item.fruitGarden,
+    plantable_land: item.plantableLand,
+    water_channels_count: item.waterChannelsCount,
     utilities: item.utilities,
     features: item.features ?? item.equipment ?? [],
     description: item.description || '',
@@ -2469,7 +2675,7 @@ export function buildBotReplyWithButtons(params: {
         buttons: null,
       };
     }
-    const activeCount = catalog.filter((p) => p.status === 'active').length;
+    const activeCount = catalog.filter((p) => !p.isDeleted && p.status === 'active').length;
     const evalState = evaluateExpressBotState(cfg);
     return {
       command,
@@ -2596,7 +2802,35 @@ export function buildBotReplyWithButtons(params: {
     };
   }
 
-  let items = catalog.filter((p) => p.status === 'active');
+  let items = catalog.filter((p) => !p.isDeleted && p.status === 'active');
+  if (command === '/detail') {
+    const ref = queryText.trim().toLowerCase();
+    const matched = ref
+      ? items.find(
+          (p) =>
+            p.code.toLowerCase() === ref ||
+            (p.slug || '').toLowerCase() === ref ||
+            (p.id || '').toLowerCase() === ref,
+        )
+      : undefined;
+    if (!matched) {
+      return {
+        command,
+        queryText,
+        text: 'ملک مورد نظر با این کد یا شناسه در فهرست فعال یافت نشد.',
+        buttons: getBotMenuButtons('results', isAdmin),
+      };
+    }
+    const caption = renderBotCatalogCaption(matched, cfg.includePriceInCaption, contact, adTemplates, adContactCtx);
+    const videoLine = matched.videoUrl ? `\nویدئوی معرفی ملک: ${matched.videoTitle || 'موجود در سایت'}` : '';
+    return {
+      command,
+      queryText,
+      text: `${caption}${videoLine}`,
+      buttons: getBotMenuButtons('results', isAdmin),
+    };
+  }
+
   if (command === '/sale') {
     items =
       queryText === 'پیش فروش'
@@ -3124,6 +3358,8 @@ export function releaseExpressPollerOwnership(
 
 export class ExpressBotPollingManager {
   private controllers = new Map<BotPlatform, AbortController>();
+  private activeTokenHashes = new Map<BotPlatform, string>();
+  private activeTokens = new Map<BotPlatform, string>();
   private stopped = false;
   private readonly instanceId = `express:${process.pid}:${crypto.randomUUID().slice(0, 8)}`;
   private readonly seenRubikaEvents = new Map<string, number>();
@@ -3168,9 +3404,11 @@ export class ExpressBotPollingManager {
       ctrl.abort();
       const cfg = this.getConfig(platform);
       cfg.pollingActive = false;
-      const envCfg = resolvePlatformEnvConfig(platform);
-      releaseExpressPollerOwnership(platform, envCfg.token, this.instanceId);
+      const oldToken = this.activeTokens.get(platform) || resolvePlatformEnvConfig(platform).token;
+      releaseExpressPollerOwnership(platform, oldToken, this.instanceId);
       this.controllers.delete(platform);
+      this.activeTokenHashes.delete(platform);
+      this.activeTokens.delete(platform);
     }
     this.persist();
   }
@@ -3183,18 +3421,27 @@ export class ExpressBotPollingManager {
     }
     const cfg = this.getConfig(platform);
     const envCfg = resolvePlatformEnvConfig(platform);
-    const shouldRun = Boolean((cfg.enabled || envCfg.envEnabled) && !isPlaceholderBotToken(envCfg.token));
+    const encryptionSecret = this.proxyAccessor?.getEncryptionSecret() || '';
+    const tokenInfo = resolveExpressBotToken(cfg, encryptionSecret);
+    const effectiveToken = tokenInfo.token;
+    const tokenHash = effectiveToken
+      ? crypto.createHash('sha256').update(effectiveToken).digest('hex')
+      : '';
+    const shouldRun = Boolean((cfg.enabled || envCfg.envEnabled) && tokenInfo.hasToken);
     const existing = this.controllers.get(platform);
 
     if (!shouldRun) {
       if (existing) {
         existing.abort();
         this.controllers.delete(platform);
-        releaseExpressPollerOwnership(platform, envCfg.token, this.instanceId);
+        const oldToken = this.activeTokens.get(platform) || effectiveToken;
+        releaseExpressPollerOwnership(platform, oldToken, this.instanceId);
+        this.activeTokenHashes.delete(platform);
+        this.activeTokens.delete(platform);
       }
       if (cfg.pollingActive || cfg.connectionStatus === 'connected' || cfg.connectionStatus === 'connecting') {
         cfg.pollingActive = false;
-        cfg.connectionStatus = !isPlaceholderBotToken(envCfg.token)
+        cfg.connectionStatus = tokenInfo.hasToken
           ? 'disconnected'
           : cfg.enabled || envCfg.envEnabled
             ? 'error'
@@ -3204,16 +3451,31 @@ export class ExpressBotPollingManager {
       return;
     }
 
+    // Isolated hot-reload if token changed for this specific platform only
+    if (existing && this.activeTokenHashes.get(platform) !== tokenHash) {
+      existing.abort();
+      this.controllers.delete(platform);
+      const oldToken = this.activeTokens.get(platform) || '';
+      if (oldToken) {
+        releaseExpressPollerOwnership(platform, oldToken, this.instanceId);
+      }
+      this.activeTokenHashes.delete(platform);
+      this.activeTokens.delete(platform);
+    }
+
+    const currentController = this.controllers.get(platform);
     const ownerCheck = checkOrClaimExpressPollerOwnership(
       platform,
-      envCfg.token,
+      effectiveToken,
       this.instanceId,
       Math.max(90_000, envCfg.heartbeatTtlSeconds * 1000),
     );
     if (!ownerCheck.allowed) {
-      if (existing) {
-        existing.abort();
+      if (currentController) {
+        currentController.abort();
         this.controllers.delete(platform);
+        this.activeTokenHashes.delete(platform);
+        this.activeTokens.delete(platform);
       }
       console.info(`[Bots] Express skipped polling ${platform}: ${ownerCheck.reason}`);
       cfg.pollingActive = false;
@@ -3222,23 +3484,24 @@ export class ExpressBotPollingManager {
       return;
     }
 
-    if (existing) {
+    if (currentController) {
       return;
     }
 
     const ctrl = new AbortController();
     this.controllers.set(platform, ctrl);
+    this.activeTokenHashes.set(platform, tokenHash);
+    this.activeTokens.set(platform, effectiveToken);
     if (platform === 'telegram') {
-      void this.runTelegramLoop(ctrl.signal);
+      void this.runTelegramLoop(ctrl.signal, effectiveToken);
     } else {
-      void this.runRubikaLoop(ctrl.signal);
+      void this.runRubikaLoop(ctrl.signal, effectiveToken);
     }
   }
 
-  private async runTelegramLoop(signal: AbortSignal): Promise<void> {
+  private async runTelegramLoop(signal: AbortSignal, token: string): Promise<void> {
     const cfg = this.getConfig('telegram');
     let envCfg = resolvePlatformEnvConfig('telegram');
-    const token = envCfg.token;
     let handshaked = false;
     let backoffMs = 3000;
 
@@ -3492,10 +3755,9 @@ export class ExpressBotPollingManager {
     }
   }
 
-  private async runRubikaLoop(signal: AbortSignal): Promise<void> {
+  private async runRubikaLoop(signal: AbortSignal, token: string): Promise<void> {
     const cfg = this.getConfig('rubika');
     let envCfg = resolvePlatformEnvConfig('rubika');
-    const token = envCfg.token;
     let handshaked = false;
     let backoffMs = 3000;
 

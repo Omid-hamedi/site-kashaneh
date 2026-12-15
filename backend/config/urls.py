@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from django.urls import include, path
 
+from apps.cms_settings.settings_views import PublicRobotsTxtView, PublicSitemapXmlView
 from apps.core.health import health_check_view
 from apps.properties.views import (
     AdminSavedLocationCollectionView,
@@ -12,6 +13,8 @@ from apps.properties.views import (
 )
 
 urlpatterns = [
+    path("robots.txt", PublicRobotsTxtView.as_view(), name="root-robots-txt"),
+    path("sitemap.xml", PublicSitemapXmlView.as_view(), name="root-sitemap-xml"),
     path("api/v1/health/", health_check_view, name="api-health-check"),
     path("api/v1/", include("apps.accounts.urls")),
     path("api/v1/", include("apps.coding.urls")),

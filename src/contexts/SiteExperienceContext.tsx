@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useAuth } from './AuthContext';
 import { getOrCreateGuestViewerId } from '../services/httpClient';
 import { kashanehApi } from '../services/kashanehApi';
+import { setCentralPublicSiteUrl, syncDocumentFavicon } from '../lib/utils';
 import type { AnnouncementMessage, UiVisibilityRule } from '../types/kashaneh';
 
 interface SiteExperienceContextValue {
@@ -9,6 +10,8 @@ interface SiteExperienceContextValue {
   visibilityLoaded: boolean;
   visibilityRevision: number;
   messagesRevision: number;
+  publicSiteUrl: string;
+  faviconUrl: string;
   isDesktopViewport: boolean;
   refreshVisibility: () => Promise<void>;
   refreshMessages: () => void;
@@ -38,6 +41,8 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
   const [visibilityLoaded, setVisibilityLoaded] = useState(false);
   const [visibilityRevision, setVisibilityRevision] = useState(0);
   const [messagesRevision, setMessagesRevision] = useState(0);
+  const [publicSiteUrl, setPublicSiteUrl] = useState('');
+  const [faviconUrl, setFaviconUrl] = useState('');
   const [sessionDismissedByScope, setSessionDismissedByScope] = useState<Record<string, string[]>>({});
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
@@ -78,17 +83,39 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
   }, [user?.id, user?.role, isAuthenticated]);
 
   useEffect(() => {
+    let active = true;
+    void kashanehApi.getPublicSiteSummary().then((summary) => {
+      if (!active) return;
+      setPublicSiteUrl(summary.publicSiteUrl);
+      setFaviconUrl(summary.faviconUrl);
+    });
     const onVisUpdated = () => {
       void refreshVisibility();
     };
     const onMsgsUpdated = () => {
       setMessagesRevision((prev) => prev + 1);
     };
+    const onSiteSettingsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ publicSiteUrl?: string; faviconUrl?: string; brandLogoUrl?: string }>)?.detail;
+      if (detail) {
+        if (detail.publicSiteUrl !== undefined) {
+          setPublicSiteUrl(detail.publicSiteUrl || '');
+          setCentralPublicSiteUrl(detail.publicSiteUrl || '');
+        }
+        if (detail.faviconUrl !== undefined || detail.brandLogoUrl !== undefined) {
+          setFaviconUrl(detail.faviconUrl || '');
+          syncDocumentFavicon(detail.faviconUrl, detail.brandLogoUrl);
+        }
+      }
+    };
     window.addEventListener('kashaneh:visibility-updated', onVisUpdated);
     window.addEventListener('kashaneh:messages-updated', onMsgsUpdated);
+    window.addEventListener('kashaneh:site-settings-updated', onSiteSettingsUpdated);
     return () => {
+      active = false;
       window.removeEventListener('kashaneh:visibility-updated', onVisUpdated);
       window.removeEventListener('kashaneh:messages-updated', onMsgsUpdated);
+      window.removeEventListener('kashaneh:site-settings-updated', onSiteSettingsUpdated);
     };
   }, [refreshVisibility]);
 
@@ -216,6 +243,8 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
       visibilityLoaded,
       visibilityRevision,
       messagesRevision,
+      publicSiteUrl,
+      faviconUrl,
       isDesktopViewport,
       refreshVisibility,
       refreshMessages,
@@ -232,6 +261,8 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
       visibilityLoaded,
       visibilityRevision,
       messagesRevision,
+      publicSiteUrl,
+      faviconUrl,
       isDesktopViewport,
       refreshVisibility,
       refreshMessages,

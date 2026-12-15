@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -136,55 +137,69 @@ export function AdminUserLoginsPage() {
         </div>
 
         {/* Filter Controls */}
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-12 dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="relative sm:col-span-5">
-            <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="جستجو با نام کاربر یا شماره تلفن..."
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
-            />
-          </div>
-
-          <div className="sm:col-span-3">
-            <Select
-              aria-label="فیلتر نوع رویداد"
-              value={eventType}
-              onChange={(e) => setEventType(e.target.value)}
-            >
-              <option value="all">همه رویدادها</option>
-              <option value="login">ورود موفق</option>
-              <option value="register">ثبت نام جدید</option>
-              <option value="logout">خروج کاربر</option>
-              <option value="failed_login">تلاش ناموفق</option>
-            </Select>
-          </div>
-
-          <div className="flex items-center gap-2 sm:col-span-4">
-            <div className="flex-1">
-              <JalaliDatePicker
-                value={dateFilter}
-                onChange={(iso) => setDateFilter(iso)}
-                placeholder="فیلتر تاریخ (شمسی)"
+        <AdminSection
+          title="جستجو و فیلتر رویدادهای ورود"
+          icon={<Search className="h-4 w-4" />}
+          variant="slate"
+          persistKey="user_logins_filters"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="relative sm:col-span-5">
+              <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="جستجو با نام کاربر یا شماره تلفن..."
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-sm text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100"
               />
             </div>
-            {dateFilter && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setDateFilter('')}
+
+            <div className="sm:col-span-3">
+              <Select
+                aria-label="فیلتر نوع رویداد"
+                value={eventType}
+                onChange={(e) => setEventType(e.target.value)}
               >
-                حذف تاریخ
-              </Button>
-            )}
+                <option value="all">همه رویدادها</option>
+                <option value="login">ورود موفق</option>
+                <option value="register">ثبت نام جدید</option>
+                <option value="logout">خروج کاربر</option>
+                <option value="failed_login">تلاش ناموفق</option>
+              </Select>
+            </div>
+
+            <div className="flex items-center gap-2 sm:col-span-4">
+              <div className="flex-1">
+                <JalaliDatePicker
+                  value={dateFilter}
+                  onChange={(iso) => setDateFilter(iso)}
+                  placeholder="فیلتر تاریخ (شمسی)"
+                />
+              </div>
+              {dateFilter && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDateFilter('')}
+                >
+                  حذف تاریخ
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        </AdminSection>
 
         {/* Events Table */}
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+        <AdminSection
+          title="تاریخچه ورود و خروج کاربران"
+          icon={<Users className="h-4 w-4" />}
+          badge={<Badge variant="gold">{formatNumberFa(events.length)} رویداد</Badge>}
+          variant="default"
+          persistKey="user_logins_table"
+          bodyClassName="p-0 sm:p-0"
+        >
           {loading && <TableSkeleton rows={6} />}
           {!loading && error && <ErrorState description={error} onRetry={loadEvents} />}
           {!loading && !error && events.length === 0 && (
@@ -296,7 +311,7 @@ export function AdminUserLoginsPage() {
               </div>
             </>
           )}
-        </div>
+          </AdminSection>
       </div>
     </AdminLayout>
   );

@@ -1,22 +1,28 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Building2,
   Check,
   CheckSquare,
   Download,
   Film,
   Image as ImageIcon,
+  LayoutGrid,
   Link2,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   Square,
+  Star,
   Tags,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -72,6 +78,7 @@ export function AdminMediaPage() {
   const [propertyStatusFilter, setPropertyStatusFilter] = useState('all');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'image' | 'video'>('all');
   const [scopeFilter, setScopeFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'property_archive' | 'all_grid'>('property_archive');
 
   // Upload dialog state
   const [addOpen, setAddOpen] = useState(false);
@@ -86,6 +93,8 @@ export function AdminMediaPage() {
   // Per-card editing, download, replace & dependency-checked delete state
   const [draftEdits, setDraftEdits] = useState<Record<string, MediaDraft>>({});
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
+  const [settingPrimaryId, setSettingPrimaryId] = useState<string | null>(null);
+  const [reorderingKey, setReorderingKey] = useState<string | null>(null);
   const [replacingId, setReplacingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
@@ -373,6 +382,103 @@ export function AdminMediaPage() {
     }
   };
 
+  const handleSetPrimary = async (asset: MediaAsset) => {
+    if (asset.mediaType === 'video') return;
+    setSettingPrimaryId(asset.id);
+    try {
+      await kashanehApi.setPrimaryMedia(asset.id);
+      showToast('تصویر اصلی تنظیم شد', `«${asset.title}» به عنوان تصویر اصلی انتخاب شد.`, 'success');
+      await loadMedia();
+    } catch (err) {
+      showToast('خطا در تنظیم تصویر اصلی', err instanceof Error ? err.message : 'عملیات ناموفق بود.', 'error');
+    } finally {
+      setSettingPrimaryId(null);
+    }
+  };
+
+  const handleMoveInPropertyGroup = async (
+    propertyIdOrCode: string,
+    groupImages: MediaAsset[],
+    groupVideos: MediaAsset[],
+    index: number,
+    dir: -1 | 1
+  ) => {
+    const target = index + dir;
+    if (target < 0 || target >= groupImages.length) return;
+    const reorderedImages = [...groupImages];
+    const [moved] = reorderedImages.splice(index, 1);
+    reorderedImages.splice(target, 0, moved);
+    const orderedIds = [...reorderedImages.map((a) => a.id), ...groupVideos.map((a) => a.id)];
+    setReorderingKey(propertyIdOrCode);
+    try {
+      await kashanehApi.reorderPropertyMedia(propertyIdOrCode, orderedIds);
+      showToast('ترتیب گالری بروزرسانی شد', 'چیدمان تصاویر ملک با موفقیت ذخیره شد.', 'success');
+      await loadMedia();
+    } catch (err) {
+      showToast('خطا در تغییر ترتیب', err instanceof Error ? err.message : 'عملیات انجام نشد.', 'error');
+    } finally {
+      setReorderingKey(null);
+    }
+  };
+
+  const propertyArchiveGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        propertyId: string;
+        propertyCode: string;
+        propertyTitle: string;
+        propertyStatus: string;
+        items: MediaAsset[];
+      }
+    >();
+    const unassigned: MediaAsset[] = [];
+
+    for (const item of assets) {
+      const linked = item.linkedProperties?.[0];
+      const code = (item.propertyCode || linked?.code || '').trim();
+      if (!code) {
+        unassigned.push(item);
+        continue;
+      }
+      const normKey = code.toLowerCase();
+      if (!map.has(normKey)) {
+        map.set(normKey, {
+          key: normKey,
+          propertyId: linked?.id || code,
+          propertyCode: code,
+          propertyTitle: linked?.title || `ملک ${code}`,
+          propertyStatus: linked?.status || 'active',
+          items: [],
+        });
+      }
+      map.get(normKey)!.items.push(item);
+    }
+
+    const groups = Array.from(map.values()).map((g) => {
+      const images = g.items
+        .filter((i) => i.mediaType !== 'video')
+        .sort(
+          (a, b) =>
+            (a.isPrimary === b.isPrimary ? 0 : a.isPrimary ? -1 : 1) ||
+            (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+        );
+      const videos = g.items
+        .filter((i) => i.mediaType === 'video')
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      const primaryImage = images.find((i) => i.isPrimary) ?? images[0] ?? null;
+      return {
+        ...g,
+        images,
+        videos,
+        primaryImage,
+      };
+    });
+
+    return { groups, unassigned };
+  }, [assets]);
+
   const openDeleteModal = async (asset: MediaAsset) => {
     setDeleteTarget(asset);
     setDeleteDeps(null);
@@ -571,7 +677,15 @@ export function AdminMediaPage() {
       />
 
       {/* Combined Filters Bar */}
-      <div className="mb-5 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0B172A]">
+      <AdminSection
+        title="جستجو، فیلتر ترکیبی و نمای آرشیو رسانه ها"
+        icon={<Search className="h-4 w-4" />}
+        badge={<Badge variant="gold">{formatNumberFa(assets.length)} فایل</Badge>}
+        variant="slate"
+        persistKey="media_filters"
+        className="mb-5"
+        bodyClassName="space-y-3"
+      >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="relative md:col-span-4">
             <Search className="pointer-events-none absolute top-3.5 right-3.5 h-4 w-4 text-slate-400" />
@@ -677,7 +791,40 @@ export function AdminMediaPage() {
             )}
           </div>
         </div>
-      </div>
+
+        {/* Archive View Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setViewMode('property_archive')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                viewMode === 'property_archive'
+                  ? 'bg-[#0B1F3A] text-white dark:bg-[#C59B27] dark:text-[#060F1D]'
+                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-200'
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              نمای آرشیو ملک محور ({formatNumberFa(propertyArchiveGroups.groups.length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('all_grid')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                viewMode === 'all_grid'
+                  ? 'bg-[#0B1F3A] text-white dark:bg-[#C59B27] dark:text-[#060F1D]'
+                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-200'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              نمای شبکه ای همه فایل ها
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            تصویر اصلی و ترتیب گالری هر ملک به صورت مستقیم در قالب آگهی و انتشار ربات استفاده می شود.
+          </span>
+        </div>
+      </AdminSection>
 
       {/* Multi-Select Batch Action Toolbar */}
       {selectedIds.length > 0 && (
@@ -756,7 +903,273 @@ export function AdminMediaPage() {
         />
       )}
 
-      {!loading && !error && assets.length > 0 && (
+      {!loading && !error && assets.length > 0 && viewMode === 'property_archive' && (
+        <div className="space-y-4">
+          {propertyArchiveGroups.groups.map((group) => (
+            <AdminSection
+              key={group.key}
+              title={`${group.propertyCode} — ${group.propertyTitle}`}
+              description={`${formatNumberFa(group.images.length)} تصویر · ${formatNumberFa(group.videos.length)} ویدئو`}
+              icon={<Building2 className="h-4 w-4" />}
+              badge={
+                <Badge variant="neutral">
+                  {PROPERTY_STATUS_LABELS[group.propertyStatus] ?? group.propertyStatus}
+                </Badge>
+              }
+              variant="default"
+              persistKey={`media_group_${group.propertyCode}`}
+            >
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Primary Image Highlight */}
+                <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 lg:col-span-4 dark:border-amber-800/50 dark:bg-[#13294B]/60">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                      <Star className="h-3.5 w-3.5 fill-[#C59B27] text-[#C59B27]" />
+                      تصویر اصلی ملک
+                    </span>
+                    {group.primaryImage && <Badge variant="gold">پیش نمایش ربات و سایت</Badge>}
+                  </div>
+                  {group.primaryImage ? (
+                    <div className="space-y-2">
+                      <div className="aspect-[4/3] overflow-hidden rounded-xl border border-amber-300/70 bg-slate-950">
+                        <SafeImage
+                          src={group.primaryImage.url}
+                          alt={group.primaryImage.alt || group.primaryImage.title}
+                        />
+                      </div>
+                      <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        {group.primaryImage.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {group.primaryImage.dimensions} · {group.primaryImage.sizeLabel}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex aspect-[4/3] items-center justify-center rounded-xl border border-dashed border-slate-300 text-xs text-slate-400">
+                      تصویری برای این ملک ثبت نشده است
+                    </div>
+                  )}
+                </div>
+
+                {/* Gallery Images + Videos */}
+                <div className="space-y-4 lg:col-span-8">
+                  <div>
+                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A] dark:text-white">
+                      <ImageIcon className="h-3.5 w-3.5 text-[#C59B27]" />
+                      گالری تصاویر ({formatNumberFa(group.images.length)})
+                    </h4>
+                    {group.images.length === 0 ? (
+                      <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-[#060F1D]">
+                        هنوز تصویری در گالری این ملک ثبت نشده است.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                        {group.images.map((asset, idx) => (
+                          <div
+                            key={asset.id}
+                            className={`overflow-hidden rounded-xl border p-2.5 transition ${
+                              asset.isPrimary
+                                ? 'border-[#C59B27] bg-amber-50/50 dark:border-[#C59B27] dark:bg-[#13294B]/50'
+                                : 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-[#060F1D]'
+                            }`}
+                          >
+                            <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-slate-950">
+                              <SafeImage src={asset.url} alt={asset.alt || asset.title} />
+                              <span className="absolute top-1.5 right-1.5 rounded bg-[#0B1F3A]/85 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                                #{toPersianDigits(idx + 1)}
+                              </span>
+                              {asset.isPrimary && (
+                                <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-[#C59B27] px-1.5 py-0.5 text-[10px] font-extrabold text-[#060F1D]">
+                                  <Star className="h-2.5 w-2.5 fill-current" />
+                                  اصلی
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-2 truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                              {asset.title}
+                            </p>
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0 || reorderingKey === group.propertyId}
+                                  onClick={() =>
+                                    void handleMoveInPropertyGroup(
+                                      group.propertyId,
+                                      group.images,
+                                      group.videos,
+                                      idx,
+                                      -1
+                                    )
+                                  }
+                                  title="انتقال به جلو"
+                                  className="cursor-pointer rounded-md border border-slate-200 bg-white p-1 text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-300"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    idx === group.images.length - 1 || reorderingKey === group.propertyId
+                                  }
+                                  onClick={() =>
+                                    void handleMoveInPropertyGroup(
+                                      group.propertyId,
+                                      group.images,
+                                      group.videos,
+                                      idx,
+                                      1
+                                    )
+                                  }
+                                  title="انتقال به عقب"
+                                  className="cursor-pointer rounded-md border border-slate-200 bg-white p-1 text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-300"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </button>
+                                {!asset.isPrimary && (
+                                  <button
+                                    type="button"
+                                    disabled={settingPrimaryId === asset.id}
+                                    onClick={() => void handleSetPrimary(asset)}
+                                    className="cursor-pointer rounded-md border border-[#C59B27]/50 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0B1F3A] hover:bg-amber-100 disabled:opacity-50 dark:bg-[#13294B] dark:text-[#E2C265]"
+                                  >
+                                    تنظیم اصلی
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadSingle(asset)}
+                                  title="دانلود"
+                                  className="cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void openDeleteModal(asset)}
+                                  title="حذف"
+                                  className="cursor-pointer rounded p-1 text-slate-400 hover:text-rose-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {group.videos.length > 0 && (
+                    <div>
+                      <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A] dark:text-white">
+                        <Film className="h-3.5 w-3.5 text-[#C59B27]" />
+                        ویدئوهای ملک ({formatNumberFa(group.videos.length)})
+                      </h4>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {group.videos.map((vid) => (
+                          <div
+                            key={vid.id}
+                            className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#060F1D]"
+                          >
+                            <video
+                              src={vid.url}
+                              controls
+                              className="h-20 w-28 shrink-0 rounded-lg bg-slate-950 object-cover"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-bold text-slate-800 dark:text-white">
+                                {vid.title}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-500">{vid.sizeLabel || 'ویدئو'}</p>
+                              <div className="mt-2 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadSingle(vid)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-200"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  دانلود
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void openDeleteModal(vid)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  حذف
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </AdminSection>
+          ))}
+
+          {propertyArchiveGroups.unassigned.length > 0 && (
+            <AdminSection
+              title={`رسانه های عمومی و تنظیمات سایت (${formatNumberFa(propertyArchiveGroups.unassigned.length)})`}
+              icon={<ImageIcon className="h-4 w-4" />}
+              variant="cream"
+              persistKey="media_unassigned_group"
+            >
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {propertyArchiveGroups.unassigned.map((asset) => (
+                  <div
+                    key={asset.id}
+                    className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#060F1D]"
+                  >
+                    <div className="aspect-[4/3] overflow-hidden rounded-lg bg-slate-950">
+                      {asset.mediaType === 'video' ? (
+                        <video src={asset.url} controls className="h-full w-full object-contain" />
+                      ) : (
+                        <SafeImage src={asset.url} alt={asset.alt || asset.title} />
+                      )}
+                    </div>
+                    <p className="mt-2 truncate text-xs font-bold text-slate-800 dark:text-white">
+                      {asset.title}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>{SCOPE_LABELS[asset.scope ?? 'library'] ?? 'عمومی'}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadSingle(asset)}
+                          className="cursor-pointer rounded p-1 hover:bg-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openDeleteModal(asset)}
+                          className="cursor-pointer rounded p-1 text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </AdminSection>
+          )}
+        </div>
+      )}
+
+      {!loading && !error && assets.length > 0 && viewMode === 'all_grid' && (
+        <AdminSection
+          title={`نمای شبکه ای همه فایل های رسانه (${formatNumberFa(assets.length)})`}
+          icon={<LayoutGrid className="h-4 w-4" />}
+          variant="default"
+          persistKey="media_all_grid"
+        >
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {assets.map((asset) => {
             const draft = draftEdits[asset.id] ?? {
@@ -811,15 +1224,23 @@ export function AdminMediaPage() {
                     {SCOPE_LABELS[asset.scope ?? 'library'] ?? 'کتابخانه'}
                   </span>
 
-                  <span
-                    className={`absolute bottom-2.5 right-2.5 rounded-lg px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs ${
-                      usageCount > 0
-                        ? 'bg-emerald-600/90 text-white'
-                        : 'bg-slate-900/75 text-slate-200'
-                    }`}
-                  >
-                    استفاده در {formatNumberFa(usageCount)} بخش
-                  </span>
+                  <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+                    {asset.isPrimary && (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#C59B27] px-2 py-0.5 text-[10px] font-extrabold text-[#060F1D]">
+                        <Star className="h-3 w-3 fill-current" />
+                        تصویر اصلی
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs ${
+                        usageCount > 0
+                          ? 'bg-emerald-600/90 text-white'
+                          : 'bg-slate-900/75 text-slate-200'
+                      }`}
+                    >
+                      استفاده در {formatNumberFa(usageCount)} بخش
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex flex-1 flex-col justify-between space-y-3 p-4">
@@ -938,6 +1359,17 @@ export function AdminMediaPage() {
                           className="hidden"
                         />
                       </label>
+                      {asset.mediaType !== 'video' && Boolean(asset.propertyCode) && !asset.isPrimary && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSetPrimary(asset)}
+                          disabled={settingPrimaryId === asset.id}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#C59B27]/50 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-[#0B1F3A] hover:bg-amber-100 disabled:opacity-60 dark:bg-[#13294B] dark:text-[#E2C265]"
+                        >
+                          <Star className="h-3.5 w-3.5 text-[#C59B27]" />
+                          <span>تنظیم اصلی</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleDownloadSingle(asset)}
@@ -965,6 +1397,7 @@ export function AdminMediaPage() {
             );
           })}
         </div>
+        </AdminSection>
       )}
 
       {/* Upload Modal */}

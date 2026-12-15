@@ -50,16 +50,16 @@ export function PropertySearchBar({
   return (
     <div
       className={cn(
-        'rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-xl backdrop-blur-md sm:p-5 dark:border-slate-800 dark:bg-[#0B172A]/95',
+        'rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur-md sm:p-5 dark:border-slate-800 dark:bg-[#0B172A]/95',
         className
       )}
     >
-      <div className="mb-4 inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-[#060F1D]">
+      <div className="mb-3.5 flex w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 md:mb-4 md:inline-flex md:w-auto md:flex-wrap md:overflow-visible dark:bg-[#060F1D]">
         <button
           type="button"
           onClick={() => setDealType('all')}
           className={cn(
-            'rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:text-sm',
+            'min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-0 sm:text-sm',
             dealType === 'all'
               ? 'bg-[#0B1F3A] text-white shadow-xs dark:bg-[#C59B27] dark:text-[#060F1D]'
               : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -73,7 +73,7 @@ export function PropertySearchBar({
             type="button"
             onClick={() => setDealType(deal)}
             className={cn(
-              'rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:text-sm',
+              'min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer sm:min-h-0 sm:text-sm',
               dealType === deal
                 ? 'bg-[#0B1F3A] text-white shadow-xs dark:bg-[#C59B27] dark:text-[#060F1D]'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'

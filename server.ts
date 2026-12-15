@@ -30,6 +30,7 @@ import {
   maskProxySecret,
   maskProxyUsername,
   probeTelegramProxyEndpoint,
+  resolveExpressBotToken,
   resolvePlatformEnvConfig,
   resolveTelethonRuntimeSecrets,
   runExpressProxyHealthCheck,
@@ -38,6 +39,7 @@ import {
   selectExpressFailoverCandidates,
   serializeBotConfigForAdmin,
   testSavedExpressProxy,
+  validateBotTokenInput,
   validateProxyFields,
   validateTelethonCredentialsInput,
   verifyProxyHostSsrf,
@@ -77,12 +79,15 @@ import {
   normalizeAdTemplateInput,
   renderAdWithTemplate,
   resolveAdTemplate,
+  selectExpressMediaForAd,
   serializeAdTemplate,
   serializeAdTemplateAudit,
   serializeChatbotAdDraft,
+  serializePreviewMediaItem,
 } from './server-ad-templates.ts';
 import {
   type ChatbotActorContext,
+  type DispatchMediaAttachment,
   GEMINI_CHATBOT_AD_TOOL_DECLARATIONS,
   OPENAI_CHATBOT_AD_TOOLS,
   buildChatbotAdSystemPromptSection,
@@ -92,6 +97,7 @@ import {
   executeChatbotAdToolCall,
   recordAdTemplateAuditInStore,
 } from './server-chatbot-ads.ts';
+import { buildPropertyMediaZipBuffer } from './server-media-zip.ts';
 import {
   type StoredCodeHistoryEntry,
   type StoredCodingTemplate,
@@ -125,6 +131,7 @@ import {
   createDefaultPanelPreference,
   createDefaultSeoSettings,
   ensureDefaultAdminRoles,
+  normalizeRoleNameForCompare,
   resolveExpressAdminRbac,
   sanitizeActionPermissions,
   sanitizeCrudMatrix,
@@ -132,6 +139,58 @@ import {
   sanitizeSubsectionPermissions,
   suggestExpressPropertySeo,
 } from './server-admin-v7.ts';
+import {
+  type ExpressDealType,
+  type ExpressPropertyStatus,
+  type StoredConfidentialAccessLog,
+  type StoredCustomerRequest,
+  type StoredDataPurgeAuditLog,
+  type StoredIdempotencyRecord,
+  type StoredPropertyConfidential,
+  type StoredPropertyRecord,
+  EMPTY_EXPRESS_CONFIDENTIAL,
+  buildExpressAdminOverview,
+  checkExpressIdempotency,
+  checkExpressVersionLock,
+  computeExpressAvailableLocations,
+  computeExpressCategorySummaries,
+  computeExpressFilterRanges,
+  ensureSeededPropertiesAndRequests,
+  hashPayloadCanonical,
+  searchAndFilterExpressProperties,
+  serializeAdminProperty,
+  serializePublicProperty,
+  storeExpressIdempotencyResult,
+  syncCatalogContextFromProperties,
+} from './server-properties.ts';
+import {
+  type DataPurgeExpressStore,
+  type SoftDeletableAdTemplate,
+  type SoftDeletableAnnouncement,
+  type SoftDeletablePrefixConfig,
+  type StoredMediaForPurge,
+  type StoredSavedLocationForPurge,
+  analyzeDataPurgeDependencies,
+  getDataPurgeSummary,
+  listDataPurgeCandidates,
+  listDataPurgeRecycleBin,
+  normalizePurgeTargetRefs,
+  permanentlyDeleteDataPurgeEntities,
+  restoreDataPurgeEntities,
+  softDeleteDataPurgeEntities,
+} from './server-data-purge.ts';
+import {
+  type StoredSmsIrState,
+  createInitialSmsIrState,
+  ensureSmsIrState,
+  registerSmsIrAndCustomerAuthRoutes,
+} from './server-sms.ts';
+import {
+  type StoredSiteContentState,
+  createInitialSiteContentState,
+  ensureSiteContentState,
+  registerSiteContentRoutes,
+} from './server-site-content.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
@@ -147,7 +206,7 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 export const DEFAULT_KASHANEH_SYSTEM_PROMPT = `شما دستیار هوشمند رسمی سامانه املاک کاشانه (تبریز و آذربایجان شرقی) هستید و به زبان فارسی روان، دقیق، مودبانه و ساختارمند پاسخ می دهید.
 
 قوانین دامنه موضوعی (الزامی):
-1. تنها در حوزه املاک، مسکن، ساخت و ساز، خرید و فروش، پیش خرید، رهن و اجاره، مشارکت در ساخت، انواع اسناد ملکی (تک برگ، ششدانگ، قولنامه معتبر، سند تجاری، سرقفلی)، کارشناسی قیمت، کمیسیون معاملات و راهنمای استفاده از بخش های سایت املاک کاشانه پاسخ دهید.
+1. تنها در حوزه املاک، مسکن، ساخت و ساز، خرید و فروش، پیش خرید، رهن و اجاره، مشارکت در ساخت، انواع اسناد ملکی (تک برگ، مالکیت، ششدانگ، قولنامه معتبر، سند تجاری، سرقفلی)، کارشناسی قیمت، کمیسیون معاملات و راهنمای استفاده از بخش های سایت املاک کاشانه پاسخ دهید.
 2. به احوالپرسی و پیام های کوتاه ادب (مانند سلام، خسته نباشید، ممنون) پاسخ کوتاه، گرم و محترمانه بدهید و کاربر را به پرسیدن سوال ملکی خود راهنمایی کنید.
 3. اگر کاربر سوالی خارج از حوزه املاک و سامانه کاشانه پرسید (مانند برنامه نویسی، پزشکی، سیاست، سرگرمی، تکالیف درسی یا مسائل متفرقه)، مودبانه توضیح دهید که فقط برای مشاوره و راهنمایی در حوزه املاک و خدمات کاشانه طراحی شده اید و از پاسخ به موضوع نامرتبط خودداری کنید.
 4. هنگام معرفی ملک، فقط بر اساس فهرست املاک واقعی و فعال که در زمینه گفتگو ارائه شده است پاسخ دهید. هرگز کد ملک، آدرس، قیمت یا ویژگی ساختگی تولید نکنید. اگر مورد دقیقی وجود نداشت، کاربر را به صفحه املاک (/properties) یا ارتباط با کارشناسان (/contact) راهنمایی کنید.
@@ -155,6 +214,18 @@ export const DEFAULT_KASHANEH_SYSTEM_PROMPT = `شما دستیار هوشمند 
 
 export const DEFAULT_CHATBOT_WELCOME =
   'سلام! من دستیار هوشمند املاک کاشانه هستم. می توانید درباره خرید، رهن و اجاره، شرایط سند یا یافتن ملک مناسب در تبریز از من بپرسید.';
+
+export const DEFAULT_AD_PROMPT_MASTER =
+  'متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن.';
+
+export const DEFAULT_AD_PROMPT_STRUCTURE = [
+  'عنوان جذاب و معرفی کوتاه ملک',
+  'کد ملک، نوع معامله و محدوده جغرافیایی',
+  'متراژ، تعداد اتاق و مشخصات فنی',
+  'شرایط قیمت یا رهن و اجاره',
+  'امکانات و مزایای شاخص',
+  'فراخوان تماس با دفتر املاک کاشانه',
+];
 
 interface StoredMediaItem {
   id: string;
@@ -167,9 +238,17 @@ interface StoredMediaItem {
   dimensions: string;
   sizeBytes: number;
   sizeLabel: string;
-  scope: 'library' | 'property' | 'cms' | 'brand_logo' | 'request';
+  scope: 'library' | 'property' | 'cms' | 'brand_logo' | 'favicon' | 'request';
   propertyCode?: string;
+  isPrimary?: boolean;
+  sortOrder?: number;
+  contentHash?: string;
   uploadedAt: string;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string;
+  deleteReason?: string;
+  previousStateSnapshot?: Record<string, unknown> | null;
 }
 
 interface StoredSuggestedQuestion {
@@ -233,6 +312,11 @@ interface StoredSavedLocation {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string;
+  deleteReason?: string;
+  previousStateSnapshot?: Record<string, unknown> | null;
 }
 
 interface StoredUserLoginEvent {
@@ -303,7 +387,7 @@ interface StoredAboutContactConfig {
   updatedAt: string;
 }
 
-interface CatalogSummaryItem {
+export interface CatalogSummaryItem {
   id?: string;
   code: string;
   prefix?: string;
@@ -327,6 +411,10 @@ interface CatalogSummaryItem {
   documentType?: string;
   habitable?: boolean;
   carAccessibleAlley?: boolean;
+  hasVilla?: boolean;
+  fruitGarden?: boolean;
+  plantableLand?: boolean;
+  waterChannelsCount?: number;
   utilities?: string;
   equipment?: string[];
   features?: string[];
@@ -337,11 +425,13 @@ interface CatalogSummaryItem {
   parkingCount?: number;
   status: string;
   isFeatured?: boolean;
+  isDeleted?: boolean;
   locationSelected?: boolean;
   publicLatitude?: number | null;
   publicLongitude?: number | null;
   images?: Array<{ id?: string; url: string; alt?: string }>;
   videoUrl?: string;
+  videoTitle?: string;
   seoTitle?: string;
   seoDescription?: string;
   seoKeywords?: string[];
@@ -370,6 +460,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'user_logins',
   'panel_layout',
   'settings',
+  'data_purge',
 ] as const;
 
 export type AdminPermissionKey = (typeof ADMIN_PERMISSION_KEYS)[number];
@@ -411,6 +502,8 @@ interface StoredSiteSettings {
   brandName: string;
   tagline: string;
   brandLogoUrl: string;
+  faviconUrl: string;
+  publicSiteUrl: string;
   primaryColor: string;
   secondaryColor: string;
   mainPhone: string;
@@ -469,6 +562,11 @@ interface PersistentStore {
     rateLimitPerDay: number;
     welcomeMessage: string;
     systemPrompt: string;
+    adPromptMaster: string;
+    adPromptEmojiLevel: 'none' | 'balanced' | 'high';
+    adPromptParagraphStyle: 'compact' | 'balanced' | 'spacious';
+    adPromptToneStyle: 'formal' | 'persuasive' | 'luxury';
+    adPromptStructure: string[];
     lastConnectionStatus: 'not_tested' | 'connected' | 'error';
     lastTestedAt: string | null;
     lastErrorMessage: string;
@@ -493,9 +591,17 @@ interface PersistentStore {
   adminPanelPreferences: Record<string, StoredAdminPanelPreference>;
   roleAuditLogs: StoredRoleAuditLog[];
   seoSettings: StoredSeoSettings;
-  prefixConfigs: StoredPrefixConfig[];
+  prefixConfigs: SoftDeletablePrefixConfig[];
   codingTemplates: StoredCodingTemplate[];
   codeHistory: StoredCodeHistoryEntry[];
+  properties: StoredPropertyRecord[];
+  propertyConfidentials: Record<string, StoredPropertyConfidential>;
+  confidentialAccessLogs: StoredConfidentialAccessLog[];
+  customerRequests: StoredCustomerRequest[];
+  idempotencyRecords: StoredIdempotencyRecord[];
+  dataPurgeAuditLogs: StoredDataPurgeAuditLog[];
+  smsIrState: StoredSmsIrState;
+  siteContent: StoredSiteContentState;
 }
 
 function nowIso(): string {
@@ -563,6 +669,72 @@ function normalizeAndValidateSocialUrl(
   } catch {
     return { ok: false, detail: 'فرمت نشانی شبکه اجتماعی معتبر نیست.' };
   }
+}
+
+function validateAndNormalizePublicSiteUrlServer(
+  raw: unknown,
+): { ok: true; value: string } | { ok: false; detail: string } {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (!val) return { ok: true, value: '' };
+  if (/[\s<>"'`\\]/.test(val) || val.toLowerCase().includes('placeholder')) {
+    return { ok: false, detail: 'آدرس اینترنتی سایت نباید شامل فاصله، کاراکتر غیرمجاز یا مقدار آزمایشی باشد.' };
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, detail: 'آدرس اصلی سایت باید با http:// یا https:// شروع شود.' };
+    }
+    if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
+      return { ok: false, detail: 'دامنه آدرس اینترنتی سایت معتبر نیست.' };
+    }
+    if (parsed.search || parsed.hash) {
+      return { ok: false, detail: 'آدرس اصلی سایت نباید شامل پارامتر کوئری یا هشتگ باشد.' };
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return { ok: true, value: `${parsed.protocol}//${parsed.host}${cleanPath}` };
+  } catch {
+    return { ok: false, detail: 'فرمت آدرس اینترنتی سایت معتبر نیست (مثال: https://example.ir).' };
+  }
+}
+
+function resolveExpressPublicSiteUrl(req?: Request): string {
+  const configured = (store?.siteSettings?.publicSiteUrl || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const envUrl = (process.env.PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl) return envUrl;
+  if (req) {
+    const host = (req.get('x-forwarded-host') || req.get('host') || '').trim();
+    const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+    if (host) return `${proto}://${host}`;
+  }
+  return '';
+}
+
+function buildDynamicRobotsTxt(rawRobots: string, baseUrl: string): string {
+  const base = (rawRobots || 'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login').trim();
+  const lines = base.split(/\r?\n/);
+  const sitemapTarget = baseUrl ? `${baseUrl}/sitemap.xml` : '/sitemap.xml';
+  let replaced = false;
+  const nextLines = lines.map((line) => {
+    if (line.trim().toLowerCase().startsWith('sitemap:')) {
+      replaced = true;
+      return `Sitemap: ${sitemapTarget}`;
+    }
+    return line;
+  });
+  if (!replaced) {
+    nextLines.push(`Sitemap: ${sitemapTarget}`);
+  }
+  return nextLines.join('\n');
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function serializeAdminPublic(account: StoredAdminAccount) {
@@ -702,6 +874,8 @@ function createDefaultSiteSettings(
     brandName: 'املاک کاشانه',
     tagline: 'سامانه تخصصی مشاوره و معاملات املاک — آذربایجان شرقی',
     brandLogoUrl: '',
+    faviconUrl: '',
+    publicSiteUrl: '',
     primaryColor: '#0B1F3A',
     secondaryColor: '#C59B27',
     mainPhone: aboutContact.contact.mainPhone,
@@ -782,6 +956,11 @@ function createInitialStore(): PersistentStore {
       rateLimitPerDay: 100,
       welcomeMessage: DEFAULT_CHATBOT_WELCOME,
       systemPrompt: DEFAULT_KASHANEH_SYSTEM_PROMPT,
+      adPromptMaster: DEFAULT_AD_PROMPT_MASTER,
+      adPromptEmojiLevel: 'balanced',
+      adPromptParagraphStyle: 'balanced',
+      adPromptToneStyle: 'formal',
+      adPromptStructure: [...DEFAULT_AD_PROMPT_STRUCTURE],
       lastConnectionStatus: hasEnvGemini ? 'not_tested' : 'not_tested',
       lastTestedAt: null,
       lastErrorMessage: '',
@@ -850,6 +1029,14 @@ function createInitialStore(): PersistentStore {
     prefixConfigs: ensureDefaultPrefixConfigs([], created),
     codingTemplates: ensureDefaultCodingTemplates([], created),
     codeHistory: ensureDefaultCodeHistory(undefined),
+    properties: [],
+    propertyConfidentials: {},
+    confidentialAccessLogs: [],
+    customerRequests: [],
+    idempotencyRecords: [],
+    dataPurgeAuditLogs: [],
+    smsIrState: createInitialSmsIrState(created),
+    siteContent: createInitialSiteContentState(created),
   };
 }
 
@@ -895,6 +1082,8 @@ function loadStore(): PersistentStore {
         brandName: parsed.siteSettings?.brandName || mergedSiteBrand.brandName,
         tagline: parsed.siteSettings?.tagline || mergedSiteBrand.tagline,
         brandLogoUrl: parsed.siteSettings?.brandLogoUrl ?? mergedSiteBrand.brandLogoUrl,
+        faviconUrl: parsed.siteSettings?.faviconUrl ?? '',
+        publicSiteUrl: parsed.siteSettings?.publicSiteUrl ?? '',
         whatsappUrl: parsed.siteSettings?.whatsappUrl ?? mergedAboutContact.contact.whatsappUrl ?? '',
         telegramUrl: parsed.siteSettings?.telegramUrl ?? mergedAboutContact.contact.telegramUrl ?? '',
         rubikaUrl: parsed.siteSettings?.rubikaUrl ?? mergedAboutContact.contact.rubikaUrl ?? '',
@@ -972,17 +1161,35 @@ function loadStore(): PersistentStore {
         prefixConfigs: ensureDefaultPrefixConfigs(parsed.prefixConfigs, nowIso()),
         codingTemplates: ensureDefaultCodingTemplates(parsed.codingTemplates, nowIso()),
         codeHistory: ensureDefaultCodeHistory(parsed.codeHistory),
+        properties: Array.isArray(parsed.properties) ? parsed.properties : [],
+        propertyConfidentials:
+          parsed.propertyConfidentials && typeof parsed.propertyConfidentials === 'object'
+            ? parsed.propertyConfidentials
+            : {},
+        confidentialAccessLogs: Array.isArray(parsed.confidentialAccessLogs)
+          ? parsed.confidentialAccessLogs
+          : [],
+        customerRequests: Array.isArray(parsed.customerRequests) ? parsed.customerRequests : [],
+        idempotencyRecords: Array.isArray(parsed.idempotencyRecords) ? parsed.idempotencyRecords : [],
+        dataPurgeAuditLogs: Array.isArray(parsed.dataPurgeAuditLogs) ? parsed.dataPurgeAuditLogs : [],
+        smsIrState: ensureSmsIrState(parsed.smsIrState, nowIso()),
+        siteContent: ensureSiteContentState(parsed.siteContent, nowIso()),
       };
     }
   } catch {
     // Fall back to fresh store
   }
   const initial = createInitialStore();
+  ensureSeededPropertiesAndRequests(initial);
+  syncCatalogContextFromProperties(initial);
   fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
   return initial;
 }
 
-let store: PersistentStore = loadStore();
+const loadedStore: PersistentStore = loadStore();
+ensureSeededPropertiesAndRequests(loadedStore);
+syncCatalogContextFromProperties(loadedStore);
+let store: PersistentStore = loadedStore;
 
 function saveStore(): void {
   fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
@@ -1021,6 +1228,10 @@ function buildAdminChatbotSettings() {
   const savedKey = s.apiKey?.trim() || '';
   const envKey = process.env.GEMINI_API_KEY?.trim() || '';
   const effective = savedKey || envKey;
+  const structure =
+    Array.isArray(s.adPromptStructure) && s.adPromptStructure.length > 0
+      ? s.adPromptStructure.map((item) => String(item || '').trim()).filter(Boolean)
+      : [...DEFAULT_AD_PROMPT_STRUCTURE];
   return {
     enabled: s.enabled,
     provider: s.provider,
@@ -1037,6 +1248,11 @@ function buildAdminChatbotSettings() {
     rateLimitPerDay: s.rateLimitPerDay,
     welcomeMessage: s.welcomeMessage || DEFAULT_CHATBOT_WELCOME,
     systemPrompt: s.systemPrompt || DEFAULT_KASHANEH_SYSTEM_PROMPT,
+    adPromptMaster: s.adPromptMaster || DEFAULT_AD_PROMPT_MASTER,
+    adPromptEmojiLevel: s.adPromptEmojiLevel || 'balanced',
+    adPromptParagraphStyle: s.adPromptParagraphStyle || 'balanced',
+    adPromptToneStyle: s.adPromptToneStyle || 'formal',
+    adPromptStructure: structure,
     lastConnectionStatus: s.lastConnectionStatus,
     lastTestedAt: s.lastTestedAt,
     lastErrorMessage: s.lastErrorMessage,
@@ -1045,7 +1261,7 @@ function buildAdminChatbotSettings() {
 }
 
 function buildCatalogPromptBlock(): string {
-  const active = store.catalogContext.filter((p) => p.status === 'active').slice(0, 30);
+  const active = store.catalogContext.filter((p) => !p.isDeleted && p.status === 'active').slice(0, 30);
   if (active.length === 0) {
     return 'فهرست لحظه ای املاک: در حال حاضر جزئیات کامل آگهی ها در صفحه املاک کاشانه (/properties) در دسترس است.';
   }
@@ -1273,6 +1489,224 @@ async function runRealModelCompletion(
   throw new Error('تعداد مراحل اجرای ابزار چت بات از حد مجاز فراتر رفت.');
 }
 
+function extractNumericTokensFaEn(text: string): string[] {
+  const normalized = text
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const matches = normalized.match(/\d[\d,]*/g) || [];
+  const unique = new Set<string>();
+  for (const tok of matches) {
+    if (tok.replace(/,/g, '').length >= 2) {
+      unique.add(tok);
+    }
+  }
+  return Array.from(unique);
+}
+
+function structuredPolishAdFallback(
+  rawText: string,
+  emojiLevel: 'none' | 'balanced' | 'high',
+  paragraphStyle: 'compact' | 'balanced' | 'spacious',
+): string {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((ln) => ln.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '';
+  const sep = paragraphStyle === 'spacious' ? '\n\n' : '\n';
+  if (emojiLevel === 'none') {
+    const cleaned = lines.map((ln) => ln.replace(/^[🏡✨📍📐💰📞🔹▫️•*\-\s]+/u, '').trim() || ln);
+    return cleaned.join(sep);
+  }
+  const out = lines.map((ln, idx) => {
+    if (idx === 0 && !/^(🏡|✨|🏢)/u.test(ln)) {
+      return `🏡 ${ln}`;
+    }
+    if (emojiLevel === 'high' && !/^(-|•|📍|📐|💰|📞|🏡|✨)/u.test(ln)) {
+      return `✨ ${ln}`;
+    }
+    return ln;
+  });
+  return out.join(sep);
+}
+
+async function runAdPolishWithAi(params: {
+  rawText: string;
+  actorLabel: string;
+  propertyCode?: string;
+}): Promise<{
+  polished_text: string;
+  used_ai_model: boolean;
+  mode: 'llm' | 'structured_fallback';
+  notice: string;
+}> {
+  const s = store.chatbotSettings;
+  const cleanInput = params.rawText.trim();
+  const emojiLevel = s.adPromptEmojiLevel || 'balanced';
+  const paragraphStyle = s.adPromptParagraphStyle || 'balanced';
+  const toneStyle = s.adPromptToneStyle || 'formal';
+  const structure =
+    Array.isArray(s.adPromptStructure) && s.adPromptStructure.length > 0
+      ? s.adPromptStructure
+      : DEFAULT_AD_PROMPT_STRUCTURE;
+
+  const emojiMap: Record<string, string> = {
+    none: 'بدون استفاده از هیچ گونه ایموجی',
+    balanced: 'استفاده متعادل و حرفه ای از ایموجی های مرتبط',
+    high: 'استفاده پرانرژی و جذاب از ایموجی های مرتبط در ابتدای بخش ها',
+  };
+  const paraMap: Record<string, string> = {
+    compact: 'فاصله گذاری فشرده و تک خطی بین خطوط',
+    balanced: 'بندبندی متعادل و استاندارد با تفکیک منطقی بخش ها',
+    spacious: 'بندبندی باز با یک خط خالی بین هر بخش برای خوانایی حداکثری',
+  };
+  const toneMap: Record<string, string> = {
+    formal: 'رسمی، دقیق، کارشناسی و محترمانه',
+    persuasive: 'ترغیبی، فروش محور و دعوت کننده به بازدید',
+    luxury: 'لوکس، ممتاز و حرفه ای مناسب فایل های خاص',
+  };
+
+  const apiKey = resolveEffectiveApiKey();
+  const modelName = s.modelName?.trim() || 'gemini-3.5-flash-lite';
+  if (!apiKey || !modelName) {
+    const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
+    return {
+      polished_text: fallbackText,
+      used_ai_model: false,
+      mode: 'structured_fallback',
+      notice:
+        'کلید یا پیکربندی فعال مدل هوش مصنوعی یافت نشد؛ متن بر اساس قواعد ساختار و بندبندی تنظیم شده در پنل مرتب سازی شد.',
+    };
+  }
+
+  const systemInstruction =
+    `${(s.adPromptMaster || DEFAULT_AD_PROMPT_MASTER).trim()}\n\n` +
+    `تنظیمات سبک خروجی:\n` +
+    `- سطح ایموجی: ${emojiMap[emojiLevel] || emojiMap.balanced}\n` +
+    `- فاصله گذاری پاراگراف: ${paraMap[paragraphStyle] || paraMap.balanced}\n` +
+    `- لحن نگارش: ${toneMap[toneStyle] || toneMap.formal}\n` +
+    `- ساختار پیشنهادی بخش ها: ${structure.join(' -> ')}\n\n` +
+    'قوانین حیاتی و غیرقابل نقض:\n' +
+    '1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n' +
+    '2. هیچ اطلاعات محرمانه یا نام مالک اضافه نکن.\n' +
+    '3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان.';
+
+  const startedAt = Date.now();
+  try {
+    let rawReply = '';
+    let tokensUsed = 0;
+
+    if (s.provider === 'gemini') {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'kashaneh-aistudio-server' } },
+      });
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: `متن خام آگهی جهت بهینه سازی:\n\n${cleanInput}`,
+        config: {
+          systemInstruction,
+          maxOutputTokens: Math.max(300, Math.min(2500, Number(s.maxTokens) || 900)),
+          temperature: 0.25,
+        },
+      });
+      rawReply = (response.text || '').trim();
+      tokensUsed = Number(response.usageMetadata?.totalTokenCount || 0);
+    } else {
+      const baseUrl = (s.apiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+      const resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: modelName,
+          max_tokens: Math.max(300, Math.min(2500, Number(s.maxTokens) || 900)),
+          temperature: 0.25,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: `متن خام آگهی جهت بهینه سازی:\n\n${cleanInput}` },
+          ],
+        }),
+      });
+      const payload = (await resp.json().catch(() => ({}))) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { total_tokens?: number };
+        error?: { message?: string };
+      };
+      if (!resp.ok) {
+        throw new Error(payload.error?.message || `خطا در ارتباط با سرویس مدل (${resp.status})`);
+      }
+      rawReply = payload.choices?.[0]?.message?.content?.trim() || '';
+      tokensUsed = Number(payload.usage?.total_tokens || 0);
+    }
+
+    const polished = rawReply.replace(/\u200c/g, ' ').trim();
+    if (!polished) {
+      throw new Error('پاسخی از سرویس مدل دریافت نشد.');
+    }
+
+    const origNums = extractNumericTokensFaEn(cleanInput);
+    const newNums = extractNumericTokensFaEn(polished);
+    const missingNum = origNums.find((tok) => !newNums.includes(tok));
+    const codeOk = !params.propertyCode || polished.includes(params.propertyCode);
+
+    if (missingNum || !codeOk) {
+      const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
+      return {
+        polished_text: fallbackText,
+        used_ai_model: false,
+        mode: 'structured_fallback',
+        notice: 'برای حفظ صددرصدی دقت اعداد و کد ملک، نسخه ساختارمند بدون تغییر مقادیر اعمال شد.',
+      };
+    }
+
+    store.usageLogs.unshift({
+      id: `log-${crypto.randomUUID().slice(0, 8)}`,
+      userLabel: params.actorLabel,
+      eventType: 'chat',
+      provider: s.provider,
+      modelName,
+      status: 'success',
+      latencyMs: Date.now() - startedAt,
+      tokensUsed,
+      errorDetail: 'بهینه سازی متن آگهی',
+      createdAt: nowIso(),
+    });
+    saveStore();
+
+    return {
+      polished_text: polished,
+      used_ai_model: true,
+      mode: 'llm',
+      notice: '',
+    };
+  } catch (err) {
+    const safeErr = err instanceof Error ? err.message.replaceAll(apiKey, '***') : 'خطای ارتباط با مدل';
+    store.usageLogs.unshift({
+      id: `log-${crypto.randomUUID().slice(0, 8)}`,
+      userLabel: params.actorLabel,
+      eventType: 'error',
+      provider: s.provider,
+      modelName,
+      status: 'failed',
+      latencyMs: Date.now() - startedAt,
+      tokensUsed: 0,
+      errorDetail: safeErr,
+      createdAt: nowIso(),
+    });
+    saveStore();
+    const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
+    return {
+      polished_text: fallbackText,
+      used_ai_model: false,
+      mode: 'structured_fallback',
+      notice: `ارتباط با سرویس هوش مصنوعی برقرار نشد (${safeErr})؛ بهینه سازی ساختاری انجام شد.`,
+    };
+  }
+}
+
 // Per-scope in-memory rate tracking
 const minuteBucket = new Map<string, number[]>();
 const dayBucket = new Map<string, { day: string; count: number }>();
@@ -1301,8 +1735,74 @@ function checkRateLimit(scopeKey: string): string | null {
   return null;
 }
 
-const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const ALLOWED_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
+const ALLOWED_FAVICON_MIME = new Set([
+  'image/png',
+  'image/webp',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
 const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+
+function verifyUploadedFileMagicAndHash(
+  filePath: string,
+  mimeType: string,
+  ext: string,
+  isFaviconScope: boolean,
+): { ok: true; contentHash: string } | { ok: false; detail: string } {
+  const buf = fs.readFileSync(filePath);
+  const contentHash = crypto.createHash('sha256').update(buf).digest('hex');
+  if (buf.length < 8) {
+    return { ok: false, detail: 'فایل بارگذاری شده معتبر نیست یا خالی است.' };
+  }
+  const head = buf.subarray(0, 16);
+  const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  const isPng =
+    head[0] === 0x89 &&
+    head[1] === 0x50 &&
+    head[2] === 0x4e &&
+    head[3] === 0x47 &&
+    head[4] === 0x0d &&
+    head[5] === 0x0a;
+  const isWebp =
+    head.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    head.subarray(8, 12).toString('ascii') === 'WEBP';
+  const isIco = head[0] === 0x00 && head[1] === 0x00 && head[2] === 0x01 && head[3] === 0x00;
+  const isIsoBmffVideo = head.subarray(4, 8).toString('ascii') === 'ftyp';
+  const isWebmVideo = head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+
+  if (isFaviconScope) {
+    if (!ALLOWED_FAVICON_MIME.has(mimeType) && ext !== '.ico') {
+      return { ok: false, detail: 'آیکون سایت (Favicon) باید با فرمت ICO، PNG یا WebP باشد.' };
+    }
+    if (!(isIco || isPng || isWebp)) {
+      return { ok: false, detail: 'محتوای واقعی فایل آیکون با فرمت مجاز ICO/PNG/WebP مطابقت ندارد.' };
+    }
+    return { ok: true, contentHash };
+  }
+
+  if (ALLOWED_VIDEO_MIME.has(mimeType)) {
+    if (!(isIsoBmffVideo || isWebmVideo)) {
+      return { ok: false, detail: 'محتوای واقعی فایل ویدئو معتبر نیست.' };
+    }
+    return { ok: true, contentHash };
+  }
+
+  if (ext === '.ico' || mimeType === 'image/x-icon' || mimeType === 'image/vnd.microsoft.icon') {
+    return { ok: false, detail: 'فرمت ICO تنها برای آیکون اختصاصی سایت (Favicon) مجاز است.' };
+  }
+  if (!(isJpeg || isPng || isWebp)) {
+    return { ok: false, detail: 'محتوای واقعی تصویر با فرمت های مجاز JPG، PNG یا WebP مطابقت ندارد.' };
+  }
+  return { ok: true, contentHash };
+}
 
 const uploadStorage = multer.diskStorage({
   destination: (_req, _file, cb) => {
@@ -1320,25 +1820,35 @@ const uploadMiddleware = multer({
   storage: uploadStorage,
   limits: { fileSize: 80 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_IMAGE_MIME.has(file.mimetype) || ALLOWED_VIDEO_MIME.has(file.mimetype)) {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (
+      ALLOWED_IMAGE_MIME.has(file.mimetype) ||
+      ALLOWED_VIDEO_MIME.has(file.mimetype) ||
+      ext === '.ico'
+    ) {
       cb(null, true);
     } else {
-      cb(new Error('فرمت فایل مجاز نیست. فرمت های مجاز: JPG، PNG، WebP، MP4، WebM'));
+      cb(new Error('فرمت فایل مجاز نیست. فرمت های مجاز: JPG، PNG، WebP، ICO، MP4، WebM'));
     }
   },
 });
 
-function removeLocalFileIfOwned(filename?: string) {
-  if (!filename) return;
+function removeLocalFileIfOwned(filename?: string): boolean {
+  if (!filename) return false;
   const safeName = path.basename(filename);
-  const target = path.join(UPLOADS_DIR, safeName);
-  if (target.startsWith(UPLOADS_DIR) && fs.existsSync(target)) {
+  if (!safeName || safeName === '.' || safeName === '..') return false;
+  const resolvedBase = path.resolve(UPLOADS_DIR);
+  const resolvedTarget = path.resolve(resolvedBase, safeName);
+  if (!resolvedTarget.startsWith(resolvedBase + path.sep)) return false;
+  if (fs.existsSync(resolvedTarget)) {
     try {
-      fs.unlinkSync(target);
+      fs.unlinkSync(resolvedTarget);
+      return true;
     } catch {
-      // ignore cleanup error
+      return false;
     }
   }
+  return false;
 }
 
 function getScopeKey(req: Request): string {
@@ -1870,6 +2380,9 @@ async function startServer() {
             return res.status(400).json({ detail: 'نقش سفارشی انتخاب شده یافت نشد.' });
           }
           target.customRoleId = matchedRole.id;
+          if (body.permissions === undefined) {
+            target.permissions = sanitizePermissionsInput(matchedRole.permissions);
+          }
         }
       }
       if ('granularPermissions' in body || 'granular_permissions' in body) {
@@ -1951,6 +2464,11 @@ async function startServer() {
   });
 
   // --- Custom RBAC Roles & Audit Logs ---
+  const serializeExpressRole = (role: StoredAdminRole) => ({
+    ...role,
+    membersCount: store.adminAccounts.filter((a) => a.customRoleId === role.id).length,
+  });
+
   app.get('/api/v1/admin/roles/', (req: Request, res: Response) => {
     const auth = authorizeExpressAdmin(req, res);
     if (!auth) return;
@@ -1958,8 +2476,11 @@ async function startServer() {
     if (!auth.account.isPrimaryAdmin && !rbac.actionPermissions.assign_roles) {
       return res.status(403).json({ detail: 'فقط مدیر اصلی یا دارنده مجوز مدیریت نقش ها دسترسی دارد.' });
     }
+    const sorted = [...store.adminRoles]
+      .sort((a, b) => Number(b.isSystemDefault) - Number(a.isSystemDefault) || a.name.localeCompare(b.name, 'fa'))
+      .map(serializeExpressRole);
     return res.json({
-      results: store.adminRoles,
+      results: sorted,
       permissionCatalog: ADMIN_PERMISSION_KEYS,
       crudActions: ADMIN_CRUD_ACTIONS,
       actionKeys: ADMIN_ACTION_KEYS,
@@ -1971,24 +2492,36 @@ async function startServer() {
     const auth = authorizeExpressAdmin(req, res, 'primary_only');
     if (!auth) return;
     const body = (req.body || {}) as Record<string, unknown>;
-    const name = String(body.name || '').trim();
+    const name = String(body.name || '')
+      .trim()
+      .replace(/\s+/g, ' ');
     if (!name || name.length < 2) {
-      return res.status(400).json({ detail: 'نام نقش با حداقل ۲ کاراکتر الزامی است.', fieldErrors: { name: 'نام نقش الزامی است.' } });
+      return res.status(400).json({
+        detail: 'نام نقش با حداقل ۲ کاراکتر الزامی است.',
+        fieldErrors: { name: 'نام نقش الزامی است.' },
+      });
     }
-    const rawKey = String(body.key || `custom_${crypto.randomUUID().slice(0, 6)}`)
+    const normName = normalizeRoleNameForCompare(name);
+    if (store.adminRoles.some((r) => normalizeRoleNameForCompare(r.name) === normName)) {
+      return res.status(400).json({ detail: 'نقشی با این عنوان قبلا ثبت شده است.' });
+    }
+    const suppliedKey = String(body.key ?? body.slug ?? '')
       .trim()
       .toLowerCase()
-      .replace(/[^a-z0-9_]+/g, '_');
-    if (store.adminRoles.some((r) => r.key === rawKey || r.name === name)) {
-      return res.status(400).json({ detail: 'نقشی با این نام یا کلید قبلا ثبت شده است.' });
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    let candidateKey = suppliedKey || `custom_${crypto.randomUUID().slice(0, 6)}`;
+    while (store.adminRoles.some((r) => r.key === candidateKey)) {
+      candidateKey = `custom_${crypto.randomUUID().slice(0, 6)}`;
     }
     const now = nowIso();
+    const rawPerms = body.permissions ?? body.drawer_permissions;
     const created: StoredAdminRole = {
       id: `role-${crypto.randomUUID().slice(0, 8)}`,
-      key: rawKey,
+      key: candidateKey,
       name,
       description: String(body.description || '').trim(),
-      permissions: sanitizePermissionsInput(body.permissions),
+      permissions: sanitizePermissionsInput(rawPerms),
       crudPermissions: sanitizeCrudMatrix(body.crudPermissions ?? body.crud_permissions, ADMIN_PERMISSION_KEYS),
       actionPermissions: sanitizeActionPermissions(body.actionPermissions ?? body.action_permissions),
       subsectionPermissions: sanitizeSubsectionPermissions(body.subsectionPermissions ?? body.subsection_permissions),
@@ -2000,7 +2533,7 @@ async function startServer() {
     store.adminRoles.push(created);
     recordExpressRoleAudit(auth.account.username, 'ایجاد نقش سفارشی', created.name, `نقش ${created.name} ایجاد شد.`);
     saveStore();
-    return res.status(201).json(created);
+    return res.status(201).json(serializeExpressRole(created));
   });
 
   const updateAdminRoleHandler = (req: Request, res: Response) => {
@@ -2011,14 +2544,27 @@ async function startServer() {
       return res.status(404).json({ detail: 'نقش مورد نظر یافت نشد.' });
     }
     const body = (req.body || {}) as Record<string, unknown>;
-    if (typeof body.name === 'string' && body.name.trim()) {
-      role.name = body.name.trim();
+    if (typeof body.name === 'string') {
+      const nextName = body.name.trim().replace(/\s+/g, ' ');
+      if (nextName.length < 2) {
+        return res.status(400).json({ detail: 'نام نقش با حداقل ۲ کاراکتر الزامی است.' });
+      }
+      const nextNorm = normalizeRoleNameForCompare(nextName);
+      if (role.isSystemDefault && nextNorm !== normalizeRoleNameForCompare(role.name)) {
+        return res.status(400).json({ detail: 'نام نقش پایه سامانه قابل تغییر نیست و فقط مجوزهای آن قابل ویرایش است.' });
+      }
+      if (store.adminRoles.some((r) => r.id !== role.id && normalizeRoleNameForCompare(r.name) === nextNorm)) {
+        return res.status(400).json({ detail: 'نقشی با این عنوان قبلا ثبت شده است.' });
+      }
+      if (!role.isSystemDefault) {
+        role.name = nextName;
+      }
     }
     if (typeof body.description === 'string') {
       role.description = body.description.trim();
     }
-    if (body.permissions !== undefined) {
-      role.permissions = sanitizePermissionsInput(body.permissions);
+    if (body.permissions !== undefined || body.drawer_permissions !== undefined) {
+      role.permissions = sanitizePermissionsInput(body.permissions ?? body.drawer_permissions);
     }
     if (body.crudPermissions !== undefined || body.crud_permissions !== undefined) {
       role.crudPermissions = sanitizeCrudMatrix(body.crudPermissions ?? body.crud_permissions, ADMIN_PERMISSION_KEYS);
@@ -2032,10 +2578,16 @@ async function startServer() {
       );
     }
     if (typeof body.isActive === 'boolean') role.isActive = body.isActive;
+    else if (typeof body.is_active === 'boolean') role.isActive = body.is_active;
     role.updatedAt = nowIso();
-    recordExpressRoleAudit(auth.account.username, 'ویرایش نقش', role.name, `ماتریس دسترسی نقش ${role.name} بروزرسانی شد.`);
+    recordExpressRoleAudit(
+      auth.account.username,
+      role.isSystemDefault ? 'ویرایش نقش پایه سامانه' : 'ویرایش نقش سفارشی',
+      role.name,
+      `ماتریس دسترسی نقش ${role.name} بروزرسانی شد.`,
+    );
     saveStore();
-    return res.json(role);
+    return res.json(serializeExpressRole(role));
   };
   app.patch('/api/v1/admin/roles/:id/', updateAdminRoleHandler);
   app.put('/api/v1/admin/roles/:id/', updateAdminRoleHandler);
@@ -2047,15 +2599,58 @@ async function startServer() {
     if (idx === -1) return res.status(404).json({ detail: 'نقش یافت نشد.' });
     const role = store.adminRoles[idx];
     if (role.isSystemDefault) {
-      return res.status(400).json({ detail: 'نقش های پیش فرض سیستم قابل حذف نیستند (فقط قابل ویرایش اند).' });
+      return res.status(403).json({ detail: 'نقش های پایه سامانه قابل حذف نیستند (فقط قابل ویرایش اند).' });
     }
+    const membersCount = store.adminAccounts.filter((a) => a.customRoleId === role.id).length;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const unassignUsers =
+      String(req.query.unassign_users || '').toLowerCase() === 'true' ||
+      body.unassignUsers === true ||
+      body.unassign_users === true;
+    const reassignRoleIdRaw =
+      (typeof req.query.reassign_role_id === 'string' && req.query.reassign_role_id) ||
+      body.reassignRoleId ||
+      body.reassign_role_id ||
+      '';
+    const reassignRoleId = String(reassignRoleIdRaw || '').trim();
+
+    let reassignedTo: StoredAdminRole | undefined;
+    if (membersCount > 0) {
+      if (reassignRoleId) {
+        if (reassignRoleId === role.id) {
+          return res.status(400).json({ detail: 'نقش مقصد نمی تواند خود نقش در حال حذف باشد.' });
+        }
+        reassignedTo = store.adminRoles.find((r) => r.id === reassignRoleId);
+        if (!reassignedTo) {
+          return res.status(400).json({ detail: 'نقش جایگزین انتخاب شده یافت نشد.' });
+        }
+      } else if (!unassignUsers) {
+        return res.status(400).json({
+          detail: `این نقش به ${membersCount} حساب مدیر اختصاص یافته است. برای حذف ایمن، آزادسازی کاربران یا انتقال به نقش دیگر را انتخاب کنید.`,
+          membersCount,
+        });
+      }
+    }
+
     store.adminRoles.splice(idx, 1);
     for (const acc of store.adminAccounts) {
-      if (acc.customRoleId === role.id) acc.customRoleId = null;
+      if (acc.customRoleId === role.id) {
+        if (reassignedTo) {
+          acc.customRoleId = reassignedTo.id;
+          acc.permissions = sanitizePermissionsInput(reassignedTo.permissions);
+        } else {
+          acc.customRoleId = null;
+        }
+      }
     }
-    recordExpressRoleAudit(auth.account.username, 'حذف نقش', role.name, `نقش ${role.name} حذف شد.`);
+    recordExpressRoleAudit(
+      auth.account.username,
+      'حذف نقش سفارشی',
+      role.name,
+      `نقش ${role.name} حذف شد (کاربران متاثر: ${membersCount}).`,
+    );
     saveStore();
-    return res.json({ deleted: true, id: role.id });
+    return res.json({ deleted: true, id: role.id, affectedUsers: membersCount });
   });
 
   app.get('/api/v1/admin/roles/audit/', (req: Request, res: Response) => {
@@ -2105,89 +2700,117 @@ async function startServer() {
     return res.json(reset);
   });
 
-  // --- Sync active catalog from frontend state for grounded AI chatbot, bots, media & SEO ---
-  app.post('/api/v1/sync/catalog/', (req: Request, res: Response) => {
-    const items = Array.isArray(req.body?.properties) ? req.body.properties : [];
-    store.catalogContext = items.slice(0, 500).map((item: Record<string, unknown>) => ({
-      id: item.id ? String(item.id) : undefined,
-      code: String(item.code || ''),
-      prefix: item.prefix ? String(item.prefix) : undefined,
-      slug: item.slug ? String(item.slug) : String(item.code || ''),
-      title: String(item.title || ''),
-      dealType: String(item.dealType || ''),
-      category: String(item.category || ''),
-      city: String(item.city || ''),
-      district: String(item.district || ''),
-      price: Number(item.price || 0),
-      pricePerMeter: item.pricePerMeter ? Number(item.pricePerMeter) : undefined,
-      deposit: Number(item.deposit || 0),
-      monthlyRent: Number(item.monthlyRent || 0),
-      area: item.area ? Number(item.area) : undefined,
-      landArea: item.landArea ? Number(item.landArea) : undefined,
-      bedrooms: item.bedrooms !== undefined && item.bedrooms !== null ? Number(item.bedrooms) : undefined,
-      bathrooms: item.bathrooms !== undefined && item.bathrooms !== null ? Number(item.bathrooms) : undefined,
-      floor: item.floor !== undefined && item.floor !== null ? Number(item.floor) : undefined,
-      totalFloors: item.totalFloors !== undefined && item.totalFloors !== null ? Number(item.totalFloors) : undefined,
-      yearBuilt: item.yearBuilt !== undefined && item.yearBuilt !== null ? Number(item.yearBuilt) : undefined,
-      documentType: typeof item.documentType === 'string' ? item.documentType : undefined,
-      habitable: typeof item.habitable === 'boolean' ? item.habitable : undefined,
-      carAccessibleAlley:
-        typeof item.carAccessibleAlley === 'boolean' ? item.carAccessibleAlley : undefined,
-      utilities: typeof item.utilities === 'string' ? item.utilities : undefined,
-      equipment: Array.isArray(item.equipment) ? item.equipment.map((x) => String(x)) : undefined,
-      features: Array.isArray(item.features) ? item.features.map((x) => String(x)) : undefined,
-      description: typeof item.description === 'string' ? item.description : undefined,
-      publicLocationLabel:
-        typeof item.publicLocationLabel === 'string' ? item.publicLocationLabel : undefined,
-      hasElevator:
-        typeof item.hasElevator === 'boolean'
-          ? item.hasElevator
-          : Array.isArray(item.features)
-            ? item.features.some((x) => String(x).includes('آسانسور'))
-            : undefined,
-      hasParking:
-        typeof item.hasParking === 'boolean'
-          ? item.hasParking
-          : item.parkingCount !== undefined && item.parkingCount !== null
-            ? Number(item.parkingCount) > 0
-            : Array.isArray(item.features)
-              ? item.features.some((x) => String(x).includes('پارکینگ'))
-              : undefined,
-      parkingCount:
-        item.parkingCount !== undefined && item.parkingCount !== null ? Number(item.parkingCount) : undefined,
-      status: String(item.status || 'active'),
-      isFeatured: Boolean(item.isFeatured),
-      locationSelected: item.locationSelected === true,
-      publicLatitude:
-        typeof item.publicLatitude === 'number' && Number.isFinite(item.publicLatitude)
-          ? Number(item.publicLatitude.toFixed(2))
-          : null,
-      publicLongitude:
-        typeof item.publicLongitude === 'number' && Number.isFinite(item.publicLongitude)
-          ? Number(item.publicLongitude.toFixed(2))
-          : null,
-      images: Array.isArray(item.images)
-        ? (item.images as Array<Record<string, unknown>>)
-            .filter((img) => img && typeof img.url === 'string')
-            .map((img) => ({
-              id: img.id ? String(img.id) : undefined,
-              url: String(img.url || ''),
-              alt: img.alt ? String(img.alt) : undefined,
-            }))
-        : undefined,
-      videoUrl: typeof item.videoUrl === 'string' ? item.videoUrl : undefined,
-      seoTitle: typeof item.seoTitle === 'string' ? item.seoTitle : undefined,
-      seoDescription: typeof item.seoDescription === 'string' ? item.seoDescription : undefined,
-      seoKeywords: Array.isArray(item.seoKeywords) ? item.seoKeywords.map((x) => String(x)) : undefined,
-      ogTitle: typeof item.ogTitle === 'string' ? item.ogTitle : undefined,
-      ogDescription: typeof item.ogDescription === 'string' ? item.ogDescription : undefined,
-      ogImageUrl: typeof item.ogImageUrl === 'string' ? item.ogImageUrl : undefined,
-      canonicalUrl: typeof item.canonicalUrl === 'string' ? item.canonicalUrl : undefined,
-      schemaType: typeof item.schemaType === 'string' ? item.schemaType : undefined,
-      noIndex: typeof item.noIndex === 'boolean' ? item.noIndex : undefined,
-    }));
+  // --- Sync active catalog from central authoritative store ---
+  app.post('/api/v1/sync/catalog/', (_req: Request, res: Response) => {
+    syncCatalogContextFromProperties(store);
     saveStore();
-    res.json({ ok: true, count: store.catalogContext.length });
+    return res.json({
+      ok: true,
+      count: store.catalogContext.length,
+      source: 'central_store',
+    });
+  });
+
+  function resolveCallerHasConfidentialPerm(req: Request): boolean {
+    const authHeader = (req.header('Authorization') || '').trim();
+    if (!authHeader.toLowerCase().startsWith('bearer ')) return false;
+    const payload = verifyAdminJwt(authHeader.slice(7).trim());
+    if (!payload) return false;
+    const acc = store.adminAccounts.find((a) => a.id === payload.sub && a.isActive);
+    if (!acc) return false;
+    if (acc.isPrimaryAdmin) return true;
+    const rbac = resolveExpressAdminRbac(acc, store.adminRoles, ADMIN_PERMISSION_KEYS);
+    return rbac.permissions.includes('confidential');
+  }
+
+  function findExpressPropertyByRef(ref: string): StoredPropertyRecord | undefined {
+    const clean = ref.trim();
+    const lower = clean.toLowerCase();
+    return store.properties.find(
+      (p) =>
+        p.id === clean ||
+        p.code.toLowerCase() === lower ||
+        p.slug.toLowerCase() === lower,
+    );
+  }
+
+  function parseNumericOpt(val: unknown): number | undefined {
+    if (val === undefined || val === null || val === '') return undefined;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : undefined;
+  }
+
+  function buildSlugFromTitleAndCode(title: string, code: string): string {
+    const safeTitle = title
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]+/gu, '')
+      .replace(/\s+/g, '-')
+      .slice(0, 60);
+    const safeCode = code.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    return `${safeCode}${safeTitle ? `-${safeTitle}` : ''}`.replace(/-+/g, '-');
+  }
+
+  function sanitizePropertyImagesInput(raw: unknown): StoredPropertyRecord['images'] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((img) => img && typeof (img as Record<string, unknown>).url === 'string')
+      .map((img, idx) => {
+        const rec = img as Record<string, unknown>;
+        return {
+          id: rec.id ? String(rec.id) : `img-${crypto.randomUUID().slice(0, 8)}`,
+          url: String(rec.url || '').trim(),
+          alt: String(rec.alt || '').trim(),
+          isPrimary: rec.isPrimary !== undefined ? Boolean(rec.isPrimary) : idx === 0,
+          order: typeof rec.order === 'number' ? rec.order : idx + 1,
+        };
+      });
+  }
+
+  // --- Public Authoritative Catalog, Categories, Locations, Filter Ranges & Detail ---
+  app.get('/api/v1/categories/', (_req: Request, res: Response) => {
+    store.prefixConfigs = ensureDefaultPrefixConfigs(store.prefixConfigs, nowIso());
+    return res.json(computeExpressCategorySummaries(store.properties, store.prefixConfigs));
+  });
+
+  app.get('/api/v1/locations/available/', (_req: Request, res: Response) => {
+    return res.json(computeExpressAvailableLocations(store.properties));
+  });
+
+  app.get('/api/v1/properties/featured/', (req: Request, res: Response) => {
+    const resPage = searchAndFilterExpressProperties(
+      store.properties,
+      req.query as Record<string, unknown>,
+      { forceActiveOnly: true, onlySpecialDefault: true },
+    );
+    return res.json({
+      count: resPage.count,
+      page: resPage.page,
+      pageSize: resPage.pageSize,
+      totalPages: resPage.totalPages,
+      results: resPage.items.map(serializePublicProperty),
+    });
+  });
+
+  app.get('/api/v1/properties/filter-ranges/', (req: Request, res: Response) => {
+    const dealType = typeof req.query.deal_type === 'string' ? req.query.deal_type : typeof req.query.dealType === 'string' ? req.query.dealType : undefined;
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+    return res.json(computeExpressFilterRanges(store.properties, dealType, category));
+  });
+
+  app.get('/api/v1/properties/', (req: Request, res: Response) => {
+    const resPage = searchAndFilterExpressProperties(
+      store.properties,
+      req.query as Record<string, unknown>,
+      { forceActiveOnly: true },
+    );
+    return res.json({
+      count: resPage.count,
+      page: resPage.page,
+      pageSize: resPage.pageSize,
+      totalPages: resPage.totalPages,
+      results: resPage.items.map(serializePublicProperty),
+    });
   });
 
   // --- Neshan Map Locations: Public Approximate (NEVER exposes exact coordinates) ---
@@ -2196,7 +2819,11 @@ async function startServer() {
     if (!idOrCode) {
       return res.status(400).json({ detail: 'شناسه یا کد ملک الزامی است.' });
     }
-    const stored = findStoredLocationEntry(idOrCode);
+    const prop = findExpressPropertyByRef(idOrCode);
+    if (prop && (prop.isDeleted || prop.status !== 'active')) {
+      return res.status(404).json({ detail: 'ملک فعال مورد نظر یافت نشد.' });
+    }
+    const stored = findStoredLocationEntry(prop?.id || idOrCode);
     if (stored) {
       if (!stored.locationSelected || stored.publicLatitude === null || stored.publicLongitude === null) {
         return res.json({
@@ -2217,33 +2844,1028 @@ async function startServer() {
       });
     }
 
-    const lower = idOrCode.toLowerCase();
-    const catItem = store.catalogContext.find(
-      (item) =>
-        (item.id && item.id.toLowerCase() === lower) ||
-        (item.code && item.code.toLowerCase() === lower),
-    );
     if (
-      catItem &&
-      catItem.locationSelected &&
-      typeof catItem.publicLatitude === 'number' &&
-      typeof catItem.publicLongitude === 'number'
+      prop &&
+      prop.locationSelected &&
+      typeof prop.publicLatitude === 'number' &&
+      typeof prop.publicLongitude === 'number'
     ) {
       return res.json({
-        propertyId: catItem.id || catItem.code,
+        propertyId: prop.id,
         locationSelected: true,
-        publicLatitude: Number(catItem.publicLatitude.toFixed(2)),
-        publicLongitude: Number(catItem.publicLongitude.toFixed(2)),
+        publicLatitude: Number(prop.publicLatitude.toFixed(2)),
+        publicLongitude: Number(prop.publicLongitude.toFixed(2)),
         isApproximate: true,
       });
     }
 
     return res.json({
-      propertyId: idOrCode,
+      propertyId: prop?.id || idOrCode,
       locationSelected: false,
       publicLatitude: null,
       publicLongitude: null,
       isApproximate: true,
+    });
+  });
+
+  app.get('/api/v1/properties/:idOrSlug/', (req: Request, res: Response) => {
+    const ref = String(req.params.idOrSlug || '').trim();
+    const prop = findExpressPropertyByRef(ref);
+    if (!prop || prop.isDeleted || prop.status !== 'active') {
+      return res.status(404).json({ detail: 'ملک فعال مورد نظر یافت نشد.' });
+    }
+    prop.viewsCount = (prop.viewsCount || 0) + 1;
+    saveStore();
+    return res.json(serializePublicProperty(prop));
+  });
+
+  // --- Admin Analytics Overview & Unified Properties CRUD ---
+  app.get('/api/v1/admin/analytics/overview/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['overview', 'reports'], { crudAction: 'view' })) return;
+    const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : typeof req.query.start_date === 'string' ? req.query.start_date : undefined;
+    const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : typeof req.query.end_date === 'string' ? req.query.end_date : undefined;
+    return res.json(
+      buildExpressAdminOverview({
+        properties: store.properties,
+        requests: store.customerRequests,
+        usersCount: store.adminAccounts.length + store.userLoginEvents.length,
+        startDate,
+        endDate,
+      }),
+    );
+  });
+
+  app.get('/api/v1/admin/properties/pending-deletion/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'properties', { crudAction: 'view' })) return;
+    const includeConf = resolveCallerHasConfidentialPerm(req);
+    const items = store.properties
+      .filter((p) => !p.isDeleted && p.status === 'pending_deletion')
+      .map((p) => serializeAdminProperty(p, store.propertyConfidentials, includeConf));
+    return res.json({ count: items.length, results: items });
+  });
+
+  app.post('/api/v1/admin/properties/bulk-status/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'edit' });
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawIds = body.propertyIds ?? body.property_ids;
+    const nextStatus = String(body.status || '').trim() as ExpressPropertyStatus;
+    const validStatuses = new Set(['active', 'inactive', 'sold', 'rented', 'pending_deletion', 'archived']);
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || !validStatuses.has(nextStatus)) {
+      return res.status(400).json({ detail: 'فهرست املاک و وضعیت جدید معتبر الزامی است.' });
+    }
+    const idSet = new Set(rawIds.map((x) => String(x || '').trim()));
+    const ts = nowIso();
+    let updatedCount = 0;
+    for (const p of store.properties) {
+      if (!p.isDeleted && idSet.has(p.id)) {
+        p.status = nextStatus;
+        p.updatedAt = ts;
+        p.version = (p.version || 1) + 1;
+        if (nextStatus === 'pending_deletion') {
+          p.deletionCountdownDays = 1;
+          p.deletionDeadlineAt = new Date(Date.now() + 86_400_000).toISOString();
+        } else {
+          p.deletionCountdownDays = undefined;
+          p.deletionDeadlineAt = undefined;
+        }
+        updatedCount += 1;
+      }
+    }
+    syncCatalogContextFromProperties(store);
+    saveStore();
+    return res.json({ updated_count: updatedCount, updatedCount, status: nextStatus });
+  });
+
+  app.get('/api/v1/admin/properties/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['properties', 'ad_templates', 'bots'], { crudAction: 'view' })) return;
+    const includeConf = resolveCallerHasConfidentialPerm(req);
+    const includeDeleted = ['1', 'true', 'yes'].includes(
+      String(req.query.include_deleted ?? req.query.includeDeleted ?? '').trim().toLowerCase(),
+    );
+    const statusFilter = String(req.query.status || '').trim();
+    const catFilter = String(req.query.category || '').trim();
+    const q = String(req.query.search ?? req.query.q ?? '').trim().toLowerCase();
+
+    let list = includeDeleted ? [...store.properties] : store.properties.filter((p) => !p.isDeleted);
+    if (statusFilter && statusFilter !== 'all') {
+      list = list.filter((p) => p.status === statusFilter);
+    }
+    if (catFilter && catFilter !== 'all') {
+      list = list.filter((p) => p.category === catFilter);
+    }
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.title.toLowerCase().includes(q) ||
+          p.code.toLowerCase().includes(q) ||
+          p.district.toLowerCase().includes(q),
+      );
+    }
+    list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const results = list.map((p) => serializeAdminProperty(p, store.propertyConfidentials, includeConf));
+    return res.json({ count: results.length, results });
+  });
+
+  app.post('/api/v1/admin/properties/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'create' });
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const idemKey = String(req.header('Idempotency-Key') ?? body.idempotency_key ?? '').trim();
+    const payloadHash = hashPayloadCanonical(body);
+    if (idemKey) {
+      const idem = checkExpressIdempotency(
+        store.idempotencyRecords,
+        `property_create:${auth.account.id}`,
+        idemKey,
+        payloadHash,
+      );
+      if (idem.action === 'conflict') {
+        return res.status(409).json({
+          detail: 'این کلید Idempotency قبلا با اطلاعات متفاوت ارسال شده است.',
+          code: 'idempotency_conflict',
+        });
+      }
+      if (idem.action === 'replay') {
+        return res.status(idem.statusCode).json(idem.responseBody);
+      }
+    }
+
+    const title = String(body.title || '').trim();
+    if (!title) {
+      return res.status(400).json({ detail: 'عنوان ملک الزامی است.' });
+    }
+    const category = String(body.category || 'apartment').trim() || 'apartment';
+    const dealType = (String(body.dealType ?? body.deal_type ?? 'sale').trim() || 'sale') as ExpressDealType;
+    store.prefixConfigs = ensureDefaultPrefixConfigs(store.prefixConfigs, nowIso());
+    const matchedCfg = store.prefixConfigs.find((c) => !c.isDeleted && c.category === category);
+    const requestedPrefix = String(body.prefix || matchedCfg?.prefix || 'PRO').trim().toUpperCase();
+    const requestedCode = String(body.code || '').trim().toUpperCase();
+    const propId = String(body.id || '').trim() || `prop-${crypto.randomUUID().slice(0, 8)}`;
+
+    if (
+      requestedCode &&
+      store.properties.some((p) => !p.isDeleted && p.code.toLowerCase() === requestedCode.toLowerCase())
+    ) {
+      return res.status(409).json({ detail: `کد ملک ${requestedCode} قبلا ثبت شده است.` });
+    }
+
+    const allocated = allocateExpressPropertyCode(
+      store.prefixConfigs,
+      store.codeHistory,
+      {
+        category,
+        prefix: requestedPrefix,
+        code: requestedCode,
+        propertyId: propId,
+        propertyTitle: title,
+        actor: auth.account.fullName || auth.account.username,
+      },
+      nowIso(),
+    );
+    const finalCode = requestedCode || allocated.entry.code;
+    const rawSlug = String(body.slug || '').trim();
+    let finalSlug = rawSlug || buildSlugFromTitleAndCode(title, finalCode);
+    if (store.properties.some((p) => !p.isDeleted && p.slug.toLowerCase() === finalSlug.toLowerCase())) {
+      finalSlug = `${finalSlug}-${crypto.randomUUID().slice(0, 4)}`;
+    }
+
+    const ts = nowIso();
+    const area = parseNumericOpt(body.area);
+    const landArea = parseNumericOpt(body.landArea ?? body.land_area);
+    const price = Number(body.price || 0) || 0;
+    const deposit = Number(body.deposit || 0) || 0;
+    const monthlyRent = Number(body.monthlyRent ?? body.monthly_rent ?? 0) || 0;
+    const effectiveArea = area ?? landArea ?? 0;
+    const pricePerMeter =
+      parseNumericOpt(body.pricePerMeter ?? body.price_per_meter) ??
+      (price > 0 && effectiveArea > 0 ? Math.round(price / effectiveArea) : 0);
+
+    let locSelected = Boolean(body.locationSelected ?? body.location_selected);
+    let pubLat: number | null = null;
+    let pubLng: number | null = null;
+    const coordsObj = (body.coordinates && typeof body.coordinates === 'object' ? body.coordinates : {}) as Record<string, unknown>;
+    const rawLat = body.latitude ?? body.lat ?? coordsObj.lat;
+    const rawLng = body.longitude ?? body.lng ?? coordsObj.lng;
+    if (rawLat !== undefined && rawLng !== undefined && rawLat !== null && rawLng !== null && rawLat !== '' && rawLng !== '') {
+      const checked = validateAndCoarsenCoords(rawLat, rawLng);
+      if (checked.ok) {
+        locSelected = true;
+        pubLat = checked.publicLatitude;
+        pubLng = checked.publicLongitude;
+        store.propertyLocations[propId] = {
+          propertyId: propId,
+          code: finalCode,
+          locationSelected: true,
+          latitude: checked.latitude,
+          longitude: checked.longitude,
+          publicLatitude: checked.publicLatitude,
+          publicLongitude: checked.publicLongitude,
+          updatedAt: ts,
+        };
+      }
+    }
+
+    const created: StoredPropertyRecord = {
+      id: propId,
+      code: finalCode,
+      prefix: matchedCfg?.prefix || requestedPrefix,
+      slug: finalSlug,
+      title,
+      dealType,
+      category,
+      status: ((String(body.status || 'active').trim() || 'active') as ExpressPropertyStatus),
+      version: 1,
+      price,
+      deposit,
+      monthlyRent,
+      pricePerMeter,
+      area,
+      landArea,
+      bedrooms: parseNumericOpt(body.bedrooms),
+      bathrooms: parseNumericOpt(body.bathrooms),
+      floor: parseNumericOpt(body.floor),
+      totalFloors: parseNumericOpt(body.totalFloors ?? body.total_floors),
+      yearBuilt: parseNumericOpt(body.yearBuilt ?? body.year_built),
+      direction: typeof body.direction === 'string' ? body.direction : undefined,
+      documentType: typeof body.documentType === 'string' ? body.documentType : typeof body.document_type === 'string' ? body.document_type : undefined,
+      habitable: typeof body.habitable === 'boolean' ? body.habitable : undefined,
+      carAccessibleAlley: typeof body.carAccessibleAlley === 'boolean' ? body.carAccessibleAlley : undefined,
+      hasVilla: typeof body.hasVilla === 'boolean' ? body.hasVilla : undefined,
+      fruitGarden: typeof body.fruitGarden === 'boolean' ? body.fruitGarden : undefined,
+      plantableLand: typeof body.plantableLand === 'boolean' ? body.plantableLand : undefined,
+      waterChannelsCount: parseNumericOpt(body.waterChannelsCount ?? body.water_channels_count),
+      utilities: Array.isArray(body.utilities) ? body.utilities.map((x) => String(x)) : undefined,
+      equipment: Array.isArray(body.equipment) ? body.equipment.map((x) => String(x)) : undefined,
+      city: String(body.city || 'تبریز').trim() || 'تبریز',
+      province: String(body.province || 'آذربایجان شرقی').trim() || 'آذربایجان شرقی',
+      district: String(body.district || '').trim(),
+      publicLocationLabel: String(body.publicLocationLabel ?? body.public_location_label ?? '').trim(),
+      locationSelected: locSelected,
+      publicLatitude: pubLat,
+      publicLongitude: pubLng,
+      description: String(body.description || '').trim(),
+      features: Array.isArray(body.features) ? body.features.map((x) => String(x)) : [],
+      images: sanitizePropertyImagesInput(body.images),
+      videoUrl: typeof body.videoUrl === 'string' ? body.videoUrl.trim() : typeof body.video_url === 'string' ? body.video_url.trim() : undefined,
+      videoTitle: typeof body.videoTitle === 'string' ? body.videoTitle.trim() : typeof body.video_title === 'string' ? body.video_title.trim() : undefined,
+      advisor: {
+        id: auth.account.id,
+        name: auth.account.fullName || 'دفتر مرکزی املاک کاشانه',
+        title: 'کارشناس رسمی املاک کاشانه',
+        phone: store.siteSettings.mainPhone || '',
+        email: store.siteSettings.supportEmail || '',
+      },
+      assigneeName: typeof body.assigneeName === 'string' ? body.assigneeName : auth.account.fullName,
+      isFeatured: Boolean(body.isFeatured ?? body.is_featured),
+      viewsCount: 0,
+      seoTitle: typeof body.seoTitle === 'string' ? body.seoTitle : undefined,
+      seoDescription: typeof body.seoDescription === 'string' ? body.seoDescription : undefined,
+      seoKeywords: Array.isArray(body.seoKeywords) ? body.seoKeywords.map((x) => String(x)) : undefined,
+      ogTitle: typeof body.ogTitle === 'string' ? body.ogTitle : undefined,
+      ogDescription: typeof body.ogDescription === 'string' ? body.ogDescription : undefined,
+      ogImageUrl: typeof body.ogImageUrl === 'string' ? body.ogImageUrl : undefined,
+      canonicalUrl: typeof body.canonicalUrl === 'string' ? body.canonicalUrl : undefined,
+      schemaType: typeof body.schemaType === 'string' ? body.schemaType : undefined,
+      noIndex: typeof body.noIndex === 'boolean' ? body.noIndex : undefined,
+      isDeleted: false,
+      deletedAt: null,
+      deletedBy: '',
+      deleteReason: '',
+      previousStateSnapshot: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    const rawConf = (body.confidential && typeof body.confidential === 'object' ? body.confidential : {}) as Record<string, unknown>;
+    store.propertyConfidentials[propId] = {
+      ownerName: String(rawConf.ownerName ?? '').trim(),
+      ownerPhone: String(rawConf.ownerPhone ?? '').trim(),
+      exactAddress: String(rawConf.exactAddress ?? '').trim(),
+      internalNotes: String(rawConf.internalNotes ?? '').trim(),
+      negotiationHistory: Array.isArray(rawConf.negotiationHistory)
+        ? (rawConf.negotiationHistory as StoredPropertyConfidential['negotiationHistory'])
+        : [],
+    };
+
+    store.properties.unshift(created);
+    syncCatalogContextFromProperties(store);
+    const includeConf = auth.account.isPrimaryAdmin || resolveExpressAdminRbac(auth.account, store.adminRoles, ADMIN_PERMISSION_KEYS).permissions.includes('confidential');
+    const serialized = serializeAdminProperty(created, store.propertyConfidentials, includeConf);
+    if (idemKey) {
+      storeExpressIdempotencyResult(store.idempotencyRecords, {
+        scopeKey: `property_create:${auth.account.id}`,
+        idempotencyKey: idemKey,
+        requestHash: payloadHash,
+        statusCode: 201,
+        responseBody: serialized,
+        createdAt: ts,
+      });
+    }
+    saveStore();
+    return res.status(201).json(serialized);
+  });
+
+  app.get('/api/v1/admin/properties/:id/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['properties', 'confidential'], { crudAction: 'view' })) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    const includeConf = resolveCallerHasConfidentialPerm(req);
+    return res.json(serializeAdminProperty(prop, store.propertyConfidentials, includeConf));
+  });
+
+  const updateExpressPropertyHandler = (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const vCheck = checkExpressVersionLock(
+      prop.version || 1,
+      body.expectedVersion ?? body.expected_version ?? body.version,
+    );
+    if (!vCheck.ok) {
+      return res.status(409).json({
+        detail: 'این ملک همزمان توسط کاربر دیگری ویرایش شده است. لطفا صفحه را بروزرسانی کنید.',
+        code: 'version_conflict',
+        current_version: vCheck.currentVersion,
+        expected_version: vCheck.expectedVersion,
+      });
+    }
+
+    if (typeof body.title === 'string' && body.title.trim()) prop.title = body.title.trim();
+    if (typeof body.dealType === 'string' && body.dealType.trim()) prop.dealType = body.dealType.trim() as ExpressDealType;
+    if (typeof body.deal_type === 'string' && body.deal_type.trim()) prop.dealType = body.deal_type.trim() as ExpressDealType;
+    if (typeof body.category === 'string' && body.category.trim()) prop.category = body.category.trim();
+    if (typeof body.status === 'string' && body.status.trim()) prop.status = body.status.trim() as ExpressPropertyStatus;
+    if (body.price !== undefined) prop.price = Number(body.price || 0) || 0;
+    if (body.deposit !== undefined) prop.deposit = Number(body.deposit || 0) || 0;
+    if (body.monthlyRent !== undefined || body.monthly_rent !== undefined) {
+      prop.monthlyRent = Number(body.monthlyRent ?? body.monthly_rent ?? 0) || 0;
+    }
+    if ('area' in body) prop.area = parseNumericOpt(body.area);
+    if ('landArea' in body || 'land_area' in body) prop.landArea = parseNumericOpt(body.landArea ?? body.land_area);
+    const effectiveArea = prop.area ?? prop.landArea ?? 0;
+    if (body.pricePerMeter !== undefined || body.price_per_meter !== undefined) {
+      prop.pricePerMeter = Number(body.pricePerMeter ?? body.price_per_meter ?? 0) || 0;
+    } else if (prop.price > 0 && effectiveArea > 0) {
+      prop.pricePerMeter = Math.round(prop.price / effectiveArea);
+    }
+    if ('bedrooms' in body) prop.bedrooms = parseNumericOpt(body.bedrooms);
+    if ('bathrooms' in body) prop.bathrooms = parseNumericOpt(body.bathrooms);
+    if ('floor' in body) prop.floor = parseNumericOpt(body.floor);
+    if ('totalFloors' in body || 'total_floors' in body) prop.totalFloors = parseNumericOpt(body.totalFloors ?? body.total_floors);
+    if ('yearBuilt' in body || 'year_built' in body) prop.yearBuilt = parseNumericOpt(body.yearBuilt ?? body.year_built);
+    if ('direction' in body) prop.direction = typeof body.direction === 'string' ? body.direction : undefined;
+    if ('documentType' in body || 'document_type' in body) {
+      const dt = body.documentType ?? body.document_type;
+      prop.documentType = typeof dt === 'string' ? dt : undefined;
+    }
+    if ('habitable' in body) prop.habitable = typeof body.habitable === 'boolean' ? body.habitable : undefined;
+    if ('carAccessibleAlley' in body) prop.carAccessibleAlley = typeof body.carAccessibleAlley === 'boolean' ? body.carAccessibleAlley : undefined;
+    if ('hasVilla' in body) prop.hasVilla = typeof body.hasVilla === 'boolean' ? body.hasVilla : undefined;
+    if ('fruitGarden' in body) prop.fruitGarden = typeof body.fruitGarden === 'boolean' ? body.fruitGarden : undefined;
+    if ('plantableLand' in body) prop.plantableLand = typeof body.plantableLand === 'boolean' ? body.plantableLand : undefined;
+    if ('waterChannelsCount' in body || 'water_channels_count' in body) {
+      prop.waterChannelsCount = parseNumericOpt(body.waterChannelsCount ?? body.water_channels_count);
+    }
+    if (Array.isArray(body.utilities)) prop.utilities = body.utilities.map((x) => String(x));
+    if (Array.isArray(body.equipment)) prop.equipment = body.equipment.map((x) => String(x));
+    if (typeof body.city === 'string' && body.city.trim()) prop.city = body.city.trim();
+    if (typeof body.province === 'string' && body.province.trim()) prop.province = body.province.trim();
+    if (typeof body.district === 'string') prop.district = body.district.trim();
+    if (typeof body.publicLocationLabel === 'string' || typeof body.public_location_label === 'string') {
+      prop.publicLocationLabel = String(body.publicLocationLabel ?? body.public_location_label ?? '').trim();
+    }
+    if (typeof body.description === 'string') prop.description = body.description.trim();
+    if (Array.isArray(body.features)) prop.features = body.features.map((x) => String(x));
+    if (Array.isArray(body.images)) prop.images = sanitizePropertyImagesInput(body.images);
+    if ('videoUrl' in body || 'video_url' in body) {
+      const vu = body.videoUrl ?? body.video_url;
+      prop.videoUrl = typeof vu === 'string' && vu.trim() ? vu.trim() : undefined;
+    }
+    if ('videoTitle' in body || 'video_title' in body) {
+      const vt = body.videoTitle ?? body.video_title;
+      prop.videoTitle = typeof vt === 'string' && vt.trim() ? vt.trim() : undefined;
+    }
+    if (typeof body.assigneeName === 'string') prop.assigneeName = body.assigneeName.trim();
+    if (typeof body.isFeatured === 'boolean' || typeof body.is_featured === 'boolean') {
+      prop.isFeatured = Boolean(body.isFeatured ?? body.is_featured);
+    }
+    if ('seoTitle' in body) prop.seoTitle = typeof body.seoTitle === 'string' ? body.seoTitle : undefined;
+    if ('seoDescription' in body) prop.seoDescription = typeof body.seoDescription === 'string' ? body.seoDescription : undefined;
+    if (Array.isArray(body.seoKeywords)) prop.seoKeywords = body.seoKeywords.map((x) => String(x));
+    if ('ogTitle' in body) prop.ogTitle = typeof body.ogTitle === 'string' ? body.ogTitle : undefined;
+    if ('ogDescription' in body) prop.ogDescription = typeof body.ogDescription === 'string' ? body.ogDescription : undefined;
+    if ('ogImageUrl' in body) prop.ogImageUrl = typeof body.ogImageUrl === 'string' ? body.ogImageUrl : undefined;
+    if ('canonicalUrl' in body) prop.canonicalUrl = typeof body.canonicalUrl === 'string' ? body.canonicalUrl : undefined;
+    if ('schemaType' in body) prop.schemaType = typeof body.schemaType === 'string' ? body.schemaType : undefined;
+    if (typeof body.noIndex === 'boolean') prop.noIndex = body.noIndex;
+
+    const coordsObj = (body.coordinates && typeof body.coordinates === 'object' ? body.coordinates : {}) as Record<string, unknown>;
+    const rawLat = body.latitude ?? body.lat ?? coordsObj.lat;
+    const rawLng = body.longitude ?? body.lng ?? coordsObj.lng;
+    const ts = nowIso();
+    if (rawLat !== undefined && rawLng !== undefined && rawLat !== null && rawLng !== null && rawLat !== '' && rawLng !== '') {
+      const checked = validateAndCoarsenCoords(rawLat, rawLng);
+      if (checked.ok) {
+        prop.locationSelected = true;
+        prop.publicLatitude = checked.publicLatitude;
+        prop.publicLongitude = checked.publicLongitude;
+        store.propertyLocations[prop.id] = {
+          propertyId: prop.id,
+          code: prop.code,
+          locationSelected: true,
+          latitude: checked.latitude,
+          longitude: checked.longitude,
+          publicLatitude: checked.publicLatitude,
+          publicLongitude: checked.publicLongitude,
+          updatedAt: ts,
+        };
+      }
+    }
+
+    const canEditConf =
+      auth.account.isPrimaryAdmin ||
+      resolveExpressAdminRbac(auth.account, store.adminRoles, ADMIN_PERMISSION_KEYS).permissions.includes('confidential');
+    if (canEditConf && body.confidential && typeof body.confidential === 'object') {
+      const confIn = body.confidential as Record<string, unknown>;
+      const existingConf = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+      store.propertyConfidentials[prop.id] = {
+        ownerName: typeof confIn.ownerName === 'string' ? confIn.ownerName.trim() : existingConf.ownerName,
+        ownerPhone: typeof confIn.ownerPhone === 'string' ? confIn.ownerPhone.trim() : existingConf.ownerPhone,
+        exactAddress: typeof confIn.exactAddress === 'string' ? confIn.exactAddress.trim() : existingConf.exactAddress,
+        internalNotes: typeof confIn.internalNotes === 'string' ? confIn.internalNotes.trim() : existingConf.internalNotes,
+        negotiationHistory: Array.isArray(confIn.negotiationHistory)
+          ? (confIn.negotiationHistory as StoredPropertyConfidential['negotiationHistory'])
+          : existingConf.negotiationHistory,
+      };
+    }
+
+    prop.updatedAt = ts;
+    prop.version = (prop.version || 1) + 1;
+    syncCatalogContextFromProperties(store);
+    saveStore();
+    return res.json(serializeAdminProperty(prop, store.propertyConfidentials, canEditConf));
+  };
+  app.put('/api/v1/admin/properties/:id/', updateExpressPropertyHandler);
+  app.patch('/api/v1/admin/properties/:id/', updateExpressPropertyHandler);
+
+  app.delete('/api/v1/admin/properties/:id/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'delete' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    prop.status = 'pending_deletion';
+    prop.deletionCountdownDays = 1;
+    prop.deletionDeadlineAt = new Date(Date.now() + 86_400_000).toISOString();
+    prop.updatedAt = nowIso();
+    prop.version = (prop.version || 1) + 1;
+    syncCatalogContextFromProperties(store);
+    saveStore();
+    return res.json(serializeAdminProperty(prop, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req)));
+  });
+
+  app.post('/api/v1/admin/properties/:id/duplicate/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'create' });
+    if (!auth) return;
+    const source = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!source || source.isDeleted) return res.status(404).json({ detail: 'ملک مبدا یافت نشد.' });
+
+    const idemKey = String(req.header('Idempotency-Key') ?? req.body?.idempotency_key ?? '').trim();
+    const payloadHash = hashPayloadCanonical({ propertyId: source.id });
+    if (idemKey) {
+      const idem = checkExpressIdempotency(
+        store.idempotencyRecords,
+        `property_duplicate:${auth.account.id}:${source.id}`,
+        idemKey,
+        payloadHash,
+      );
+      if (idem.action === 'conflict') {
+        return res.status(409).json({ detail: 'تضاد در کلید Idempotency.', code: 'idempotency_conflict' });
+      }
+      if (idem.action === 'replay') {
+        return res.status(idem.statusCode).json(idem.responseBody);
+      }
+    }
+
+    const newId = `prop-${crypto.randomUUID().slice(0, 8)}`;
+    const newTitle = `${source.title} (کپی)`;
+    store.prefixConfigs = ensureDefaultPrefixConfigs(store.prefixConfigs, nowIso());
+    const allocated = allocateExpressPropertyCode(
+      store.prefixConfigs,
+      store.codeHistory,
+      {
+        category: source.category,
+        prefix: source.prefix,
+        propertyId: newId,
+        propertyTitle: newTitle,
+        actor: auth.account.fullName || auth.account.username,
+      },
+      nowIso(),
+    );
+    const ts = nowIso();
+    const copyProp: StoredPropertyRecord = {
+      ...source,
+      id: newId,
+      code: allocated.entry.code,
+      slug: buildSlugFromTitleAndCode(newTitle, allocated.entry.code),
+      title: newTitle,
+      status: 'inactive',
+      version: 1,
+      isFeatured: false,
+      viewsCount: 0,
+      deletionCountdownDays: undefined,
+      deletionDeadlineAt: undefined,
+      isDeleted: false,
+      deletedAt: null,
+      deletedBy: '',
+      deleteReason: '',
+      previousStateSnapshot: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const srcConf = store.propertyConfidentials[source.id];
+    if (srcConf) {
+      store.propertyConfidentials[newId] = { ...srcConf, negotiationHistory: [...srcConf.negotiationHistory] };
+    }
+    const srcLoc = store.propertyLocations[source.id];
+    if (srcLoc) {
+      store.propertyLocations[newId] = { ...srcLoc, propertyId: newId, code: copyProp.code, updatedAt: ts };
+    }
+    store.properties.unshift(copyProp);
+    syncCatalogContextFromProperties(store);
+    const serialized = serializeAdminProperty(copyProp, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req));
+    if (idemKey) {
+      storeExpressIdempotencyResult(store.idempotencyRecords, {
+        scopeKey: `property_duplicate:${auth.account.id}:${source.id}`,
+        idempotencyKey: idemKey,
+        requestHash: payloadHash,
+        statusCode: 201,
+        responseBody: serialized,
+        createdAt: ts,
+      });
+    }
+    saveStore();
+    return res.status(201).json(serialized);
+  });
+
+  app.post('/api/v1/admin/properties/:id/status/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    const body = (req.body || {}) as Record<string, unknown>;
+    const vCheck = checkExpressVersionLock(
+      prop.version || 1,
+      body.expectedVersion ?? body.expected_version ?? body.version,
+    );
+    if (!vCheck.ok) {
+      return res.status(409).json({
+        detail: 'این ملک همزمان تغییر یافته است. لطفا بروزرسانی کنید.',
+        code: 'version_conflict',
+        current_version: vCheck.currentVersion,
+      });
+    }
+    const nextStatus = String(body.status || '').trim() as ExpressPropertyStatus;
+    const validStatuses = new Set(['active', 'inactive', 'sold', 'rented', 'pending_deletion', 'archived']);
+    if (!validStatuses.has(nextStatus)) {
+      return res.status(400).json({ detail: 'وضعیت انتخابی معتبر نیست.' });
+    }
+    prop.status = nextStatus;
+    if (nextStatus === 'pending_deletion') {
+      prop.deletionCountdownDays = 1;
+      prop.deletionDeadlineAt = new Date(Date.now() + 86_400_000).toISOString();
+    } else {
+      prop.deletionCountdownDays = undefined;
+      prop.deletionDeadlineAt = undefined;
+    }
+    prop.updatedAt = nowIso();
+    prop.version = (prop.version || 1) + 1;
+    syncCatalogContextFromProperties(store);
+    saveStore();
+    return res.json(serializeAdminProperty(prop, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req)));
+  });
+
+  app.patch('/api/v1/admin/properties/:id/price/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    const body = (req.body || {}) as Record<string, unknown>;
+    const vCheck = checkExpressVersionLock(
+      prop.version || 1,
+      body.expectedVersion ?? body.expected_version ?? body.version,
+    );
+    if (!vCheck.ok) {
+      return res.status(409).json({
+        detail: 'قیمت ملک همزمان توسط کاربر دیگری تغییر یافته است. لطفا اطلاعات جدید را دریافت کنید.',
+        code: 'version_conflict',
+        current_version: vCheck.currentVersion,
+      });
+    }
+    if (body.price !== undefined) prop.price = Number(body.price || 0) || 0;
+    if (body.deposit !== undefined) prop.deposit = Number(body.deposit || 0) || 0;
+    if (body.monthlyRent !== undefined || body.monthly_rent !== undefined) {
+      prop.monthlyRent = Number(body.monthlyRent ?? body.monthly_rent ?? 0) || 0;
+    }
+    const effectiveArea = prop.area ?? prop.landArea ?? 0;
+    if (body.pricePerMeter !== undefined || body.price_per_meter !== undefined) {
+      prop.pricePerMeter = Number(body.pricePerMeter ?? body.price_per_meter ?? 0) || 0;
+    } else if (prop.price > 0 && effectiveArea > 0) {
+      prop.pricePerMeter = Math.round(prop.price / effectiveArea);
+    }
+    prop.updatedAt = nowIso();
+    prop.version = (prop.version || 1) + 1;
+    syncCatalogContextFromProperties(store);
+    saveStore();
+    return res.json(serializeAdminProperty(prop, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req)));
+  });
+
+  app.post('/api/v1/admin/properties/:id/cancel-deletion/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    prop.status = 'inactive';
+    prop.deletionCountdownDays = undefined;
+    prop.deletionDeadlineAt = undefined;
+    prop.updatedAt = nowIso();
+    prop.version = (prop.version || 1) + 1;
+    syncCatalogContextFromProperties(store);
+    saveStore();
+    return res.json(serializeAdminProperty(prop, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req)));
+  });
+
+  app.post('/api/v1/admin/properties/:id/purge-now/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'properties', { crudAction: 'delete' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    if (prop.status !== 'pending_deletion' && !prop.isDeleted) {
+      return res.status(400).json({ detail: 'حذف دائمی فقط برای املاک در انتظار حذف یا سطل بازیافت مجاز است.' });
+    }
+    if (!prop.isDeleted) {
+      prop.isDeleted = true;
+      prop.deletedAt = nowIso();
+      prop.deletedBy = auth.account.username;
+    }
+    const result = permanentlyDeleteDataPurgeEntities(
+      store as unknown as DataPurgeExpressStore,
+      { id: auth.account.id, username: auth.account.username, fullName: auth.account.fullName },
+      [{ entityType: 'property', entityId: prop.id }],
+      {
+        secondaryConfirmed: true,
+        confirmationPhrase: 'CONFIRM_PERMANENT_DELETE',
+        reason: 'تکمیل حذف ۲۴ ساعته از مدیریت املاک',
+        deletePhysicalFile: removeLocalFileIfOwned,
+      },
+    );
+    if (!result.ok) {
+      saveStore();
+      return res.status(result.statusCode).json({ detail: result.detail, blocked: result.blocked });
+    }
+    saveStore();
+    return res.json({
+      outcome: result.deleted[0],
+      message: 'آگهی و تمامی فایل های رسانه اختصاصی مرتبط به صورت دائمی حذف شدند.',
+    });
+  });
+
+  app.get('/api/v1/admin/properties/:id/confidential/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'view' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    const conf = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: nowIso(),
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop.code,
+      action: 'مشاهده اطلاعات محرمانه مالک',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+    return res.json(conf);
+  });
+
+  const updateConfidentialHandler = (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'ملک مورد نظر یافت نشد.' });
+    const body = (req.body || {}) as Record<string, unknown>;
+    const cur = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+    const updated: StoredPropertyConfidential = {
+      ownerName: typeof body.ownerName === 'string' ? body.ownerName.trim() : cur.ownerName,
+      ownerPhone: typeof body.ownerPhone === 'string' ? body.ownerPhone.trim() : cur.ownerPhone,
+      exactAddress: typeof body.exactAddress === 'string' ? body.exactAddress.trim() : cur.exactAddress,
+      internalNotes: typeof body.internalNotes === 'string' ? body.internalNotes.trim() : cur.internalNotes,
+      negotiationHistory: Array.isArray(body.negotiationHistory)
+        ? (body.negotiationHistory as StoredPropertyConfidential['negotiationHistory'])
+        : cur.negotiationHistory,
+    };
+    store.propertyConfidentials[prop.id] = updated;
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: nowIso(),
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop.code,
+      action: 'بروزرسانی اطلاعات محرمانه و مذاکرات',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+    return res.json(updated);
+  };
+  app.put('/api/v1/admin/properties/:id/confidential/', updateConfidentialHandler);
+  app.patch('/api/v1/admin/properties/:id/confidential/', updateConfidentialHandler);
+
+  app.get('/api/v1/admin/confidential-logs/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'view' })) return;
+    return res.json(store.confidentialAccessLogs);
+  });
+
+  // --- Customer Requests Centralized Flow ---
+  app.post('/api/v1/customer-requests/', (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const scopeKey = getScopeKey(req);
+    const idemKey = String(req.header('Idempotency-Key') ?? body.idempotency_key ?? '').trim();
+    const payloadHash = hashPayloadCanonical(body);
+    if (idemKey) {
+      const idem = checkExpressIdempotency(
+        store.idempotencyRecords,
+        `customer_req:${scopeKey}`,
+        idemKey,
+        payloadHash,
+      );
+      if (idem.action === 'conflict') {
+        return res.status(409).json({ detail: 'تضاد در کلید Idempotency.', code: 'idempotency_conflict' });
+      }
+      if (idem.action === 'replay') {
+        return res.status(idem.statusCode).json(idem.responseBody);
+      }
+    }
+
+    const requesterName = String(body.requesterName ?? body.requester_name ?? '').trim();
+    const requesterPhone = String(body.requesterPhone ?? body.requester_phone ?? '').trim();
+    if (!requesterName || !requesterPhone) {
+      return res.status(400).json({ detail: 'نام و شماره تماس متقاضی الزامی است.' });
+    }
+    const ts = nowIso();
+    const seqNum = 1000 + store.customerRequests.length + 1;
+    const trackingCode = `REQ-${seqNum}`;
+    const coordsIn = (body.coordinates && typeof body.coordinates === 'object' ? body.coordinates : null) as Record<string, unknown> | null;
+    const coords =
+      coordsIn && Number.isFinite(Number(coordsIn.lat)) && Number.isFinite(Number(coordsIn.lng))
+        ? { lat: Number(coordsIn.lat), lng: Number(coordsIn.lng) }
+        : undefined;
+
+    const created: StoredCustomerRequest = {
+      id: `req-${crypto.randomUUID().slice(0, 8)}`,
+      trackingCode,
+      isSampleTracking: false,
+      userId: typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : scopeKey,
+      requesterName,
+      requesterPhone,
+      category: String(body.category || 'apartment').trim(),
+      dealType: (String(body.dealType ?? body.deal_type ?? 'sale').trim() || 'sale') as ExpressDealType,
+      province: String(body.province || 'آذربایجان شرقی').trim(),
+      city: String(body.city || 'تبریز').trim(),
+      district: String(body.district || '').trim(),
+      area: parseNumericOpt(body.area),
+      landArea: parseNumericOpt(body.landArea),
+      proposedPrice: parseNumericOpt(body.proposedPrice),
+      proposedPricePerMeter: parseNumericOpt(body.proposedPricePerMeter),
+      deposit: parseNumericOpt(body.deposit),
+      monthlyRent: parseNumericOpt(body.monthlyRent),
+      yearBuilt: parseNumericOpt(body.yearBuilt),
+      documentType: typeof body.documentType === 'string' ? body.documentType : undefined,
+      features: Array.isArray(body.features) ? body.features.map((x) => String(x)) : [],
+      additionalDescription: String(body.additionalDescription ?? '').trim(),
+      exactAddress: String(body.exactAddress ?? '').trim(),
+      coordinates: coords,
+      images: Array.isArray(body.images)
+        ? (body.images as Array<Record<string, unknown>>).map((img) => ({
+            id: String(img.id || crypto.randomUUID().slice(0, 6)),
+            name: String(img.name || 'image'),
+            previewUrl: String(img.previewUrl || img.url || ''),
+          }))
+        : [],
+      videoName:
+        typeof body.videoName === 'string'
+          ? body.videoName
+          : body.video && typeof body.video === 'object' && typeof (body.video as Record<string, unknown>).name === 'string'
+            ? String((body.video as Record<string, unknown>).name)
+            : undefined,
+      status: 'pending_review',
+      isDeleted: false,
+      deletedAt: null,
+      deletedBy: '',
+      deleteReason: '',
+      previousStateSnapshot: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    store.customerRequests.unshift(created);
+    if (idemKey) {
+      storeExpressIdempotencyResult(store.idempotencyRecords, {
+        scopeKey: `customer_req:${scopeKey}`,
+        idempotencyKey: idemKey,
+        requestHash: payloadHash,
+        statusCode: 201,
+        responseBody: created,
+        createdAt: ts,
+      });
+    }
+    saveStore();
+    return res.status(201).json(created);
+  });
+
+  app.get('/api/v1/customer-requests/mine/', (req: Request, res: Response) => {
+    const scopeKey = getScopeKey(req);
+    const userIdParam = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    const phoneParam = typeof req.query.phone === 'string' ? req.query.phone.trim() : '';
+    const list = store.customerRequests.filter((r) => {
+      if (r.isDeleted) return false;
+      if (userIdParam && r.userId === userIdParam) return true;
+      if (phoneParam && r.requesterPhone === phoneParam) return true;
+      if (!userIdParam && !phoneParam) {
+        return r.userId === scopeKey || r.isSampleTracking;
+      }
+      return false;
+    });
+    return res.json(list);
+  });
+
+  app.get('/api/v1/admin/customer-requests/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'requests', { crudAction: 'view' })) return;
+    const statusFilter = String(req.query.status || '').trim();
+    let list = store.customerRequests.filter((r) => !r.isDeleted);
+    if (statusFilter && statusFilter !== 'all') {
+      list = list.filter((r) => r.status === statusFilter);
+    }
+    return res.json(list);
+  });
+
+  app.get('/api/v1/admin/customer-requests/:id/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'requests', { crudAction: 'view' })) return;
+    const found = store.customerRequests.find((r) => !r.isDeleted && r.id === req.params.id);
+    if (!found) return res.status(404).json({ detail: 'درخواست مشتری یافت نشد.' });
+    return res.json(found);
+  });
+
+  const updateAdminCustomerRequestHandler = (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'requests', { crudAction: 'edit' })) return;
+    const found = store.customerRequests.find((r) => !r.isDeleted && r.id === req.params.id);
+    if (!found) return res.status(404).json({ detail: 'درخواست مشتری یافت نشد.' });
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (typeof body.status === 'string' && body.status.trim()) {
+      found.status = body.status.trim() as StoredCustomerRequest['status'];
+    }
+    if (typeof body.statusReasonOrNote === 'string') {
+      found.statusReasonOrNote = body.statusReasonOrNote.trim();
+    } else if (typeof body.status_reason_or_note === 'string') {
+      found.statusReasonOrNote = body.status_reason_or_note.trim();
+    }
+    if (typeof body.internalNotes === 'string') {
+      found.internalNotes = body.internalNotes.trim();
+    } else if (typeof body.internal_notes === 'string') {
+      found.internalNotes = body.internal_notes.trim();
+    }
+    if (typeof body.convertedPropertyId === 'string') {
+      found.convertedPropertyId = body.convertedPropertyId.trim();
+    } else if (typeof body.converted_property_id === 'string') {
+      found.convertedPropertyId = body.converted_property_id.trim();
+    }
+    found.updatedAt = nowIso();
+    saveStore();
+    return res.json(found);
+  };
+  app.patch('/api/v1/admin/customer-requests/:id/', updateAdminCustomerRequestHandler);
+  app.put('/api/v1/admin/customer-requests/:id/', updateAdminCustomerRequestHandler);
+
+  app.post('/api/v1/admin/customer-requests/:id/convert/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['requests', 'properties'], { crudAction: 'create' });
+    if (!auth) return;
+    const found = store.customerRequests.find((r) => !r.isDeleted && r.id === req.params.id);
+    if (!found) return res.status(404).json({ detail: 'درخواست مشتری یافت نشد.' });
+
+    if (found.convertedPropertyId) {
+      const existing = store.properties.find((p) => !p.isDeleted && p.id === found.convertedPropertyId);
+      if (existing) {
+        return res.json({
+          request: found,
+          property: serializeAdminProperty(existing, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req)),
+        });
+      }
+    }
+
+    const newId = `prop-${crypto.randomUUID().slice(0, 8)}`;
+    const title = `${found.category} در ${found.district || found.city} (${found.area || found.landArea || 'متراژ مشخص'})`;
+    store.prefixConfigs = ensureDefaultPrefixConfigs(store.prefixConfigs, nowIso());
+    const allocated = allocateExpressPropertyCode(
+      store.prefixConfigs,
+      store.codeHistory,
+      {
+        category: found.category,
+        propertyId: newId,
+        propertyTitle: title,
+        actor: auth.account.fullName || auth.account.username,
+      },
+      nowIso(),
+    );
+    const ts = nowIso();
+    const effectiveArea = found.area ?? found.landArea ?? 0;
+    const price = found.proposedPrice || 0;
+    const pricePerMeter =
+      found.proposedPricePerMeter || (price > 0 && effectiveArea > 0 ? Math.round(price / effectiveArea) : 0);
+
+    const newProp: StoredPropertyRecord = {
+      id: newId,
+      code: allocated.entry.code,
+      prefix: allocated.entry.prefix,
+      slug: buildSlugFromTitleAndCode(title, allocated.entry.code),
+      title,
+      dealType: found.dealType,
+      category: found.category,
+      status: 'inactive',
+      version: 1,
+      price,
+      deposit: found.deposit || 0,
+      monthlyRent: found.monthlyRent || 0,
+      pricePerMeter,
+      area: found.area,
+      landArea: found.landArea,
+      yearBuilt: found.yearBuilt,
+      documentType: found.documentType,
+      city: found.city,
+      province: found.province,
+      district: found.district,
+      publicLocationLabel: `${found.city}، محدوده ${found.district}`,
+      locationSelected: Boolean(found.coordinates),
+      publicLatitude: found.coordinates ? Number(found.coordinates.lat.toFixed(2)) : null,
+      publicLongitude: found.coordinates ? Number(found.coordinates.lng.toFixed(2)) : null,
+      description: found.additionalDescription || 'تبدیل شده از درخواست ثبت آگهی مشتری',
+      features: found.features || [],
+      images: found.images.map((img, i) => ({
+        id: img.id,
+        url: img.previewUrl,
+        alt: title,
+        isPrimary: i === 0,
+        order: i + 1,
+      })),
+      advisor: {
+        id: auth.account.id,
+        name: auth.account.fullName || 'دفتر مرکزی املاک کاشانه',
+        title: 'کارشناس رسمی املاک کاشانه',
+        phone: store.siteSettings.mainPhone || '',
+        email: store.siteSettings.supportEmail || '',
+      },
+      assigneeName: auth.account.fullName,
+      isFeatured: false,
+      viewsCount: 0,
+      isDeleted: false,
+      deletedAt: null,
+      deletedBy: '',
+      deleteReason: '',
+      previousStateSnapshot: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+
+    store.propertyConfidentials[newId] = {
+      ownerName: found.requesterName,
+      ownerPhone: found.requesterPhone,
+      exactAddress: found.exactAddress,
+      internalNotes: found.internalNotes || `تبدیل شده از کد رهگیری ${found.trackingCode}`,
+      negotiationHistory: [],
+    };
+    if (found.coordinates) {
+      store.propertyLocations[newId] = {
+        propertyId: newId,
+        code: newProp.code,
+        locationSelected: true,
+        latitude: Number(found.coordinates.lat.toFixed(6)),
+        longitude: Number(found.coordinates.lng.toFixed(6)),
+        publicLatitude: Number(found.coordinates.lat.toFixed(2)),
+        publicLongitude: Number(found.coordinates.lng.toFixed(2)),
+        updatedAt: ts,
+      };
+    }
+
+    store.properties.unshift(newProp);
+    found.status = 'converted';
+    found.convertedPropertyId = newId;
+    found.updatedAt = ts;
+    syncCatalogContextFromProperties(store);
+    saveStore();
+
+    return res.status(201).json({
+      request: found,
+      property: serializeAdminProperty(newProp, store.propertyConfidentials, resolveCallerHasConfidentialPerm(req)),
     });
   });
 
@@ -2309,17 +3931,18 @@ async function startServer() {
     };
     store.propertyLocations[propertyId] = record;
 
-    // Keep catalog summary strictly approximate (never exact coords)
-    store.catalogContext = store.catalogContext.map((item) =>
-      item.id === propertyId || (code && item.code === code)
-        ? {
-            ...item,
-            locationSelected: true,
-            publicLatitude: parsed.publicLatitude,
-            publicLongitude: parsed.publicLongitude,
-          }
-        : item,
+    // Sync authoritative Property record and approximate catalog summary
+    const targetProp = store.properties.find(
+      (p) => p.id === propertyId || (code && p.code === code),
     );
+    if (targetProp) {
+      targetProp.locationSelected = true;
+      targetProp.publicLatitude = parsed.publicLatitude;
+      targetProp.publicLongitude = parsed.publicLongitude;
+      targetProp.updatedAt = updatedAt;
+      targetProp.version = (targetProp.version || 1) + 1;
+    }
+    syncCatalogContextFromProperties(store);
 
     saveStore();
     return res.json({
@@ -2356,16 +3979,17 @@ async function startServer() {
       updatedAt,
     };
 
-    store.catalogContext = store.catalogContext.map((item) =>
-      item.id === propertyId || (existing?.code && item.code === existing.code)
-        ? {
-            ...item,
-            locationSelected: false,
-            publicLatitude: null,
-            publicLongitude: null,
-          }
-        : item,
+    const targetProp = store.properties.find(
+      (p) => p.id === propertyId || (existing?.code && p.code === existing.code),
     );
+    if (targetProp) {
+      targetProp.locationSelected = false;
+      targetProp.publicLatitude = null;
+      targetProp.publicLongitude = null;
+      targetProp.updatedAt = updatedAt;
+      targetProp.version = (targetProp.version || 1) + 1;
+    }
+    syncCatalogContextFromProperties(store);
 
     saveStore();
     return res.json({
@@ -2415,13 +4039,35 @@ async function startServer() {
       });
     }
 
+    const NESHAN_V3_ERROR_MESSAGES: Record<number, string> = {
+      400: 'درخواست جستجوی مکان نامعتبر است. لطفا عبارت جستجو و مرکز نقشه را بررسی کنید.',
+      401: 'کلید وب سرویس جستجوی نشان در سرور نامعتبر است.',
+      403: 'دسترسی وب سرویس جستجوی نشان مجاز نیست.',
+      429: 'سقف موقت درخواست به سرویس نشان تکمیل شده است. کمی بعد تلاش کنید.',
+      470: 'پارامتر جستجو یا موقعیت مرکز نقشه در فرمت استاندارد نیست.',
+      480: 'کلید وب سرویس نشان ارسال شده معتبر نیست.',
+      481: 'سهمیه درخواست سرویس نشان به پایان رسیده است.',
+      482: 'تعداد درخواست های همزمان بیش از سقف مجاز سرویس نشان است. لحظاتی بعد دوباره تلاش کنید.',
+      483: 'این کلید وب سرویس مجوز استفاده از سرویس جستجوی نشان را ندارد.',
+      484: 'کلید وب سرویس نشان با دامنه یا IP سرور مطابقت ندارد (محدودیت لیست سفید).',
+      485: 'سرویس جستجوی نشان برای این کلید موقتا غیرفعال است.',
+      500: 'سرویس جستجوی نشان با خطای داخلی موقت مواجه شد. لطفا دقایقی دیگر تلاش کنید.',
+    };
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
-      const url = new URL('https://api.neshan.org/v1/search');
-      url.searchParams.set('term', rawTerm);
-      url.searchParams.set('lat', biasLat.toFixed(6));
-      url.searchParams.set('lng', biasLng.toFixed(6));
+      const url = new URL('https://api.neshan.org/v3/search');
+      url.searchParams.set(
+        'q',
+        JSON.stringify({
+          term: rawTerm,
+          center: {
+            latitude: Number(biasLat.toFixed(6)),
+            longitude: Number(biasLng.toFixed(6)),
+          },
+        }),
+      );
 
       const upstream = await fetch(url.toString(), {
         method: 'GET',
@@ -2434,15 +4080,13 @@ async function startServer() {
 
       if (!upstream.ok) {
         const message =
-          upstream.status === 401 || upstream.status === 403
-            ? 'کلید وب سرویس جستجوی نشان در سرور نامعتبر است یا مجوز این سرویس را ندارد.'
-            : upstream.status === 429
-              ? 'سقف موقت درخواست به سرویس نشان تکمیل شده است. کمی بعد تلاش کنید.'
-              : `سرویس جستجوی نشان پاسخ خطا (${upstream.status}) بازگرداند.`;
+          NESHAN_V3_ERROR_MESSAGES[upstream.status] ||
+          `سرویس جستجوی نشان پاسخ خطا (${upstream.status}) بازگرداند.`;
         return res.status(502).json({ detail: message });
       }
 
       const data = (await upstream.json()) as {
+        count?: number;
         items?: Array<{
           title?: string;
           address?: string;
@@ -2450,27 +4094,35 @@ async function startServer() {
           region?: string;
           type?: string;
           category?: string;
+          poiHash?: string;
           location?: { x?: number; y?: number };
         }>;
       };
       const results = (Array.isArray(data.items) ? data.items : [])
+        .slice(0, 30)
         .map((item) => {
           const parsed = validateAndCoarsenCoords(item?.location?.y, item?.location?.x);
           if (!parsed.ok) return null;
+          const rawCategory = String(item.category || '').trim().toLowerCase();
           return {
             title: String(item.title || '').trim() || 'مکان بدون عنوان',
             address: String(item.address || '').trim(),
             neighbourhood: String(item.neighbourhood || '').trim(),
             region: String(item.region || '').trim(),
             type: String(item.type || '').trim(),
-            category: String(item.category || '').trim(),
+            category: rawCategory || 'place',
+            poiHash: String(item.poiHash || '').trim(),
             lat: parsed.latitude,
             lng: parsed.longitude,
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      return res.json({ results, provider: 'neshan' });
+      const countVal =
+        typeof data.count === 'number' && Number.isFinite(data.count)
+          ? Math.max(data.count, results.length)
+          : results.length;
+      return res.json({ count: countVal, results, provider: 'neshan' });
     } catch {
       return res.status(502).json({
         detail: 'امکان برقراری ارتباط با سرویس جستجوی نشان وجود ندارد.',
@@ -2551,7 +4203,7 @@ async function startServer() {
   const listSavedLocationsHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'saved_locations')) return;
     const q = String(req.query.search ?? req.query.q ?? '').trim().toLowerCase();
-    let results = [...store.savedLocations];
+    let results = store.savedLocations.filter((loc) => !loc.isDeleted);
     if (q) {
       results = results.filter(
         (loc) =>
@@ -2599,14 +4251,14 @@ async function startServer() {
 
   const getSavedLocationDetailHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'saved_locations')) return;
-    const found = store.savedLocations.find((loc) => loc.id === req.params.id);
+    const found = store.savedLocations.find((loc) => !loc.isDeleted && loc.id === req.params.id);
     if (!found) return res.status(404).json({ detail: 'مکان ذخیره شده یافت نشد.' });
     return res.json(found);
   };
 
   const updateSavedLocationHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'saved_locations')) return;
-    const found = store.savedLocations.find((loc) => loc.id === req.params.id);
+    const found = store.savedLocations.find((loc) => !loc.isDeleted && loc.id === req.params.id);
     if (!found) return res.status(404).json({ detail: 'مکان ذخیره شده یافت نشد.' });
 
     const isPatch = req.method === 'PATCH';
@@ -2648,7 +4300,7 @@ async function startServer() {
 
   const deleteSavedLocationHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'saved_locations')) return;
-    const idx = store.savedLocations.findIndex((loc) => loc.id === req.params.id);
+    const idx = store.savedLocations.findIndex((loc) => !loc.isDeleted && loc.id === req.params.id);
     if (idx === -1) return res.status(404).json({ detail: 'مکان ذخیره شده یافت نشد.' });
     const [removed] = store.savedLocations.splice(idx, 1);
     saveStore();
@@ -2687,6 +4339,33 @@ async function startServer() {
     const body = (req.body || {}) as Record<string, unknown>;
     const s = store.siteSettings;
 
+    const siteUrlRaw = body.publicSiteUrl ?? body.public_site_url;
+    if (siteUrlRaw !== undefined) {
+      const checkedSite = validateAndNormalizePublicSiteUrlServer(siteUrlRaw);
+      if (!checkedSite.ok) {
+        return res.status(400).json({ detail: checkedSite.detail });
+      }
+      s.publicSiteUrl = checkedSite.value;
+    }
+
+    const faviconRaw = body.faviconUrl ?? body.favicon_url;
+    if (typeof faviconRaw === 'string') {
+      const cleanedFav = faviconRaw.trim();
+      if (!isSafeImageOrPathUrl(cleanedFav) || cleanedFav.length > 500) {
+        return res.status(400).json({ detail: 'نشانی آیکون سایت نامعتبر است.' });
+      }
+      s.faviconUrl = cleanedFav;
+    }
+
+    const logoRaw = body.brandLogoUrl ?? body.brand_logo_url;
+    if (typeof logoRaw === 'string') {
+      const cleanedLogo = logoRaw.trim();
+      if (!isSafeImageOrPathUrl(cleanedLogo) || cleanedLogo.length > 500) {
+        return res.status(400).json({ detail: 'نشانی لوگوی سایت نامعتبر است.' });
+      }
+      s.brandLogoUrl = cleanedLogo;
+    }
+
     const socialKeys = ['whatsappUrl', 'telegramUrl', 'rubikaUrl', 'instagramUrl'] as const;
     for (const sk of socialKeys) {
       if (body[sk] !== undefined) {
@@ -2701,7 +4380,6 @@ async function startServer() {
     const strKeys = [
       'brandName',
       'tagline',
-      'brandLogoUrl',
       'primaryColor',
       'secondaryColor',
       'mainPhone',
@@ -3136,6 +4814,7 @@ async function startServer() {
     }
     const cmsUsages: string[] = [];
     if (store.siteSettings.brandLogoUrl === item.url) cmsUsages.push('لوگوی برند سایت');
+    if (store.siteSettings.faviconUrl === item.url) cmsUsages.push('آیکون سایت (Favicon)');
     if (store.aboutContactConfig.aboutOfficeImageUrl === item.url) cmsUsages.push('تصویر دفتر در درباره ما');
     if (store.aboutContactConfig.aboutManagementImageUrl === item.url) cmsUsages.push('تصویر مدیریت در درباره ما');
     if (store.seoSettings.ogDefaultImage === item.url) cmsUsages.push('تصویر پیش فرض Open Graph سئو');
@@ -3154,6 +4833,8 @@ async function startServer() {
     const deps = computeMediaDependencies(item);
     return {
       ...item,
+      isPrimary: Boolean(item.isPrimary),
+      sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : 0,
       linkedProperties: deps.linkedProperties,
       cmsUsages: deps.cmsUsages,
       usageCount: deps.usageCount,
@@ -3170,7 +4851,7 @@ async function startServer() {
     const propertyStatusFilter = typeof req.query.propertyStatus === 'string' ? req.query.propertyStatus.trim() : '';
     const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
 
-    let results = store.media.map(enrichMediaItem);
+    let results = store.media.filter((m) => !m.isDeleted).map(enrichMediaItem);
     if (scope && scope !== 'all') {
       results = results.filter((m) => m.scope === scope);
     }
@@ -3209,7 +4890,7 @@ async function startServer() {
 
   app.get('/api/v1/admin/media/:id/dependencies/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['content', 'properties'])) return;
-    const item = store.media.find((m) => m.id === req.params.id);
+    const item = store.media.find((m) => !m.isDeleted && m.id === req.params.id);
     if (!item) return res.status(404).json({ detail: 'رسانه یافت نشد.' });
     const deps = computeMediaDependencies(item);
     return res.json({
@@ -3222,7 +4903,7 @@ async function startServer() {
 
   app.get('/api/v1/admin/media/:id/download/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['content', 'properties'])) return;
-    const item = store.media.find((m) => m.id === req.params.id);
+    const item = store.media.find((m) => !m.isDeleted && m.id === req.params.id);
     if (!item) return res.status(404).json({ detail: 'رسانه یافت نشد.' });
     const safeName = path.basename(item.filename || '');
     if (!safeName) return res.status(404).json({ detail: 'فایل اصلی روی سرور موجود نیست.' });
@@ -3231,6 +4912,36 @@ async function startServer() {
       return res.status(404).json({ detail: 'فایل روی سرور یافت نشد.' });
     }
     return res.download(fullPath, safeName);
+  });
+
+  app.get('/api/v1/admin/properties/:propertyId/media-zip/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['ad_templates', 'properties', 'bots'])) return;
+    const rawId = String(req.params.propertyId || '').trim();
+    const prop = store.catalogContext.find(
+      (p) => !p.isDeleted && (p.id === rawId || p.code === rawId),
+    );
+    if (!prop) {
+      return res.status(404).json({ detail: 'ملک مورد نظر در آرشیو سامانه یافت نشد.' });
+    }
+    const zipResult = buildPropertyMediaZipBuffer({
+      propertyEntry: prop,
+      archiveMedia: store.media,
+      uploadsDir: UPLOADS_DIR,
+      publicDir: path.resolve(process.cwd(), 'public'),
+    });
+    if (!zipResult) {
+      return res.status(404).json({
+        detail: 'هیچ فایل رسانه ای قابل دانلود برای این ملک روی سرور یافت نشد.',
+      });
+    }
+    const safeCode =
+      String(prop.code || prop.id || 'property')
+        .replace(/[^a-zA-Z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'property';
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="property-${safeCode}-media.zip"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(zipResult.zipBuffer);
   });
 
   app.post('/api/v1/admin/media/batch/', (req: Request, res: Response) => {
@@ -3254,7 +4965,7 @@ async function startServer() {
       if (!alt) return res.status(400).json({ detail: 'متن جایگزین (Alt) الزامی است.' });
       let updatedCount = 0;
       for (const m of store.media) {
-        if (mediaIds.includes(m.id)) {
+        if (!m.isDeleted && mediaIds.includes(m.id)) {
           m.alt = alt;
           updatedCount += 1;
         }
@@ -3267,7 +4978,7 @@ async function startServer() {
       const propCode = String(body.propertyCode ?? body.property_code ?? '').trim();
       let updatedCount = 0;
       for (const m of store.media) {
-        if (mediaIds.includes(m.id)) {
+        if (!m.isDeleted && mediaIds.includes(m.id)) {
           m.propertyCode = propCode || undefined;
           if (propCode) m.scope = 'property';
           updatedCount += 1;
@@ -3281,7 +4992,7 @@ async function startServer() {
       const forceUnlink = Boolean(body.forceUnlink ?? body.force_unlink);
       const blocking: Array<{ id: string; title: string; activeCount: number; cmsUsages: string[] }> = [];
       for (const id of mediaIds) {
-        const item = store.media.find((m) => m.id === id);
+        const item = store.media.find((m) => !m.isDeleted && m.id === id);
         if (!item) continue;
         const deps = computeMediaDependencies(item);
         if (deps.hasBlockingDependencies && !forceUnlink) {
@@ -3338,15 +5049,51 @@ async function startServer() {
       if (!file) {
         return res.status(400).json({ detail: 'فایلی انتخاب نشده است.' });
       }
+      const scope = ((req.body?.scope as string) || 'library').trim() as StoredMediaItem['scope'];
+      const isFaviconScope = scope === 'favicon';
       const isVideo = ALLOWED_VIDEO_MIME.has(file.mimetype);
-      const maxBytes = isVideo ? 80 * 1024 * 1024 : 15 * 1024 * 1024;
+      const maxBytes = isFaviconScope
+        ? 2 * 1024 * 1024
+        : isVideo
+          ? 80 * 1024 * 1024
+          : 15 * 1024 * 1024;
       if (file.size > maxBytes) {
         removeLocalFileIfOwned(file.filename);
         return res.status(400).json({
-          detail: isVideo
-            ? 'حجم ویدئو نباید بیشتر از ۸۰ مگابایت باشد.'
-            : 'حجم تصویر نباید بیشتر از ۱۵ مگابایت باشد.',
+          detail: isFaviconScope
+            ? 'حجم آیکون سایت (Favicon) نباید بیشتر از ۲ مگابایت باشد.'
+            : isVideo
+              ? 'حجم ویدئو نباید بیشتر از ۸۰ مگابایت باشد.'
+              : 'حجم تصویر نباید بیشتر از ۱۵ مگابایت باشد.',
         });
+      }
+
+      const fullPath = path.join(UPLOADS_DIR, path.basename(file.filename));
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      const magicRes = verifyUploadedFileMagicAndHash(fullPath, file.mimetype, ext, isFaviconScope);
+      if (!magicRes.ok) {
+        removeLocalFileIfOwned(file.filename);
+        return res.status(400).json({ detail: magicRes.detail });
+      }
+
+      const propertyCode =
+        typeof req.body?.propertyCode === 'string' && req.body.propertyCode.trim()
+          ? req.body.propertyCode.trim()
+          : undefined;
+
+      if (propertyCode) {
+        const dup = store.media.find(
+          (m) =>
+            m.contentHash === magicRes.contentHash &&
+            (m.propertyCode || '').toLowerCase() === propertyCode.toLowerCase(),
+        );
+        if (dup) {
+          removeLocalFileIfOwned(file.filename);
+          return res.status(409).json({
+            code: 'DUPLICATE_MEDIA_FILE',
+            detail: `فایل تکراری است و قبلا با نام «${dup.title}» برای ملک ${propertyCode} ثبت شده است.`,
+          });
+        }
       }
 
       const rawTitle =
@@ -3355,17 +5102,14 @@ async function startServer() {
           : path.parse(file.originalname).name || 'فایل رسانه';
       const rawAlt =
         typeof req.body?.alt === 'string' && req.body.alt.trim() ? req.body.alt.trim() : rawTitle;
-      const scope = (req.body?.scope as StoredMediaItem['scope']) || 'library';
-      const propertyCode =
-        typeof req.body?.propertyCode === 'string' && req.body.propertyCode.trim()
-          ? req.body.propertyCode.trim()
-          : undefined;
       const dimensions =
         typeof req.body?.dimensions === 'string' && req.body.dimensions.trim()
           ? req.body.dimensions.trim()
-          : isVideo
-            ? 'ویدئو'
-            : 'تصویر استاندارد';
+          : isFaviconScope
+            ? 'آیکون سایت'
+            : isVideo
+              ? 'ویدئو'
+              : 'تصویر استاندارد';
 
       const createdItem: StoredMediaItem = {
         id: `media-${crypto.randomUUID().slice(0, 10)}`,
@@ -3374,12 +5118,13 @@ async function startServer() {
         url: `/uploads/${file.filename}`,
         filename: file.filename,
         mediaType: isVideo ? 'video' : 'image',
-        fileType: file.mimetype,
+        fileType: ext === '.ico' ? 'image/x-icon' : file.mimetype,
         dimensions,
         sizeBytes: file.size,
         sizeLabel: formatSizeFaServer(file.size),
         scope,
         propertyCode,
+        contentHash: magicRes.contentHash,
         uploadedAt: nowIso(),
       };
       store.media.unshift(createdItem);
@@ -3390,7 +5135,7 @@ async function startServer() {
 
   app.patch('/api/v1/admin/media/:id/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['content', 'properties'])) return;
-    const item = store.media.find((m) => m.id === req.params.id);
+    const item = store.media.find((m) => !m.isDeleted && m.id === req.params.id);
     if (!item) return res.status(404).json({ detail: 'رسانه یافت نشد.' });
     if (typeof req.body?.title === 'string' && req.body.title.trim()) {
       item.title = req.body.title.trim();
@@ -3407,9 +5152,105 @@ async function startServer() {
     return res.json(enrichMediaItem(item));
   });
 
+  app.post('/api/v1/admin/media/:id/set-primary/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['content', 'properties'], { crudAction: 'edit' })) return;
+    const target = store.media.find((m) => !m.isDeleted && m.id === req.params.id);
+    if (!target) return res.status(404).json({ detail: 'رسانه یافت نشد.' });
+    if (target.mediaType === 'video') {
+      return res.status(400).json({ detail: 'ویدئو نمی تواند به عنوان تصویر اصلی انتخاب شود.' });
+    }
+    const propCodeNorm = (target.propertyCode || '').trim().toLowerCase();
+    for (const m of store.media) {
+      if (m.id === target.id) {
+        m.isPrimary = true;
+      } else if (propCodeNorm && (m.propertyCode || '').trim().toLowerCase() === propCodeNorm) {
+        m.isPrimary = false;
+      }
+    }
+    if (propCodeNorm) {
+      for (const p of store.properties) {
+        const matchesProp =
+          (p.code || '').trim().toLowerCase() === propCodeNorm ||
+          p.images.some((img) => img.url === target.url);
+        if (!matchesProp) continue;
+        const idx = p.images.findIndex((img) => img.url === target.url);
+        if (idx >= 0) {
+          const [picked] = p.images.splice(idx, 1);
+          p.images.unshift(picked);
+          p.images.forEach((img, i) => {
+            img.isPrimary = i === 0;
+            img.order = i + 1;
+          });
+          p.updatedAt = nowIso();
+          p.version = (p.version || 1) + 1;
+        }
+      }
+      syncCatalogContextFromProperties(store);
+    }
+    saveStore();
+    return res.json(enrichMediaItem(target));
+  });
+
+  app.post('/api/v1/admin/properties/:propertyId/media/reorder/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, ['content', 'properties'], { crudAction: 'edit' })) return;
+    const rawPropId = String(req.params.propertyId || '').trim();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawIds = body.media_ids ?? body.mediaIds;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({ detail: 'لیست شناسه رسانه ها برای مرتب سازی الزامی است.' });
+    }
+    const orderedIds = rawIds.map((x) => String(x || '').trim()).filter(Boolean);
+    const prop = store.properties.find(
+      (p) => !p.isDeleted && (p.id === rawPropId || (p.code || '').toLowerCase() === rawPropId.toLowerCase()),
+    );
+    const propCodeNorm = (prop?.code || rawPropId).trim().toLowerCase();
+
+    const orderMap = new Map<string, number>();
+    orderedIds.forEach((id, idx) => {
+      if (!orderMap.has(id)) orderMap.set(id, idx);
+    });
+
+    const matchedUrlsInOrder: string[] = [];
+    for (const id of orderedIds) {
+      const m = store.media.find((item) => !item.isDeleted && item.id === id);
+      if (m && (m.propertyCode || '').trim().toLowerCase() === propCodeNorm) {
+        const orderIdx = orderMap.get(id)!;
+        m.sortOrder = orderIdx;
+        if (m.mediaType !== 'video') {
+          m.isPrimary = matchedUrlsInOrder.length === 0;
+        }
+        matchedUrlsInOrder.push(m.url);
+      }
+    }
+
+    if (prop && Array.isArray(prop.images)) {
+      const urlRank = new Map<string, number>();
+      matchedUrlsInOrder.forEach((url, idx) => urlRank.set(url, idx));
+      prop.images.sort((a, b) => {
+        const ra = urlRank.has(a.url) ? urlRank.get(a.url)! : 9999;
+        const rb = urlRank.has(b.url) ? urlRank.get(b.url)! : 9999;
+        return ra - rb;
+      });
+      prop.images.forEach((img, idx) => {
+        img.isPrimary = idx === 0;
+        img.order = idx + 1;
+      });
+      prop.updatedAt = nowIso();
+      prop.version = (prop.version || 1) + 1;
+    }
+    syncCatalogContextFromProperties(store);
+
+    saveStore();
+    return res.json({
+      property_id: prop?.id || rawPropId,
+      property_code: prop?.code || rawPropId,
+      ordered_ids: orderedIds,
+    });
+  });
+
   app.post('/api/v1/admin/media/:id/replace/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['content', 'properties'])) return;
-    const item = store.media.find((m) => m.id === req.params.id);
+    const item = store.media.find((m) => !m.isDeleted && m.id === req.params.id);
     if (!item) return res.status(404).json({ detail: 'رسانه یافت نشد.' });
 
     uploadMiddleware.single('file')(req, res, (err) => {
@@ -3421,13 +5262,21 @@ async function startServer() {
         return res.status(400).json({ detail: 'فایل جایگزین انتخاب نشده است.' });
       }
       const isVideo = ALLOWED_VIDEO_MIME.has(file.mimetype);
+      const fullPath = path.join(UPLOADS_DIR, path.basename(file.filename));
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      const magicRes = verifyUploadedFileMagicAndHash(fullPath, file.mimetype, ext, item.scope === 'favicon');
+      if (!magicRes.ok) {
+        removeLocalFileIfOwned(file.filename);
+        return res.status(400).json({ detail: magicRes.detail });
+      }
       const oldFilename = item.filename;
       item.filename = file.filename;
       item.url = `/uploads/${file.filename}`;
       item.mediaType = isVideo ? 'video' : 'image';
-      item.fileType = file.mimetype;
+      item.fileType = ext === '.ico' ? 'image/x-icon' : file.mimetype;
       item.sizeBytes = file.size;
       item.sizeLabel = formatSizeFaServer(file.size);
+      item.contentHash = magicRes.contentHash;
       if (typeof req.body?.dimensions === 'string' && req.body.dimensions.trim()) {
         item.dimensions = req.body.dimensions.trim();
       }
@@ -3440,7 +5289,7 @@ async function startServer() {
 
   app.delete('/api/v1/admin/media/:id/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['content', 'properties'])) return;
-    const idx = store.media.findIndex((m) => m.id === req.params.id);
+    const idx = store.media.findIndex((m) => !m.isDeleted && m.id === req.params.id);
     if (idx === -1) return res.status(404).json({ detail: 'رسانه یافت نشد.' });
     const item = store.media[idx];
     const forceUnlink =
@@ -3460,50 +5309,93 @@ async function startServer() {
 
     const [removed] = store.media.splice(idx, 1);
     removeLocalFileIfOwned(removed.filename);
-    for (const p of store.catalogContext) {
-      if (Array.isArray(p.images)) {
-        p.images = p.images.filter((img) => img.url !== removed.url);
+    for (const p of store.properties) {
+      let changed = false;
+      const nextImages = p.images.filter((img) => img.url !== removed.url);
+      if (nextImages.length !== p.images.length) {
+        p.images = nextImages;
+        changed = true;
       }
       if (p.videoUrl === removed.url) {
         p.videoUrl = undefined;
+        changed = true;
+      }
+      if (changed) {
+        p.updatedAt = nowIso();
+        p.version = (p.version || 1) + 1;
       }
     }
+    syncCatalogContextFromProperties(store);
     saveStore();
     return res.json({ deleted: true, id: req.params.id, unlinkedUrl: removed.url });
   });
 
   // --- 13-Point SEO Settings, Analysis, Auto-Suggest, Bulk Alt & Sitemap/Robots ---
-  app.get('/api/v1/seo/robots.txt', (_req: Request, res: Response) => {
-    res.type('text/plain').send(store.seoSettings.robotsTxt || 'User-agent: *\nAllow: /');
-  });
+  const serveRobotsTxt = (req: Request, res: Response) => {
+    const baseUrl = resolveExpressPublicSiteUrl(req);
+    res.type('text/plain; charset=utf-8').send(buildDynamicRobotsTxt(store.seoSettings.robotsTxt, baseUrl));
+  };
+  app.get('/api/v1/seo/robots.txt', serveRobotsTxt);
+  app.get('/robots.txt', serveRobotsTxt);
 
-  app.get('/api/v1/seo/sitemap.json', (_req: Request, res: Response) => {
+  const buildSitemapEntries = (req: Request) => {
+    const baseUrl = resolveExpressPublicSiteUrl(req);
     const activeUrls = store.catalogContext
-      .filter((p) => p.status === 'active' && !p.noIndex)
-      .map((p) => ({
-        url: `/properties/${p.slug || p.code}`,
-        code: p.code,
-        title: p.seoTitle || p.title,
-      }));
+      .filter((p) => !p.isDeleted && p.status === 'active' && !p.noIndex)
+      .map((p) => {
+        const rel = `/properties/${encodeURIComponent(p.slug || p.code)}`;
+        return {
+          url: rel,
+          fullUrl: baseUrl ? `${baseUrl}${rel}` : rel,
+          code: p.code,
+          title: p.seoTitle || p.title,
+        };
+      });
+    const basePages = [
+      { url: '/', title: store.seoSettings.defaultTitle },
+      { url: '/properties', title: 'فهرست املاک کاشانه' },
+      { url: '/tools', title: 'ابزارهای ملکی کاشانه' },
+      { url: '/about', title: 'درباره املاک کاشانه' },
+      { url: '/contact', title: 'تماس با املاک کاشانه' },
+    ].map((page) => ({
+      ...page,
+      fullUrl: baseUrl ? `${baseUrl}${page.url}` : page.url,
+    }));
+    return { baseUrl, urls: [...basePages, ...activeUrls] };
+  };
+
+  app.get('/api/v1/seo/sitemap.json', (req: Request, res: Response) => {
+    const { baseUrl, urls } = buildSitemapEntries(req);
     res.json({
-      count: activeUrls.length + 5,
+      count: urls.length,
+      baseUrl,
       autoGenerateSitemap: store.seoSettings.autoGenerateSitemap,
-      urls: [
-        { url: '/', title: store.seoSettings.defaultTitle },
-        { url: '/properties', title: 'فهرست املاک کاشانه' },
-        { url: '/tools', title: 'ابزارهای ملکی کاشانه' },
-        { url: '/about', title: 'درباره املاک کاشانه' },
-        { url: '/contact', title: 'تماس با املاک کاشانه' },
-        ...activeUrls,
-      ],
+      urls,
     });
   });
+
+  const serveSitemapXml = (req: Request, res: Response) => {
+    const { baseUrl, urls } = buildSitemapEntries(req);
+    const xmlRows = urls
+      .map((item) => {
+        const loc = item.fullUrl || (baseUrl ? `${baseUrl}${item.url}` : item.url);
+        return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <changefreq>daily</changefreq>\n  </url>`;
+      })
+      .join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${xmlRows}\n</urlset>`;
+    res.type('application/xml; charset=utf-8').send(xml);
+  };
+  app.get('/api/v1/seo/sitemap.xml', serveSitemapXml);
+  app.get('/sitemap.xml', serveSitemapXml);
 
   app.get('/api/v1/admin/settings/seo/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['settings', 'content'])) return;
     const activeCount = store.catalogContext.filter((p) => p.status === 'active' && !p.noIndex).length;
+    const effectiveBase = resolveExpressPublicSiteUrl(req);
     return res.json({
       ...store.seoSettings,
+      effectivePublicSiteUrl: effectiveBase,
+      robotsTxt: buildDynamicRobotsTxt(store.seoSettings.robotsTxt, effectiveBase),
       indexedUrlsCount: Math.max(activeCount + 5, store.seoSettings.indexedUrlsCount),
     });
   });
@@ -3889,7 +5781,7 @@ async function startServer() {
 
   const updateAdminChatbotHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'chatbot')) return;
-    const body = req.body || {};
+    const body = (req.body || {}) as Record<string, unknown>;
     const s = store.chatbotSettings;
     if (typeof body.enabled === 'boolean') s.enabled = body.enabled;
     if (
@@ -3900,32 +5792,66 @@ async function startServer() {
     ) {
       s.provider = body.provider;
     }
-    if (typeof body.apiBaseUrl === 'string' && body.apiBaseUrl.trim()) {
-      s.apiBaseUrl = body.apiBaseUrl.trim();
+    const rawBaseUrl = body.apiBaseUrl ?? body.api_base_url;
+    if (typeof rawBaseUrl === 'string' && rawBaseUrl.trim()) {
+      s.apiBaseUrl = rawBaseUrl.trim();
     }
-    if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
-      s.apiKey = body.apiKey.trim();
+    const rawApiKey = body.apiKey ?? body.api_key;
+    if (typeof rawApiKey === 'string' && rawApiKey.trim()) {
+      s.apiKey = rawApiKey.trim();
     }
-    if (body.clearApiKey === true) {
+    if (body.clearApiKey === true || body.clear_api_key === true) {
       s.apiKey = '';
     }
-    if (typeof body.modelName === 'string' && body.modelName.trim()) {
-      s.modelName = body.modelName.trim();
+    const rawModelName = body.modelName ?? body.model_name;
+    if (typeof rawModelName === 'string' && rawModelName.trim()) {
+      s.modelName = rawModelName.trim();
     }
-    if (typeof body.maxTokens === 'number' && Number.isFinite(body.maxTokens)) {
-      s.maxTokens = Math.max(150, Math.min(4000, Math.round(body.maxTokens)));
+    const rawMaxTokens = body.maxTokens ?? body.max_tokens;
+    if (typeof rawMaxTokens === 'number' && Number.isFinite(rawMaxTokens)) {
+      s.maxTokens = Math.max(150, Math.min(4000, Math.round(rawMaxTokens)));
     }
-    if (typeof body.rateLimitPerMinute === 'number' && Number.isFinite(body.rateLimitPerMinute)) {
-      s.rateLimitPerMinute = Math.max(1, Math.min(120, Math.round(body.rateLimitPerMinute)));
+    const rawRpm = body.rateLimitPerMinute ?? body.rate_limit_per_minute;
+    if (typeof rawRpm === 'number' && Number.isFinite(rawRpm)) {
+      s.rateLimitPerMinute = Math.max(1, Math.min(120, Math.round(rawRpm)));
     }
-    if (typeof body.rateLimitPerDay === 'number' && Number.isFinite(body.rateLimitPerDay)) {
-      s.rateLimitPerDay = Math.max(5, Math.min(5000, Math.round(body.rateLimitPerDay)));
+    const rawRpd = body.rateLimitPerDay ?? body.rate_limit_per_day;
+    if (typeof rawRpd === 'number' && Number.isFinite(rawRpd)) {
+      s.rateLimitPerDay = Math.max(5, Math.min(5000, Math.round(rawRpd)));
     }
-    if (typeof body.welcomeMessage === 'string' && body.welcomeMessage.trim()) {
-      s.welcomeMessage = body.welcomeMessage.trim();
+    const rawWelcome = body.welcomeMessage ?? body.welcome_message;
+    if (typeof rawWelcome === 'string' && rawWelcome.trim()) {
+      s.welcomeMessage = rawWelcome.trim();
     }
-    if (typeof body.systemPrompt === 'string' && body.systemPrompt.trim()) {
-      s.systemPrompt = body.systemPrompt.trim();
+    const rawSysPrompt = body.systemPrompt ?? body.system_prompt;
+    if (typeof rawSysPrompt === 'string' && rawSysPrompt.trim()) {
+      s.systemPrompt = rawSysPrompt.trim();
+    }
+    const rawAdMaster = body.adPromptMaster ?? body.ad_prompt_master;
+    if (typeof rawAdMaster === 'string' && rawAdMaster.trim()) {
+      s.adPromptMaster = rawAdMaster.trim().replace(/\u200c/g, ' ');
+    }
+    const rawEmojiLevel = body.adPromptEmojiLevel ?? body.ad_prompt_emoji_level;
+    if (rawEmojiLevel === 'none' || rawEmojiLevel === 'balanced' || rawEmojiLevel === 'high') {
+      s.adPromptEmojiLevel = rawEmojiLevel;
+    }
+    const rawParaStyle = body.adPromptParagraphStyle ?? body.ad_prompt_paragraph_style;
+    if (rawParaStyle === 'compact' || rawParaStyle === 'balanced' || rawParaStyle === 'spacious') {
+      s.adPromptParagraphStyle = rawParaStyle;
+    }
+    const rawToneStyle = body.adPromptToneStyle ?? body.ad_prompt_tone_style;
+    if (rawToneStyle === 'formal' || rawToneStyle === 'persuasive' || rawToneStyle === 'luxury') {
+      s.adPromptToneStyle = rawToneStyle;
+    }
+    const rawAdStructure = body.adPromptStructure ?? body.ad_prompt_structure;
+    if (Array.isArray(rawAdStructure)) {
+      const cleaned = rawAdStructure
+        .map((x) => String(x || '').replace(/\u200c/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 12);
+      if (cleaned.length > 0) {
+        s.adPromptStructure = cleaned;
+      }
     }
     s.updatedAt = nowIso();
     saveStore();
@@ -4706,7 +6632,7 @@ async function startServer() {
 
   const botPollingManager = new ExpressBotPollingManager(
     (platform) => store.botRuntime[platform],
-    () => store.catalogContext,
+    () => store.catalogContext.filter((p) => !p.isDeleted),
     () => ({
       brandName: store.siteBrand.brandName,
       mainPhone: store.aboutContactConfig.contact.mainPhone,
@@ -4715,7 +6641,7 @@ async function startServer() {
       workingHours: store.aboutContactConfig.contact.workingHours,
       aboutHeading: store.aboutContactConfig.aboutHeroTitle,
       aboutSummary: store.aboutContactConfig.aboutHeroSubtitle,
-      publicSiteUrl: (process.env.PUBLIC_SITE_URL || '').trim(),
+      publicSiteUrl: resolveExpressPublicSiteUrl(),
     }),
     () => saveStore(),
     telegramProxyAccessor,
@@ -4729,7 +6655,7 @@ async function startServer() {
           siteSettings: store.siteSettings as unknown as Record<string, unknown>,
           aboutContact: store.aboutContactConfig.contact as unknown as Record<string, unknown>,
         },
-        (process.env.PUBLIC_SITE_URL || '').trim(),
+        resolveExpressPublicSiteUrl(),
       ),
   );
 
@@ -4811,6 +6737,23 @@ async function startServer() {
     } else if (typeof body.includePriceInCaption === 'boolean') {
       cfg.includePriceInCaption = body.includePriceInCaption;
     }
+
+    const rawAdmins = body.allowed_admin_ids ?? body.allowedAdminIds;
+    if (Array.isArray(rawAdmins)) {
+      cfg.allowedAdminIds = Array.from(
+        new Set(rawAdmins.map((item) => String(item || '').trim().slice(0, 64)).filter(Boolean)),
+      );
+    } else if (typeof rawAdmins === 'string') {
+      cfg.allowedAdminIds = Array.from(
+        new Set(
+          rawAdmins
+            .split(/[\n,]+/)
+            .map((item) => item.trim().slice(0, 64))
+            .filter(Boolean),
+        ),
+      );
+    }
+
     if (Array.isArray(body.commands_config)) {
       cfg.commands = body.commands_config.map((c: Record<string, unknown>, idx: number) => ({
         id: String(c.id || `cmd-${idx}`),
@@ -4825,6 +6768,38 @@ async function startServer() {
         description: String(c.description || ''),
         enabled: Boolean(c.enabled ?? true),
       }));
+    }
+
+    if (platform === 'telegram' || platform === 'rubika') {
+      const clearBotToken = body.clear_bot_token === true || body.clearBotToken === true;
+      const incomingTokenRaw = body.bot_token ?? body.botToken;
+      if (clearBotToken) {
+        if (cfg.botTokenEncrypted) {
+          cfg.updateOffset = '';
+          cfg.lastErrorMessage = '';
+        }
+        cfg.botTokenEncrypted = '';
+      } else if (incomingTokenRaw !== undefined && String(incomingTokenRaw).trim()) {
+        try {
+          const cleanToken = validateBotTokenInput(platform, incomingTokenRaw);
+          if (cleanToken) {
+            const encrypted = encryptProxyPassword(cleanToken, encryptionSecret);
+            if (encrypted !== cfg.botTokenEncrypted) {
+              cfg.updateOffset = '';
+              cfg.lastErrorMessage = '';
+            }
+            cfg.botTokenEncrypted = encrypted;
+          }
+        } catch (err) {
+          if (err instanceof ExpressProxyValidationError) {
+            return res.status(400).json({ detail: err.message, field: err.field });
+          }
+          return res.status(400).json({
+            detail: err instanceof Error ? err.message : 'فرمت توکن ربات نامعتبر است.',
+            field: 'bot_token',
+          });
+        }
+      }
     }
 
     if (platform === 'telegram_supplemental' && body.telethon && typeof body.telethon === 'object') {
@@ -4989,36 +6964,40 @@ async function startServer() {
         cfg.lastReport =
           'ساختار کلیدها و StringSession در حالت کاربری Telethon معتبر است؛ اجرای نشست زنده توسط سرویس Python انجام می شود.';
       }
-    } else if (isPlaceholderBotToken(envCfg.token)) {
-      errorMessage = 'توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.';
-      cfg.connectionStatus = 'error';
-      cfg.lastErrorAt = checkedAt;
-      cfg.lastErrorMessage = errorMessage;
-      cfg.lastReport = errorMessage;
     } else {
-      try {
-        const info =
-          platform === 'telegram'
-            ? await verifyTelegramBotApi(envCfg.token, telegramProxyAccessor)
-            : await verifyRubikaBotApi(envCfg.token);
-        apiReachable = true;
-        webhookUrl = info.webhookUrl;
-        cfg.lastSuccessfulApiAt = checkedAt;
-        cfg.lastErrorMessage = '';
-        if (info.username) cfg.botUsername = info.username;
-        cfg.lastReport = `بررسی مستقیم API موفق بود (${cfg.botUsername || platform}).`;
-        if (cfg.enabled || envCfg.envEnabled) {
-          botPollingManager.syncPlatform(platform);
-        }
-      } catch (err) {
-        errorMessage = sanitizeBotTokenError(
-          err instanceof Error ? err.message : String(err),
-          envCfg.token,
-        );
+      const tokenInfo = resolveExpressBotToken(cfg, encryptionSecret);
+      const effectiveToken = tokenInfo.token;
+      if (!effectiveToken || isPlaceholderBotToken(effectiveToken)) {
+        errorMessage = 'توکن ربات در پنل مدیریت یا فایل env تنظیم نشده است.';
         cfg.connectionStatus = 'error';
         cfg.lastErrorAt = checkedAt;
         cfg.lastErrorMessage = errorMessage;
         cfg.lastReport = errorMessage;
+      } else {
+        try {
+          const info =
+            platform === 'telegram'
+              ? await verifyTelegramBotApi(effectiveToken, telegramProxyAccessor)
+              : await verifyRubikaBotApi(effectiveToken);
+          apiReachable = true;
+          webhookUrl = info.webhookUrl;
+          cfg.lastSuccessfulApiAt = checkedAt;
+          cfg.lastErrorMessage = '';
+          if (info.username) cfg.botUsername = info.username;
+          cfg.lastReport = `بررسی مستقیم API موفق بود (${cfg.botUsername || platform}).`;
+          if (cfg.enabled || envCfg.envEnabled) {
+            botPollingManager.syncPlatform(platform);
+          }
+        } catch (err) {
+          errorMessage = sanitizeBotTokenError(
+            err instanceof Error ? err.message : String(err),
+            effectiveToken,
+          );
+          cfg.connectionStatus = 'error';
+          cfg.lastErrorAt = checkedAt;
+          cfg.lastErrorMessage = errorMessage;
+          cfg.lastReport = errorMessage;
+        }
       }
     }
 
@@ -5092,12 +7071,18 @@ async function startServer() {
       document_type: prop.documentType,
       habitable: prop.habitable,
       car_accessible_alley: prop.carAccessibleAlley,
+      has_villa: prop.hasVilla,
+      fruit_garden: prop.fruitGarden,
+      plantable_land: prop.plantableLand,
+      water_channels_count: prop.waterChannelsCount,
       utilities: prop.utilities,
       equipment: prop.equipment,
       features: prop.features ?? prop.equipment ?? [],
       description: prop.description || '',
       has_elevator: prop.hasElevator,
       has_parking: prop.hasParking,
+      video_url: prop.videoUrl || '',
+      video_title: prop.videoTitle || '',
       pricing: {
         price: prop.price,
         price_per_meter: prop.pricePerMeter,
@@ -5116,7 +7101,7 @@ async function startServer() {
     }
     const platform: BotPlatform = rawPlatform;
     const cfg = store.botRuntime[platform];
-    const body = req.body || {};
+    const body = (req.body || {}) as Record<string, unknown>;
     const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
     const prop = store.catalogContext.find((p) => p.id === propertyId || p.code === propertyId);
     if (!prop) {
@@ -5131,12 +7116,22 @@ async function startServer() {
       templateId: body.template_id ? String(body.template_id) : undefined,
       templateKey: body.template_key ? String(body.template_key) : undefined,
     });
+    const rawMediaIds = body.media_ids ?? body.mediaIds;
+    const explicitMediaIds = Array.isArray(rawMediaIds)
+      ? rawMediaIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : undefined;
     try {
       const rendered = renderAdWithTemplate({
         template: tmpl,
         propertyData: payload,
         contactCtx: getExpressAdContactContext(),
         includePrice: cfg.includePriceInCaption,
+      });
+      const mediaSel = selectExpressMediaForAd({
+        propertyEntry: prop,
+        archiveMedia: store.media,
+        template: tmpl,
+        explicitMediaIds,
       });
       return res.json({
         platform,
@@ -5147,6 +7142,15 @@ async function startServer() {
         template_name: rendered.templateName,
         used_fields: rendered.usedFields,
         skipped_fields: rendered.skippedFields,
+        media_items: mediaSel.mediaItems.map(serializePreviewMediaItem),
+        available_media: mediaSel.availableMedia.map(serializePreviewMediaItem),
+        media_policy: {
+          include_media: mediaSel.mediaPolicy.includeMedia,
+          max_images: mediaSel.mediaPolicy.maxImages,
+          include_video: mediaSel.mediaPolicy.includeVideo,
+          media_order: mediaSel.mediaPolicy.mediaOrder,
+        },
+        media_count: mediaSel.mediaItems.length,
       });
     } catch (err) {
       return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
@@ -5154,7 +7158,9 @@ async function startServer() {
   });
 
   app.post('/api/v1/admin/bots/:platform/publish/', async (req: Request, res: Response) => {
-    const auth = authorizeExpressAdmin(req, res, ['bots', 'properties']);
+    const auth = authorizeExpressAdmin(req, res, ['bots', 'properties'], {
+      adminAction: 'publish_bot',
+    });
     if (!auth) return;
     const rawPlatform = String(req.params.platform || '').trim();
     if (!isSupportedBotPlatform(rawPlatform)) {
@@ -5162,7 +7168,7 @@ async function startServer() {
     }
     const platform: BotPlatform = rawPlatform;
     const cfg = store.botRuntime[platform];
-    const body = req.body || {};
+    const body = (req.body || {}) as Record<string, unknown>;
     const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
     const prop = store.catalogContext.find((p) => p.id === propertyId || p.code === propertyId);
     const destOverride = typeof body.destination === 'string' ? body.destination.trim() : '';
@@ -5174,16 +7180,17 @@ async function startServer() {
         : '';
 
     store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
+    const propPayload = catalogEntryToAdPayload(prop);
+    const tmpl = resolveAdTemplate(store.adTemplates, {
+      categorySlug: String(prop?.category || 'apartment'),
+      dealType: String(prop?.dealType || 'sale'),
+      propertyData: propPayload,
+      templateId: body.template_id ? String(body.template_id) : undefined,
+      templateKey: body.template_key ? String(body.template_key) : undefined,
+    });
+
     let finalCaption = captionOverride;
     if (!finalCaption) {
-      const propPayload = catalogEntryToAdPayload(prop);
-      const tmpl = resolveAdTemplate(store.adTemplates, {
-        categorySlug: String(prop?.category || 'apartment'),
-        dealType: String(prop?.dealType || 'sale'),
-        propertyData: propPayload,
-        templateId: body.template_id ? String(body.template_id) : undefined,
-        templateKey: body.template_key ? String(body.template_key) : undefined,
-      });
       const rendered = renderAdWithTemplate({
         template: tmpl,
         propertyData: propPayload,
@@ -5191,6 +7198,36 @@ async function startServer() {
         includePrice: cfg.includePriceInCaption,
       });
       finalCaption = rendered.renderedText;
+    }
+
+    const rawMediaIds = body.media_ids ?? body.mediaIds;
+    const explicitMediaIds = Array.isArray(rawMediaIds)
+      ? rawMediaIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : undefined;
+
+    let mediaFiles: DispatchMediaAttachment[] = [];
+    if (prop) {
+      try {
+        const mediaSel = selectExpressMediaForAd({
+          propertyEntry: prop,
+          archiveMedia: store.media,
+          template: tmpl,
+          explicitMediaIds,
+        });
+        for (const item of mediaSel.mediaItems) {
+          if (item.url.startsWith('/uploads/')) {
+            const diskPath = path.join(UPLOADS_DIR, path.basename(item.url));
+            if (fs.existsSync(diskPath)) {
+              mediaFiles.push({
+                filePath: diskPath,
+                mediaType: item.mediaType,
+              });
+            }
+          }
+        }
+      } catch (err) {
+        return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+      }
     }
 
     try {
@@ -5204,6 +7241,7 @@ async function startServer() {
         propertyTitle: prop?.title || 'فایل ملکی',
         actorLabel: auth.account.fullName || auth.account.username,
         proxyAccessor: telegramProxyAccessor,
+        mediaFiles,
       });
       saveStore();
       const job = dispatched.job;
@@ -5212,7 +7250,7 @@ async function startServer() {
           detail: dispatched.ok ? 'ارسال انجام شد.' : dispatched.detail,
         });
       }
-      return res.status(dispatched.ok ? 200 : 200).json({
+      return res.status(200).json({
         id: job.id,
         property_id: job.propertyId,
         property_code_snapshot: job.propertyCode,
@@ -5243,6 +7281,7 @@ async function startServer() {
 
     const filtered = store.adTemplates
       .filter((t) => {
+        if (t.isDeleted) return false;
         if (cat && t.categorySlug.toLowerCase() !== cat) return false;
         if (deal && t.dealType.toLowerCase() !== deal) return false;
         if (activeOnly && !t.isActive) return false;
@@ -5293,6 +7332,10 @@ async function startServer() {
         includeContactInfo: normalized.includeContactInfo ?? true,
         includeSocialLinks: normalized.includeSocialLinks ?? true,
         includeSiteUrl: normalized.includeSiteUrl ?? true,
+        includeMedia: normalized.includeMedia ?? true,
+        maxImages: normalized.maxImages ?? 5,
+        includeVideo: normalized.includeVideo ?? false,
+        mediaOrder: normalized.mediaOrder ?? 'primary_first',
         fieldsConfig: normalized.fieldsConfig ?? [],
         sortOrder: normalized.sortOrder ?? 150,
         createdByLabel: actorLabel,
@@ -5387,12 +7430,23 @@ async function startServer() {
       }
     }
 
+    const rawMediaIds = body.media_ids ?? body.mediaIds;
+    const explicitMediaIds = Array.isArray(rawMediaIds)
+      ? rawMediaIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : undefined;
+
     try {
       const rendered = renderAdWithTemplate({
         template: effectiveTemplate,
         propertyData: propPayload,
         contactCtx: getExpressAdContactContext(),
         includePrice: body.include_price !== false && body.includePrice !== false,
+      });
+      const mediaSel = selectExpressMediaForAd({
+        propertyEntry: matchedProp ?? null,
+        archiveMedia: store.media,
+        template: effectiveTemplate,
+        explicitMediaIds,
       });
       return res.json({
         rendered_text: rendered.renderedText,
@@ -5404,16 +7458,73 @@ async function startServer() {
         skipped_fields: rendered.skippedFields,
         property_code: String(propPayload.code ?? ''),
         property_title: String(propPayload.title ?? ''),
+        media_items: mediaSel.mediaItems.map(serializePreviewMediaItem),
+        available_media: mediaSel.availableMedia.map(serializePreviewMediaItem),
+        media_policy: {
+          include_media: mediaSel.mediaPolicy.includeMedia,
+          max_images: mediaSel.mediaPolicy.maxImages,
+          include_video: mediaSel.mediaPolicy.includeVideo,
+          media_order: mediaSel.mediaPolicy.mediaOrder,
+        },
+        media_count: mediaSel.mediaItems.length,
       });
     } catch (err) {
       return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
     }
   });
 
+  app.post('/api/v1/admin/ad-templates/polish-with-ai/', async (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, ['ad_templates', 'bots', 'properties']);
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawText = String(body.rendered_text ?? body.renderedText ?? '').trim();
+    const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
+    const propertyCode = String(body.property_code ?? body.propertyCode ?? '').trim();
+
+    if (!rawText) {
+      return res.status(400).json({ detail: 'متن آگهی برای بهینه سازی الزامی است.' });
+    }
+
+    const matchedProp = propertyId
+      ? store.catalogContext.find((p) => p.id === propertyId || p.code === propertyId)
+      : propertyCode
+        ? store.catalogContext.find((p) => p.code === propertyCode)
+        : undefined;
+    const matchedConf = matchedProp?.id ? store.propertyConfidentials[matchedProp.id] : undefined;
+    const confidentialValues = matchedConf
+      ? {
+          owner_name: matchedConf.ownerName,
+          owner_phone: matchedConf.ownerPhone,
+          exact_address: matchedConf.exactAddress,
+        }
+      : null;
+
+    try {
+      assertNoConfidentialLeak(rawText, confidentialValues);
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+
+    const actorLabel = auth.account.fullName || auth.account.username;
+    const result = await runAdPolishWithAi({
+      rawText,
+      actorLabel,
+      propertyCode: matchedProp?.code || propertyCode,
+    });
+
+    try {
+      assertNoConfidentialLeak(result.polished_text, confidentialValues);
+    } catch (err) {
+      return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
+    }
+
+    return res.json(result);
+  });
+
   app.get('/api/v1/admin/ad-templates/:id/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'ad_templates')) return;
     store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
-    const tmpl = store.adTemplates.find((t) => t.id === req.params.id || t.key === req.params.id);
+    const tmpl = store.adTemplates.find((t) => !t.isDeleted && (t.id === req.params.id || t.key === req.params.id));
     if (!tmpl) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
     return res.json(serializeAdTemplate(tmpl));
   });
@@ -5422,7 +7533,7 @@ async function startServer() {
     const auth = authorizeExpressAdmin(req, res, 'ad_templates');
     if (!auth) return;
     store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
-    const tmpl = store.adTemplates.find((t) => t.id === req.params.id || t.key === req.params.id);
+    const tmpl = store.adTemplates.find((t) => !t.isDeleted && (t.id === req.params.id || t.key === req.params.id));
     if (!tmpl) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
     const actorLabel = auth.account.fullName || auth.account.username;
     const before = serializeAdTemplate(tmpl);
@@ -5458,6 +7569,10 @@ async function startServer() {
       if (patch.includeContactInfo !== undefined) tmpl.includeContactInfo = patch.includeContactInfo;
       if (patch.includeSocialLinks !== undefined) tmpl.includeSocialLinks = patch.includeSocialLinks;
       if (patch.includeSiteUrl !== undefined) tmpl.includeSiteUrl = patch.includeSiteUrl;
+      if (patch.includeMedia !== undefined) tmpl.includeMedia = patch.includeMedia;
+      if (patch.maxImages !== undefined) tmpl.maxImages = patch.maxImages;
+      if (patch.includeVideo !== undefined) tmpl.includeVideo = patch.includeVideo;
+      if (patch.mediaOrder !== undefined) tmpl.mediaOrder = patch.mediaOrder;
       if (patch.sortOrder !== undefined) tmpl.sortOrder = patch.sortOrder;
       if (patch.fieldsConfig !== undefined) tmpl.fieldsConfig = patch.fieldsConfig;
 
@@ -5492,7 +7607,7 @@ async function startServer() {
     const auth = authorizeExpressAdmin(req, res, 'ad_templates');
     if (!auth) return;
     store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
-    const idx = store.adTemplates.findIndex((t) => t.id === req.params.id || t.key === req.params.id);
+    const idx = store.adTemplates.findIndex((t) => !t.isDeleted && (t.id === req.params.id || t.key === req.params.id));
     if (idx === -1) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
     const tmpl = store.adTemplates[idx];
     if (tmpl.isSystemCore) {
@@ -5525,7 +7640,7 @@ async function startServer() {
     const auth = authorizeExpressAdmin(req, res, 'ad_templates');
     if (!auth) return;
     store.adTemplates = ensureDefaultAdTemplates(store.adTemplates, nowIso());
-    const tmpl = store.adTemplates.find((t) => t.id === req.params.id || t.key === req.params.id);
+    const tmpl = store.adTemplates.find((t) => !t.isDeleted && (t.id === req.params.id || t.key === req.params.id));
     if (!tmpl) return res.status(404).json({ detail: 'قالب آگهی یافت نشد.' });
     const actorLabel = auth.account.fullName || auth.account.username;
     for (const other of store.adTemplates) {
@@ -5776,7 +7891,7 @@ async function startServer() {
   });
 
   app.post('/api/v1/messages/:messageId/view/', (req: Request, res: Response) => {
-    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    const msg = store.announcements.find((m) => !m.isDeleted && m.id === req.params.messageId);
     if (!msg) {
       return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
     }
@@ -5810,7 +7925,7 @@ async function startServer() {
   });
 
   app.post('/api/v1/messages/:messageId/dismiss/', (req: Request, res: Response) => {
-    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    const msg = store.announcements.find((m) => !m.isDeleted && m.id === req.params.messageId);
     if (!msg) {
       return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
     }
@@ -5870,7 +7985,8 @@ async function startServer() {
     const statusFilter = String(req.query.publish_status || '').trim();
 
     const nowMs = Date.now();
-    let rows = [...store.announcements]
+    let rows = store.announcements
+      .filter((m) => !m.isDeleted)
       .sort((a, b) => {
         if (b.priority !== a.priority) return b.priority - a.priority;
         return b.createdAt.localeCompare(a.createdAt);
@@ -5948,7 +8064,7 @@ async function startServer() {
 
   app.get('/api/v1/admin/messages/:messageId/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'messages')) return;
-    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    const msg = store.announcements.find((m) => !m.isDeleted && m.id === req.params.messageId);
     if (!msg) {
       return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
     }
@@ -5957,7 +8073,7 @@ async function startServer() {
 
   const updateAdminMessageHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'messages')) return;
-    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    const msg = store.announcements.find((m) => !m.isDeleted && m.id === req.params.messageId);
     if (!msg) {
       return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
     }
@@ -5983,7 +8099,7 @@ async function startServer() {
 
   app.delete('/api/v1/admin/messages/:messageId/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'messages')) return;
-    const idx = store.announcements.findIndex((m) => m.id === req.params.messageId);
+    const idx = store.announcements.findIndex((m) => !m.isDeleted && m.id === req.params.messageId);
     if (idx === -1) {
       return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
     }
@@ -5996,7 +8112,7 @@ async function startServer() {
 
   app.post('/api/v1/admin/messages/:messageId/republish/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'messages')) return;
-    const msg = store.announcements.find((m) => m.id === req.params.messageId);
+    const msg = store.announcements.find((m) => !m.isDeleted && m.id === req.params.messageId);
     if (!msg) {
       return res.status(404).json({ detail: 'پیام مورد نظر یافت نشد.' });
     }
@@ -6154,9 +8270,9 @@ async function startServer() {
     if (!authorizeExpressAdmin(req, res, ['coding', 'properties'], { crudAction: 'view' })) return;
     store.prefixConfigs = ensureDefaultPrefixConfigs(store.prefixConfigs, nowIso());
     return res.json(
-      store.prefixConfigs.map((cfg) =>
-        serializeExpressPrefixConfig(cfg, store.catalogContext, store.codeHistory),
-      ),
+      store.prefixConfigs
+        .filter((cfg) => !cfg.isDeleted)
+        .map((cfg) => serializeExpressPrefixConfig(cfg, store.catalogContext, store.codeHistory)),
     );
   });
 
@@ -6195,10 +8311,10 @@ async function startServer() {
     if (!Number.isFinite(nextSequence) || nextSequence < 1) {
       return res.status(400).json({ detail: 'شماره شروع باید حداقل ۱ باشد.' });
     }
-    if (store.prefixConfigs.some((c) => c.prefix.toUpperCase() === cleanPrefix)) {
+    if (store.prefixConfigs.some((c) => !c.isDeleted && c.prefix.toUpperCase() === cleanPrefix)) {
       return res.status(400).json({ detail: 'این پیشوند قبلا ثبت شده است.' });
     }
-    if (store.prefixConfigs.some((c) => c.category.toLowerCase() === cleanSlug)) {
+    if (store.prefixConfigs.some((c) => !c.isDeleted && c.category.toLowerCase() === cleanSlug)) {
       return res.status(400).json({ detail: 'برای این شناسه دسته قبلا کدگذاری ثبت شده است.' });
     }
 
@@ -6648,6 +8764,165 @@ async function startServer() {
       );
     }
     return res.json(list.slice(0, 200));
+  });
+
+  // --- Data Purge & Recycle Bin Management (Dedicated RBAC + Audit Log) ---
+  app.get('/api/v1/admin/data-purge/summary/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'view' })) return;
+    return res.json(getDataPurgeSummary(store as unknown as DataPurgeExpressStore));
+  });
+
+  app.get('/api/v1/admin/data-purge/candidates/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'view' })) return;
+    const entityType = typeof req.query.entity_type === 'string' ? req.query.entity_type : typeof req.query.entityType === 'string' ? req.query.entityType : '';
+    const search = typeof req.query.search === 'string' ? req.query.search : typeof req.query.q === 'string' ? req.query.q : '';
+    const results = listDataPurgeCandidates(store as unknown as DataPurgeExpressStore, { entityType, search });
+    return res.json({ count: results.length, results });
+  });
+
+  app.get('/api/v1/admin/data-purge/recycle-bin/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'view' })) return;
+    const entityType = typeof req.query.entity_type === 'string' ? req.query.entity_type : typeof req.query.entityType === 'string' ? req.query.entityType : '';
+    const search = typeof req.query.search === 'string' ? req.query.search : typeof req.query.q === 'string' ? req.query.q : '';
+    const deletedBy = typeof req.query.deleted_by === 'string' ? req.query.deleted_by : typeof req.query.deletedBy === 'string' ? req.query.deletedBy : '';
+    const results = listDataPurgeRecycleBin(store as unknown as DataPurgeExpressStore, {
+      entityType,
+      search,
+      deletedBy,
+    });
+    return res.json({ count: results.length, results });
+  });
+
+  app.post('/api/v1/admin/data-purge/soft-delete/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'delete' });
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const targets = normalizePurgeTargetRefs(body.items ?? body.targets);
+    if (targets.length === 0) {
+      return res.status(400).json({ detail: 'حداقل یک مورد معتبر برای انتقال به سطل بازیافت انتخاب کنید.' });
+    }
+    const reason = String(body.reason ?? '').trim();
+    const out = softDeleteDataPurgeEntities(
+      store as unknown as DataPurgeExpressStore,
+      { id: auth.account.id, username: auth.account.username, fullName: auth.account.fullName },
+      targets,
+      reason,
+    );
+    saveStore();
+    return res.json(out);
+  });
+
+  app.post('/api/v1/admin/data-purge/restore/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'edit' });
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const targets = normalizePurgeTargetRefs(body.items ?? body.targets);
+    if (targets.length === 0) {
+      return res.status(400).json({ detail: 'حداقل یک مورد معتبر برای بازگرداندن انتخاب کنید.' });
+    }
+    const out = restoreDataPurgeEntities(
+      store as unknown as DataPurgeExpressStore,
+      { id: auth.account.id, username: auth.account.username, fullName: auth.account.fullName },
+      targets,
+    );
+    saveStore();
+    if (out.restored.length === 0 && out.errors.length > 0) {
+      const hasConflict = out.errors.some((e) => e.code === 'UNIQUE_CONFLICT');
+      return res.status(hasConflict ? 409 : 400).json({
+        detail: out.errors[0].detail,
+        ...out,
+      });
+    }
+    return res.json(out);
+  });
+
+  app.post('/api/v1/admin/data-purge/dependencies/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'view' })) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const targets = normalizePurgeTargetRefs(
+      body.items ?? body.targets ?? (body.entityType || body.entity_type ? [body] : []),
+    );
+    if (targets.length === 0) {
+      return res.status(400).json({ detail: 'شناسه و نوع رکورد برای تحلیل وابستگی الزامی است.' });
+    }
+    const results = targets
+      .map((t) =>
+        analyzeDataPurgeDependencies(
+          store as unknown as DataPurgeExpressStore,
+          t.entityType,
+          t.entityId,
+        ),
+      )
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    return res.json({ results });
+  });
+
+  app.post('/api/v1/admin/data-purge/permanent-delete/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'data_purge', {
+      crudAction: 'delete',
+      adminAction: 'permanent_purge_data',
+    });
+    if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const targets = normalizePurgeTargetRefs(body.items ?? body.targets);
+    if (targets.length === 0) {
+      return res.status(400).json({ detail: 'حداقل یک مورد معتبر برای حذف دائمی انتخاب کنید.' });
+    }
+    const out = permanentlyDeleteDataPurgeEntities(
+      store as unknown as DataPurgeExpressStore,
+      { id: auth.account.id, username: auth.account.username, fullName: auth.account.fullName },
+      targets,
+      {
+        secondaryConfirmed: Boolean(body.secondaryConfirmed ?? body.secondary_confirmed),
+        confirmationPhrase: String(body.confirmationPhrase ?? body.confirmation_phrase ?? ''),
+        reason: String(body.reason ?? ''),
+        deletePhysicalFile: removeLocalFileIfOwned,
+      },
+    );
+    saveStore();
+    return res.status(out.statusCode).json(out);
+  });
+
+  app.get('/api/v1/admin/data-purge/audit-logs/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'data_purge', { crudAction: 'view' })) return;
+    const entityType = String(req.query.entity_type ?? req.query.entityType ?? '').trim();
+    const actionType = String(req.query.action_type ?? req.query.actionType ?? '').trim();
+    const actor = String(req.query.actor ?? '').trim().toLowerCase();
+    let logs = [...store.dataPurgeAuditLogs];
+    if (entityType && entityType !== 'all') {
+      logs = logs.filter((l) => l.entityType === entityType);
+    }
+    if (actionType && actionType !== 'all') {
+      logs = logs.filter((l) => l.actionType === actionType);
+    }
+    if (actor) {
+      logs = logs.filter(
+        (l) =>
+          l.actorUsername.toLowerCase().includes(actor) ||
+          l.actorLabel.toLowerCase().includes(actor),
+      );
+    }
+    return res.json({ count: logs.length, results: logs.slice(0, 200) });
+  });
+
+  registerSmsIrAndCustomerAuthRoutes({
+    app,
+    getState: () => store.smsIrState,
+    getJwtSecret: getExpressJwtSecret,
+    saveStore,
+    authorizeAdmin: (req, res, requiredPermission) => authorizeExpressAdmin(req, res, requiredPermission),
+    pushLoginEvent: (entry) => {
+      store.userLoginEvents.unshift(entry);
+      if (store.userLoginEvents.length > 500) store.userLoginEvents.length = 500;
+    },
+    maskIp: maskIpServer,
+  });
+
+  registerSiteContentRoutes({
+    app,
+    getState: () => store.siteContent,
+    saveStore,
+    authorizeAdmin: (req, res, requiredPermission) => authorizeExpressAdmin(req, res, requiredPermission),
   });
 
   // --- Frontend Serving: Vite Middleware in Dev, Static Dist in Production ---

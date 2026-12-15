@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { StatusIndicator } from '../../components/property/StatusIndicator';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
@@ -140,11 +141,12 @@ export function AdminReportsPage() {
       {!loading && !error && overview && (
         <div className="space-y-6">
           {/* Jalali Date Filter + Presets */}
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-bold text-[#0B1F3A] dark:text-white">
-                فیلتر بازه زمانی گزارش بر اساس تقویم شمسی
-              </p>
+          <AdminSection
+            title="فیلتر بازه زمانی گزارش بر اساس تقویم شمسی"
+            icon={<BarChart3 className="h-4 w-4" />}
+            variant="slate"
+            persistKey="reports_date_filter"
+            headerActions={
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -152,7 +154,7 @@ export function AdminReportsPage() {
                   className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium ${
                     !dateFrom && !dateTo
                       ? 'bg-[#0B1F3A] text-white dark:bg-[#C59B27] dark:text-[#060F1D]'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300'
+                      : 'bg-white text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300'
                   }`}
                 >
                   همه زمان ها
@@ -160,27 +162,27 @@ export function AdminReportsPage() {
                 <button
                   type="button"
                   onClick={() => applyQuickPreset(7)}
-                  className="cursor-pointer rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300"
+                  className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300"
                 >
                   ۷ روز اخیر
                 </button>
                 <button
                   type="button"
                   onClick={() => applyQuickPreset(30)}
-                  className="cursor-pointer rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300"
+                  className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300"
                 >
                   ۳۰ روز اخیر
                 </button>
                 <button
                   type="button"
                   onClick={() => applyQuickPreset(90)}
-                  className="cursor-pointer rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300"
+                  className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:bg-[#060F1D] dark:text-slate-300"
                 >
                   ۹۰ روز اخیر
                 </button>
               </div>
-            </div>
-
+            }
+          >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <JalaliDatePicker
                 label="از تاریخ (شمسی)"
@@ -205,11 +207,17 @@ export function AdminReportsPage() {
                 </Button>
               </div>
             </div>
-          </div>
+          </AdminSection>
 
           {/* Real KPI Summary Cards */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
+          <AdminSection
+            title="خلاصه شاخص های آماری"
+            icon={<Building2 className="h-4 w-4" />}
+            variant="gold"
+            persistKey="reports_kpis"
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5 dark:border-slate-800 dark:bg-[#060F1D]">
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>کل املاک ثبت شده</span>
                 <Building2 className="h-4 w-4 text-[#C59B27]" />
@@ -271,23 +279,24 @@ export function AdminReportsPage() {
                 {formatNumberFa(overview.totalViews)}
               </p>
             </div>
-          </div>
+            </div>
+          </AdminSection>
 
           {/* Distributions & Jalali Trend Chart */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2">
-                <BarChart3 className="h-4 w-4 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  روند ثبت و بازدید ماهانه (تقویم شمسی)
-                </h2>
-              </div>
+            <AdminSection
+              title="روند ثبت و بازدید ماهانه (تقویم شمسی)"
+              icon={<BarChart3 className="h-4 w-4" />}
+              variant="sky"
+              persistKey="reports_monthly_trend"
+              className="lg:col-span-6"
+            >
               {monthlySeries.length === 0 ? (
-                <p className="mt-6 text-xs text-slate-500">
+                <p className="text-xs text-slate-500">
                   در بازه انتخاب شده داده ای برای رسم نمودار ثبت نشده است.
                 </p>
               ) : (
-                <div className="mt-6 flex h-52 items-end gap-3 overflow-x-auto pt-4">
+                <div className="flex h-52 items-end gap-3 overflow-x-auto pt-4">
                   {monthlySeries.map((point) => {
                     const heightPct = Math.max(12, Math.round((point.views / maxMonthlyVal) * 100));
                     return (
@@ -312,14 +321,16 @@ export function AdminReportsPage() {
                   })}
                 </div>
               )}
-            </div>
+            </AdminSection>
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:col-span-6">
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  توزیع بر اساس نوع ملک
-                </h2>
-                <div className="mt-4 space-y-3">
+              <AdminSection
+                title="توزیع بر اساس نوع ملک"
+                icon={<Building2 className="h-4 w-4" />}
+                variant="jade"
+                persistKey="reports_category_dist"
+              >
+                <div className="space-y-3">
                   {overview.categoryDistribution.map((cat) => (
                     <div key={cat.label}>
                       <div className="mb-1 flex items-center justify-between text-xs">
@@ -339,16 +350,15 @@ export function AdminReportsPage() {
                     </div>
                   ))}
                 </div>
-              </div>
+              </AdminSection>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-                <div className="flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 text-[#C59B27]" />
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    توزیع نوع معامله
-                  </h2>
-                </div>
-                <div className="mt-4 space-y-3">
+              <AdminSection
+                title="توزیع نوع معامله"
+                icon={<TrendingUp className="h-4 w-4" />}
+                variant="cream"
+                persistKey="reports_deal_dist"
+              >
+                <div className="space-y-3">
                   {(overview.dealDistribution ?? []).map((deal) => (
                     <div key={deal.dealType}>
                       <div className="mb-1 flex items-center justify-between text-xs">
@@ -368,16 +378,18 @@ export function AdminReportsPage() {
                     </div>
                   ))}
                 </div>
-              </div>
+              </AdminSection>
             </div>
           </div>
 
           {/* Most Visited Ranking */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              پربازدیدترین املاک در بازه انتخاب شده
-            </h2>
-            <div className="mt-4 space-y-3">
+          <AdminSection
+            title="پربازدیدترین املاک در بازه انتخاب شده"
+            icon={<Eye className="h-4 w-4" />}
+            variant="gold"
+            persistKey="reports_top_visited"
+          >
+            <div className="space-y-3">
               {topVisited.length === 0 ? (
                 <p className="text-xs text-slate-500">ملکی در این بازه زمانی یافت نشد.</p>
               ) : (
@@ -405,15 +417,16 @@ export function AdminReportsPage() {
                 })
               )}
             </div>
-          </div>
+          </AdminSection>
 
           {/* Detailed Per-Property Visit Table */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                گزارش جزئی بازدید به تفکیک هر ملک
-              </h2>
-            </div>
+          <AdminSection
+            title="گزارش جزئی بازدید به تفکیک هر ملک"
+            icon={<BarChart3 className="h-4 w-4" />}
+            variant="default"
+            persistKey="reports_detail_table"
+            bodyClassName="p-0"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -459,7 +472,7 @@ export function AdminReportsPage() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </AdminSection>
         </div>
       )}
     </AdminLayout>

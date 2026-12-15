@@ -10,6 +10,8 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import re
+from html import escape as xml_escape
 from urllib.parse import urlparse
 
 from apps.accounts.authentication import AdminJWTAuthentication
@@ -23,6 +25,7 @@ from config.central_config import load_central_config
 from .commission import compute_commission_breakdown
 from .models import CommissionConfig, SeoSettings, SiteSettings
 from .seo_service import analyze_seo_payload, bulk_update_media_alts, suggest_property_seo
+from .serializers import PublicSiteContactSerializer
 
 
 def _validate_optional_social_url(value: str) -> str:
@@ -35,6 +38,67 @@ def _validate_optional_social_url(value: str) -> str:
     return cleaned
 
 
+_PLACEHOLDER_HOSTS = {"example.com", "www.example.com", "example.org", "kashaneh-placeholder.example"}
+
+
+def validate_and_normalize_public_site_url(value: str) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return ""
+    if re.search(r"[\s<>\"'`]", cleaned):
+        raise serializers.ValidationError("آدرس اصلی سایت نباید شامل فاصله یا کاراکترهای غیرمجاز باشد.")
+    lower = cleaned.lower()
+    if lower.startswith(("javascript:", "data:", "vbscript:")):
+        raise serializers.ValidationError("پروتکل آدرس اصلی سایت مجاز نیست.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise serializers.ValidationError("آدرس اصلی سایت باید با http:// یا https:// و دامنه معتبر وارد شود.")
+    if parsed.query or parsed.fragment:
+        raise serializers.ValidationError("آدرس اصلی سایت نباید شامل پارامترهای جستجو (? یا #) باشد.")
+    host = (parsed.hostname or "").lower()
+    if not host or host in _PLACEHOLDER_HOSTS or ("." not in host and host != "localhost"):
+        raise serializers.ValidationError("دامنه آدرس اصلی سایت معتبر نیست.")
+    path_clean = parsed.path.rstrip("/")
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path_clean}"
+
+
+def _validate_optional_asset_url(value: str) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return ""
+    lower = cleaned.lower()
+    if lower.startswith(("javascript:", "data:", "vbscript:")):
+        raise serializers.ValidationError("نشانی فایل باید لینک معتبر http/https یا مسیر داخلی سرور باشد.")
+    if not (lower.startswith("/") or lower.startswith("http://") or lower.startswith("https://")):
+        raise serializers.ValidationError("نشانی فایل معتبر نیست.")
+    return cleaned
+
+
+def resolve_central_public_site_url(
+    site_obj: SiteSettings | None = None,
+    fallback_request: Any = None,
+) -> str:
+    obj = site_obj or SiteSettings.objects.filter(singleton_key="default").first()
+    if obj and (obj.public_site_url or "").strip():
+        try:
+            normalized = validate_and_normalize_public_site_url(obj.public_site_url)
+            if normalized:
+                return normalized.rstrip("/")
+        except serializers.ValidationError:
+            pass
+    cfg = load_central_config()
+    if (cfg.public_site_url or "").strip():
+        return str(cfg.public_site_url).strip().rstrip("/")
+    if fallback_request is not None:
+        try:
+            origin = fallback_request.build_absolute_uri("/").rstrip("/")
+            if origin:
+                return origin
+        except Exception:
+            pass
+    return "https://kashaneh.ir"
+
+
 class SiteSettingsAdminSerializer(serializers.ModelSerializer):
     class Meta:
         model = SiteSettings
@@ -42,6 +106,8 @@ class SiteSettingsAdminSerializer(serializers.ModelSerializer):
             "brand_name",
             "tagline",
             "brand_logo_url",
+            "favicon_url",
+            "public_site_url",
             "primary_color",
             "secondary_color",
             "main_phone",
@@ -63,6 +129,15 @@ class SiteSettingsAdminSerializer(serializers.ModelSerializer):
             "maintenance_mode",
             "updated_at",
         )
+
+    def validate_public_site_url(self, value: str) -> str:
+        return validate_and_normalize_public_site_url(value)
+
+    def validate_favicon_url(self, value: str) -> str:
+        return _validate_optional_asset_url(value)
+
+    def validate_brand_logo_url(self, value: str) -> str:
+        return _validate_optional_asset_url(value)
 
     def validate_whatsapp_url(self, value: str) -> str:
         return _validate_optional_social_url(value)
@@ -177,12 +252,74 @@ class PublicCommissionCalculateView(APIView):
         return Response(asdict(res))
 
 
+class PublicSiteSettingsView(APIView):
+    """Public read-only identity, favicon, central public_site_url, and office contact info."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        site_obj, _ = SiteSettings.objects.get_or_create(singleton_key="default")
+        data = dict(PublicSiteContactSerializer(site_obj).data)
+        data["effective_public_site_url"] = resolve_central_public_site_url(site_obj, request)
+        return Response(data)
+
+
+def _sync_robots_with_central_sitemap(raw_robots: str, base_url: str, include_sitemap: bool) -> str:
+    lines = [
+        line.rstrip()
+        for line in (raw_robots or "").splitlines()
+        if not line.strip().lower().startswith("sitemap:")
+    ]
+    base_lines = lines if any(l.strip() for l in lines) else [
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /admin/",
+        "Disallow: /admin/login",
+    ]
+    if include_sitemap and base_url:
+        base_lines.append(f"Sitemap: {base_url.rstrip('/')}/sitemap.xml")
+    return "\n".join(base_lines).strip() + "\n"
+
+
+def _build_central_sitemap_urls(base_url: str) -> list[dict[str, str]]:
+    clean_base = base_url.rstrip("/")
+    static_urls = [
+        {"loc": f"{clean_base}/", "lastmod": ""},
+        {"loc": f"{clean_base}/properties", "lastmod": ""},
+        {"loc": f"{clean_base}/tools", "lastmod": ""},
+        {"loc": f"{clean_base}/about", "lastmod": ""},
+        {"loc": f"{clean_base}/contact", "lastmod": ""},
+    ]
+    active_props = Property.objects.filter(
+        status=Property.Status.ACTIVE,
+        is_deleted=False,
+        no_index=False,
+        city__province__name=DEFAULT_PROVINCE,
+        city__is_active=True,
+    ).values("slug", "code", "updated_at")[:1000]
+
+    prop_urls = [
+        {
+            "loc": f"{clean_base}/properties/{p['slug'] or p['code']}",
+            "lastmod": p["updated_at"].isoformat(),
+        }
+        for p in active_props
+    ]
+    return static_urls + prop_urls
+
+
 class PublicRobotsTxtView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
         seo_obj, _ = SeoSettings.objects.get_or_create(singleton_key="default")
-        content = seo_obj.robots_txt.strip() or "User-agent: *\nAllow: /\nDisallow: /admin/\n"
+        site_obj = SiteSettings.objects.filter(singleton_key="default").first()
+        base_url = resolve_central_public_site_url(site_obj, request)
+        content = _sync_robots_with_central_sitemap(
+            seo_obj.robots_txt,
+            base_url,
+            bool(seo_obj.auto_generate_sitemap),
+        )
         return HttpResponse(content, content_type="text/plain; charset=utf-8")
 
 
@@ -193,25 +330,40 @@ class PublicSitemapDataView(APIView):
 
     def get(self, request):
         seo_obj, _ = SeoSettings.objects.get_or_create(singleton_key="default")
+        site_obj = SiteSettings.objects.filter(singleton_key="default").first()
+        base = resolve_central_public_site_url(site_obj, request)
         if not seo_obj.auto_generate_sitemap:
-            return Response({"enabled": False, "urls": []})
+            return Response({"enabled": False, "base_url": base, "count": 0, "urls": []})
 
-        cfg = load_central_config()
-        base = cfg.public_site_url.rstrip("/")
-        active_props = Property.objects.filter(
-            status=Property.Status.ACTIVE,
-            city__province__name=DEFAULT_PROVINCE,
-            city__is_active=True,
-        ).values("slug", "code", "updated_at")[:1000]
+        urls = _build_central_sitemap_urls(base)
+        return Response({"enabled": True, "base_url": base, "count": len(urls), "urls": urls})
 
-        urls = [
-            {
-                "loc": f"{base}/properties/{p['slug'] or p['code']}",
-                "lastmod": p["updated_at"].isoformat(),
-            }
-            for p in active_props
-        ]
-        return Response({"enabled": True, "count": len(urls), "urls": urls})
+
+class PublicSitemapXmlView(APIView):
+    """Serve live XML sitemap derived directly from SiteSettings.public_site_url and active listings."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        seo_obj, _ = SeoSettings.objects.get_or_create(singleton_key="default")
+        site_obj = SiteSettings.objects.filter(singleton_key="default").first()
+        base = resolve_central_public_site_url(site_obj, request)
+        if not seo_obj.auto_generate_sitemap:
+            xml_empty = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>\n'
+            return HttpResponse(xml_empty, content_type="application/xml; charset=utf-8")
+
+        items = _build_central_sitemap_urls(base)
+        url_nodes = []
+        for entry in items:
+            lastmod_tag = f"<lastmod>{xml_escape(entry['lastmod'])}</lastmod>" if entry.get("lastmod") else ""
+            url_nodes.append(f"<url><loc>{xml_escape(entry['loc'])}</loc>{lastmod_tag}</url>")
+        xml_body = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "\n".join(url_nodes)
+            + "\n</urlset>\n"
+        )
+        return HttpResponse(xml_body, content_type="application/xml; charset=utf-8")
 
 
 class AdminSiteSettingsView(APIView):

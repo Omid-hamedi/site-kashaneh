@@ -119,12 +119,13 @@ export function ResetPasswordPage() {
           />
 
           <Input
-            label="کد بازیابی (نمونه آزمایشی)"
+            label="کد تایید پیامکی"
             dir="ltr"
+            inputMode="numeric"
             value={token}
-            onChange={(e) => setToken(e.target.value)}
+            onChange={(e) => setToken(sanitizePhoneInput(e.target.value))}
             error={errors.token}
-            placeholder="مثال: 4821"
+            placeholder="کد ۵ رقمی پیامک شده"
           />
 
           <div>

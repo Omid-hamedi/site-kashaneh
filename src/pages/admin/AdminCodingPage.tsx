@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Dialog, Switch } from '../../components/ui/Dialog';
@@ -735,16 +736,19 @@ export function AdminCodingPage() {
 
       {/* Tab 1: Registered Coding Rules */}
       {!loading && !error && activeTab === 'rules' && (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-            <div>
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                فهرست کدگذاری های ثبت شده املاک
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                ویرایش ساختار، جداکننده، تعداد ارقام و مدیریت ایمن کدگذاری با حفظ لینک آگهی های فعلی
-              </p>
-            </div>
+        <AdminSection
+          title="فهرست کدگذاری های ثبت شده املاک"
+          description="ویرایش ساختار، جداکننده، تعداد ارقام و مدیریت ایمن کدگذاری با حفظ لینک آگهی های فعلی"
+          icon={<Hash className="h-4 w-4" />}
+          badge={
+            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-200">
+              {formatNumberFa(filteredConfigs.length)} قاعده
+            </span>
+          }
+          persistKey="coding_rules_table"
+          variant="default"
+          bodyClassName="p-0 sm:p-0"
+          headerActions={
             <div className="relative w-full sm:w-72">
               <Search className="pointer-events-none absolute top-2.5 right-3 h-4 w-4 text-slate-400" />
               <input
@@ -755,7 +759,8 @@ export function AdminCodingPage() {
                 className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs focus:border-[#C59B27] focus:outline-none dark:border-slate-700 dark:bg-[#060F1D]"
               />
             </div>
-          </div>
+          }
+        >
 
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
@@ -881,21 +886,23 @@ export function AdminCodingPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </AdminSection>
       )}
 
       {/* Tab 2: Template Management CRUD */}
       {!loading && !error && activeTab === 'templates' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-6 py-4 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div>
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                مدیریت قالب های آماده کدگذاری
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                قالب های آماده را بسازید، ویرایش یا حذف کنید و در بخش «افزودن کدگذاری» با یک کلیک استفاده نمایید.
-              </p>
-            </div>
+        <AdminSection
+          title="مدیریت قالب های آماده کدگذاری"
+          description="قالب های آماده را بسازید، ویرایش یا حذف کنید و در بخش «افزودن کدگذاری» با یک کلیک استفاده نمایید."
+          icon={<Layers className="h-4 w-4" />}
+          badge={
+            <span className="rounded-lg bg-[#C59B27]/15 px-2 py-0.5 text-[11px] font-bold text-[#9B7716] tabular-nums dark:text-[#E2C265]">
+              {formatNumberFa(filteredTemplates.length)} قالب
+            </span>
+          }
+          persistKey="coding_templates_grid"
+          variant="gold"
+          headerActions={
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative w-full sm:w-64">
                 <Search className="pointer-events-none absolute top-2.5 right-3 h-4 w-4 text-slate-400" />
@@ -912,7 +919,8 @@ export function AdminCodingPage() {
                 افزودن قالب
               </Button>
             </div>
-          </div>
+          }
+        >
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {filteredTemplates.map((tmpl) => (
@@ -1005,21 +1013,19 @@ export function AdminCodingPage() {
               </div>
             ))}
           </div>
-        </div>
+        </AdminSection>
       )}
 
       {/* Tab 3: Issued Code History */}
       {!loading && !error && activeTab === 'history' && (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-            <div>
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                جستجو و تاریخچه کدهای صادرشده
-              </h2>
-              <p className="text-xs text-slate-500">
-                {formatNumberFa(filteredHistory.length)} رکورد کدگذاری ثبت شده (حفظ دائم تاریخچه)
-              </p>
-            </div>
+        <AdminSection
+          title="جستجو و تاریخچه کدهای صادرشده"
+          description={`${formatNumberFa(filteredHistory.length)} رکورد کدگذاری ثبت شده (حفظ دائم تاریخچه)`}
+          icon={<Eye className="h-4 w-4" />}
+          persistKey="coding_history_table"
+          variant="slate"
+          bodyClassName="p-0 sm:p-0"
+          headerActions={
             <div className="relative w-full sm:w-72">
               <Search className="pointer-events-none absolute top-2.5 right-3 h-4 w-4 text-slate-400" />
               <input
@@ -1030,7 +1036,8 @@ export function AdminCodingPage() {
                 className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs focus:border-[#C59B27] focus:outline-none dark:border-slate-700 dark:bg-[#060F1D]"
               />
             </div>
-          </div>
+          }
+        >
 
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
@@ -1064,7 +1071,7 @@ export function AdminCodingPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </AdminSection>
       )}
 
       {/* Modal 1: Add New Coding with Ready Templates Picker + Live Preview */}

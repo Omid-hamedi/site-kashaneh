@@ -18,6 +18,26 @@ export interface AdTemplateFieldConfig {
   sourceType: string;
 }
 
+export type AdTemplateMediaOrder = 'primary_first' | 'gallery_order' | 'videos_first';
+
+export interface AdTemplateMediaPolicy {
+  includeMedia: boolean;
+  maxImages: number;
+  includeVideo: boolean;
+  mediaOrder: AdTemplateMediaOrder;
+}
+
+export interface AdPreviewMediaItem {
+  id: string;
+  title: string;
+  mediaType: 'image' | 'video';
+  isPrimary: boolean;
+  sortOrder: number;
+  url: string;
+  thumbnailUrl: string;
+  altText: string;
+}
+
 export interface StoredAdTemplate {
   id: string;
   key: string;
@@ -34,12 +54,21 @@ export interface StoredAdTemplate {
   includeContactInfo: boolean;
   includeSocialLinks: boolean;
   includeSiteUrl: boolean;
+  includeMedia: boolean;
+  maxImages: number;
+  includeVideo: boolean;
+  mediaOrder: AdTemplateMediaOrder;
   fieldsConfig: AdTemplateFieldConfig[];
   sortOrder: number;
   createdByLabel: string;
   updatedByLabel: string;
   createdAt: string;
   updatedAt: string;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string;
+  deleteReason?: string;
+  previousStateSnapshot?: Record<string, unknown> | null;
 }
 
 export interface StoredAdTemplateAuditLog {
@@ -115,6 +144,10 @@ export const AVAILABLE_AD_FIELD_CATALOG: Array<{
   { field_key: 'year_built', default_label: 'سال ساخت', kind: 'core' },
   { field_key: 'car_accessible_alley', default_label: 'وضعیت کوچه', kind: 'boolean' },
   { field_key: 'habitable', default_label: 'وضعیت سکونت', kind: 'boolean' },
+  { field_key: 'has_villa', default_label: 'ویلا دارد', kind: 'boolean' },
+  { field_key: 'fruit_garden', default_label: 'باغ میوه', kind: 'boolean' },
+  { field_key: 'plantable_land', default_label: 'زمین خالی مناسب برای کاشت', kind: 'boolean' },
+  { field_key: 'water_channels_count', default_label: 'تعداد راه آب', kind: 'dynamic' },
   { field_key: 'utilities', default_label: 'انشعابات', kind: 'dynamic' },
   { field_key: 'document_type', default_label: 'نوع سند', kind: 'dynamic' },
   { field_key: 'features', default_label: 'امکانات ویژه', kind: 'list' },
@@ -279,7 +312,7 @@ export const DEFAULT_AD_TEMPLATES: DefaultTemplateSeed[] = [
   {
     key: 'sale_villa_garden',
     name: 'فروش باغ و ویلا',
-    description: 'قالب استاندارد فروش باغ و ویلا',
+    description: 'قالب استاندارد فروش باغ و ویلا با اطلاعات سند، وضعیت ویلا و راه آب',
     categorySlug: 'villa_garden',
     dealType: 'sale_presale',
     isActive: true,
@@ -296,6 +329,19 @@ export const DEFAULT_AD_TEMPLATES: DefaultTemplateSeed[] = [
       makeField('code', 'کد ملک'),
       makeField('location', 'محدوده'),
       makeField('area', 'متراژ', { suffixText: 'متر مربع' }),
+      makeField('land_area', 'مساحت زمین', { suffixText: 'متر مربع' }),
+      makeField('document_type', 'نوع سند'),
+      makeField('has_villa', 'ویلا دارد', { booleanTrueText: 'بله', booleanFalseText: 'خیر' }),
+      makeField('total_floors', 'تعداد طبقات'),
+      makeField('bedrooms', 'تعداد خواب', { suffixText: 'خواب' }),
+      makeField('bathrooms', 'تعداد سرویس بهداشتی'),
+      makeField('year_built', 'سال ساخت'),
+      makeField('fruit_garden', 'باغ میوه', { booleanTrueText: 'دارد', booleanFalseText: 'ندارد' }),
+      makeField('plantable_land', 'زمین خالی مناسب برای کاشت', {
+        booleanTrueText: 'دارد',
+        booleanFalseText: 'ندارد',
+      }),
+      makeField('water_channels_count', 'تعداد راه آب'),
       makeField('price', 'قیمت کل', { suffixText: 'تومان', dealScope: 'sale_only' }),
       makeField('description', 'توضیحات'),
       makeField('office_address', 'آدرس دفتر'),
@@ -548,12 +594,23 @@ export function ensureDefaultAdTemplates(
   for (const seed of DEFAULT_AD_TEMPLATES) {
     const prev = byKey.get(seed.key);
     if (prev) {
+      const legacyVillaKeys = ['code', 'location', 'area', 'price', 'description', 'office_address', 'contact_links'];
+      const prevKeys = Array.isArray(prev.fieldsConfig) ? prev.fieldsConfig.map((f) => f.fieldKey) : [];
+      const shouldUpgradeVilla =
+        seed.key === 'sale_villa_garden' &&
+        prevKeys.length === legacyVillaKeys.length &&
+        prevKeys.every((k, i) => k === legacyVillaKeys[i]);
       out.push({
         ...prev,
         isSystemCore: true,
-        fieldsConfig: Array.isArray(prev.fieldsConfig) && prev.fieldsConfig.length > 0
-          ? prev.fieldsConfig
-          : seed.fieldsConfig.map((f) => ({ ...f })),
+        includeMedia: prev.includeMedia ?? true,
+        maxImages: typeof prev.maxImages === 'number' ? prev.maxImages : 5,
+        includeVideo: prev.includeVideo ?? false,
+        mediaOrder: prev.mediaOrder || 'primary_first',
+        fieldsConfig:
+          !shouldUpgradeVilla && Array.isArray(prev.fieldsConfig) && prev.fieldsConfig.length > 0
+            ? prev.fieldsConfig
+            : seed.fieldsConfig.map((f) => ({ ...f })),
       });
     } else {
       out.push({
@@ -572,6 +629,10 @@ export function ensureDefaultAdTemplates(
         includeContactInfo: seed.includeContactInfo,
         includeSocialLinks: seed.includeSocialLinks,
         includeSiteUrl: seed.includeSiteUrl,
+        includeMedia: true,
+        maxImages: 5,
+        includeVideo: false,
+        mediaOrder: 'primary_first',
         fieldsConfig: seed.fieldsConfig.map((f) => ({ ...f })),
         sortOrder: seed.sortOrder,
         createdByLabel: 'system',
@@ -581,7 +642,15 @@ export function ensureDefaultAdTemplates(
       });
     }
   }
-  out.push(...custom);
+  out.push(
+    ...custom.map((c) => ({
+      ...c,
+      includeMedia: c.includeMedia ?? true,
+      maxImages: typeof c.maxImages === 'number' ? c.maxImages : 5,
+      includeVideo: c.includeVideo ?? false,
+      mediaOrder: c.mediaOrder || 'primary_first',
+    })),
+  );
   out.sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, 'fa'));
   return out;
 }
@@ -703,6 +772,29 @@ export function normalizeAdTemplateInput(
     out.includeSiteUrl = v === undefined && !partial ? true : Boolean(v);
   }
 
+  if ('include_media' in raw || 'includeMedia' in raw || !partial) {
+    const v = raw.include_media ?? raw.includeMedia;
+    out.includeMedia = v === undefined && !partial ? true : Boolean(v);
+  }
+
+  if ('max_images' in raw || 'maxImages' in raw || !partial) {
+    const num = Number(raw.max_images ?? raw.maxImages ?? 5);
+    out.maxImages = Number.isFinite(num) ? Math.max(0, Math.min(10, Math.round(num))) : 5;
+  }
+
+  if ('include_video' in raw || 'includeVideo' in raw || !partial) {
+    const v = raw.include_video ?? raw.includeVideo;
+    out.includeVideo = v === undefined && !partial ? false : Boolean(v);
+  }
+
+  if ('media_order' in raw || 'mediaOrder' in raw || !partial) {
+    const mo = String(raw.media_order ?? raw.mediaOrder ?? 'primary_first').trim();
+    if (!['primary_first', 'gallery_order', 'videos_first'].includes(mo)) {
+      throw new Error('ترتیب پیوست رسانه قالب معتبر نیست.');
+    }
+    out.mediaOrder = mo as AdTemplateMediaOrder;
+  }
+
   if ('sort_order' in raw || 'sortOrder' in raw || !partial) {
     const num = Number(raw.sort_order ?? raw.sortOrder ?? 100);
     out.sortOrder = Number.isFinite(num) ? Math.max(1, Math.min(999, Math.round(num))) : 100;
@@ -732,6 +824,10 @@ export function serializeAdTemplate(tmpl: StoredAdTemplate) {
     include_contact_info: tmpl.includeContactInfo,
     include_social_links: tmpl.includeSocialLinks,
     include_site_url: tmpl.includeSiteUrl,
+    include_media: tmpl.includeMedia ?? true,
+    max_images: typeof tmpl.maxImages === 'number' ? tmpl.maxImages : 5,
+    include_video: tmpl.includeVideo ?? false,
+    media_order: tmpl.mediaOrder || 'primary_first',
     fields_config: tmpl.fieldsConfig.map((f) => ({
       id: f.id,
       field_key: f.fieldKey,
@@ -829,13 +925,14 @@ export function resolveAdTemplate(
     templateId?: string | null;
   },
 ): StoredAdTemplate {
-  const active = templates.filter((t) => t.isActive);
+  const nonDeleted = templates.filter((t) => !t.isDeleted);
+  const active = nonDeleted.filter((t) => t.isActive);
   if (opts.templateId) {
-    const found = templates.find((t) => t.id === opts.templateId);
+    const found = nonDeleted.find((t) => t.id === opts.templateId);
     if (found) return found;
   }
   if (opts.templateKey) {
-    const found = templates.find((t) => t.key === opts.templateKey);
+    const found = nonDeleted.find((t) => t.key === opts.templateKey);
     if (found) return found;
   }
 
@@ -975,9 +1072,39 @@ function resolveFieldValue(opts: {
   if (fkey === 'land_area') {
     return { value: formatNumberStr(propertyData.land_area ?? propertyData.landArea), isCompleteBlock: false };
   }
-  if (fkey === 'bedrooms' || fkey === 'bathrooms' || fkey === 'floor' || fkey === 'total_floors' || fkey === 'year_built') {
+  const catSlug = String(propertyData.category_slug ?? propertyData.categorySlug ?? propertyData.category ?? '')
+    .trim()
+    .toLowerCase();
+  const rawHasVilla = propertyData.has_villa ?? propertyData.hasVilla ?? dynamicLookup.has_villa;
+  let parsedHasVilla: boolean | undefined;
+  if (typeof rawHasVilla === 'boolean') parsedHasVilla = rawHasVilla;
+  else if (typeof rawHasVilla === 'number') parsedHasVilla = rawHasVilla !== 0;
+  else if (typeof rawHasVilla === 'string' && rawHasVilla.trim()) {
+    const s = rawHasVilla.trim().toLowerCase();
+    if (['true', '1', 'yes', 'بله', 'دارد'].includes(s)) parsedHasVilla = true;
+    else if (['false', '0', 'no', 'خیر', 'ندارد'].includes(s)) parsedHasVilla = false;
+  }
+
+  if (catSlug === 'villa_garden') {
+    if (fkey === 'floor') return { value: '', isCompleteBlock: false };
+    if (parsedHasVilla === true && (fkey === 'fruit_garden' || fkey === 'plantable_land')) {
+      return { value: '', isCompleteBlock: false };
+    }
+    if (parsedHasVilla === false && ['total_floors', 'bedrooms', 'bathrooms', 'year_built'].includes(fkey)) {
+      return { value: '', isCompleteBlock: false };
+    }
+  }
+
+  if (
+    fkey === 'bedrooms' ||
+    fkey === 'bathrooms' ||
+    fkey === 'floor' ||
+    fkey === 'total_floors' ||
+    fkey === 'year_built' ||
+    fkey === 'water_channels_count'
+  ) {
     const camel = fkey.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
-    const raw = propertyData[fkey] ?? propertyData[camel];
+    const raw = propertyData[fkey] ?? propertyData[camel] ?? dynamicLookup[fkey];
     if (raw === undefined || raw === null || raw === '' || raw === 0) return { value: '', isCompleteBlock: false };
     if (fkey === 'year_built') return { value: String(raw).trim(), isCompleteBlock: false };
     return { value: formatNumberStr(raw), isCompleteBlock: false };
@@ -1006,6 +1133,19 @@ function resolveFieldValue(opts: {
   }
   if (fkey === 'habitable') {
     const val = propertyData.habitable ?? dynamicLookup.habitable;
+    return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
+  }
+  if (fkey === 'has_villa') {
+    const hvTrue = field.booleanTrueText || 'بله';
+    const hvFalse = field.booleanFalseText || 'خیر';
+    return { value: formatBoolStr(parsedHasVilla ?? rawHasVilla, hvTrue, hvFalse), isCompleteBlock: false };
+  }
+  if (fkey === 'fruit_garden') {
+    const val = propertyData.fruit_garden ?? propertyData.fruitGarden ?? dynamicLookup.fruit_garden;
+    return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
+  }
+  if (fkey === 'plantable_land') {
+    const val = propertyData.plantable_land ?? propertyData.plantableLand ?? dynamicLookup.plantable_land;
     return { value: formatBoolStr(val, trueTxt, falseTxt), isCompleteBlock: false };
   }
   if (fkey === 'utilities') {
@@ -1226,3 +1366,163 @@ export function extractContactContextFromStore(
     publicSiteUrl: siteUrl,
   };
 }
+
+export function selectExpressMediaForAd(params: {
+  propertyEntry?: {
+    code?: string;
+    images?: Array<{ id?: string; url: string; alt?: string }>;
+    videoUrl?: string;
+  } | null;
+  archiveMedia?: Array<{
+    id: string;
+    title: string;
+    url: string;
+    alt?: string;
+    mediaType: 'image' | 'video';
+    propertyCode?: string;
+    isPrimary?: boolean;
+    sortOrder?: number;
+  }>;
+  template: Pick<StoredAdTemplate, 'includeMedia' | 'maxImages' | 'includeVideo' | 'mediaOrder'>;
+  explicitMediaIds?: string[] | null;
+}): {
+  mediaItems: AdPreviewMediaItem[];
+  availableMedia: AdPreviewMediaItem[];
+  mediaPolicy: AdTemplateMediaPolicy;
+} {
+  const { propertyEntry, archiveMedia = [], template, explicitMediaIds } = params;
+  const includeMedia = template.includeMedia ?? true;
+  const maxImages = Math.max(0, Math.min(10, Number(template.maxImages ?? 5)));
+  const includeVideo = template.includeVideo ?? false;
+  const mediaOrder: AdTemplateMediaOrder = ['primary_first', 'gallery_order', 'videos_first'].includes(
+    String(template.mediaOrder || 'primary_first'),
+  )
+    ? (template.mediaOrder as AdTemplateMediaOrder)
+    : 'primary_first';
+
+  const mediaPolicy: AdTemplateMediaPolicy = {
+    includeMedia,
+    maxImages,
+    includeVideo,
+    mediaOrder,
+  };
+
+  const propCode = String(propertyEntry?.code || '').trim().toLowerCase();
+  const collected: AdPreviewMediaItem[] = [];
+  const seenUrls = new Set<string>();
+  const archiveByUrl = new Map(archiveMedia.map((m) => [m.url, m]));
+
+  // 1) Collect explicit images & video attached to the property entry
+  const propImages = Array.isArray(propertyEntry?.images) ? propertyEntry!.images : [];
+  propImages.forEach((img, idx) => {
+    const url = String(img.url || '').trim();
+    if (!url || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    const archived = archiveByUrl.get(url);
+    collected.push({
+      id: String(archived?.id || img.id || `prop-img-${idx}`),
+      title: archived?.title || img.alt || `تصویر ${idx + 1}`,
+      mediaType: 'image',
+      isPrimary: archived?.isPrimary ?? idx === 0,
+      sortOrder: typeof archived?.sortOrder === 'number' ? archived.sortOrder : idx,
+      url,
+      thumbnailUrl: url,
+      altText: img.alt || archived?.alt || '',
+    });
+  });
+
+  const propVideo = String(propertyEntry?.videoUrl || '').trim();
+  if (propVideo && !seenUrls.has(propVideo)) {
+    seenUrls.add(propVideo);
+    const archived = archiveByUrl.get(propVideo);
+    collected.push({
+      id: String(archived?.id || 'prop-video-0'),
+      title: archived?.title || 'ویدئوی معرفی ملک',
+      mediaType: 'video',
+      isPrimary: Boolean(archived?.isPrimary),
+      sortOrder: typeof archived?.sortOrder === 'number' ? archived.sortOrder : 100,
+      url: propVideo,
+      thumbnailUrl: propVideo,
+      altText: archived?.alt || 'ویدئو',
+    });
+  }
+
+  // 2) Merge any additional media library items linked via propertyCode
+  if (propCode) {
+    for (const m of archiveMedia) {
+      if ((m.propertyCode || '').trim().toLowerCase() !== propCode) continue;
+      if (!m.url || seenUrls.has(m.url)) continue;
+      seenUrls.add(m.url);
+      collected.push({
+        id: m.id,
+        title: m.title || 'رسانه ملک',
+        mediaType: m.mediaType,
+        isPrimary: Boolean(m.isPrimary),
+        sortOrder: typeof m.sortOrder === 'number' ? m.sortOrder : collected.length,
+        url: m.url,
+        thumbnailUrl: m.url,
+        altText: m.alt || '',
+      });
+    }
+  }
+
+  const orderedAll = [...collected].sort((a, b) => {
+    if (mediaOrder === 'gallery_order') {
+      return a.sortOrder - b.sortOrder || (a.isPrimary === b.isPrimary ? 0 : a.isPrimary ? -1 : 1);
+    }
+    if (mediaOrder === 'videos_first') {
+      if (a.mediaType !== b.mediaType) return a.mediaType === 'video' ? -1 : 1;
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+      return a.sortOrder - b.sortOrder;
+    }
+    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    if (a.mediaType !== b.mediaType) return a.mediaType === 'image' ? -1 : 1;
+    return a.sortOrder - b.sortOrder;
+  });
+
+  if (Array.isArray(explicitMediaIds)) {
+    const byId = new Map(orderedAll.map((item) => [item.id, item]));
+    const selected: AdPreviewMediaItem[] = [];
+    const seen = new Set<string>();
+    for (const rawId of explicitMediaIds) {
+      const sid = String(rawId || '').trim();
+      if (!sid) continue;
+      const found = byId.get(sid);
+      if (!found) {
+        throw new Error('شناسه رسانه انتخاب شده به این ملک تعلق ندارد.');
+      }
+      if (!seen.has(sid)) {
+        seen.add(sid);
+        selected.push(found);
+      }
+    }
+    return { mediaItems: selected, availableMedia: orderedAll, mediaPolicy };
+  }
+
+  if (!includeMedia) {
+    return { mediaItems: [], availableMedia: orderedAll, mediaPolicy };
+  }
+
+  const selectedImages = orderedAll.filter((m) => m.mediaType !== 'video').slice(0, maxImages);
+  const selectedVideos = includeVideo ? orderedAll.filter((m) => m.mediaType === 'video') : [];
+  const mediaItems =
+    mediaOrder === 'videos_first'
+      ? [...selectedVideos, ...selectedImages]
+      : [...selectedImages, ...selectedVideos];
+
+  return { mediaItems, availableMedia: orderedAll, mediaPolicy };
+}
+
+export function serializePreviewMediaItem(item: AdPreviewMediaItem) {
+  return {
+    id: item.id,
+    title: item.title,
+    media_type: item.mediaType,
+    is_primary: item.isPrimary,
+    sort_order: item.sortOrder,
+    url: item.url,
+    thumbnail_url: item.thumbnailUrl,
+    alt_text: item.altText,
+  };
+}
+

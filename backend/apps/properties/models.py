@@ -98,9 +98,17 @@ class Property(UUIDTimeStampedModel):
     schema_type = models.CharField(max_length=48, default="RealEstateListing", blank=True)
     no_index = models.BooleanField(default=False)
     views_count = models.PositiveIntegerField(default=0)
+    version = models.PositiveIntegerField(default=1)
+    video_url = models.CharField(max_length=500, blank=True, default="")
+    video_title = models.CharField(max_length=220, blank=True, default="")
     expires_at = models.DateField(null=True, blank=True)
     pending_deletion_at = models.DateTimeField(null=True, blank=True)
     scheduled_purge_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     created_by_admin = models.ForeignKey(
         "accounts.AdminUser",
@@ -314,6 +322,11 @@ class SavedLocation(UUIDTimeStampedModel):
         blank=True,
         related_name="saved_locations",
     )
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "kashaneh_saved_locations"

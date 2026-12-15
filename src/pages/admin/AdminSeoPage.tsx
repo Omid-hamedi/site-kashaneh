@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -27,9 +28,10 @@ import { Input, Select, Textarea } from '../../components/ui/FormControls';
 import { SafeImage } from '../../components/ui/SafeImage';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useAuth } from '../../contexts/AuthContext';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { useToast } from '../../contexts/ToastContext';
 import { categoryLabel, dealTypeLabel, formatDateTimeFa, formatNumberFa } from '../../lib/formatters';
-import { cn } from '../../lib/utils';
+import { buildCanonicalUrl, cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
   MediaAsset,
@@ -42,6 +44,7 @@ type SeoTab = 'global' | 'analyzer' | 'duplicates' | 'bulk_alt' | 'technical';
 
 export function AdminSeoPage() {
   const { user } = useAuth();
+  const { publicSiteUrl } = useSiteExperience();
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<SeoTab>('global');
@@ -568,12 +571,58 @@ export function AdminSeoPage() {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 text-xs dark:border-slate-800 dark:bg-[#0B172A]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Globe className="h-4 w-4 shrink-0 text-[#C59B27]" />
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                نشانی مرکزی سایت (مبنای Canonical، Sitemap XML و robots.txt):
+              </span>
+              <span dir="ltr" className="truncate font-mono font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                {publicSiteUrl ||
+                  seo.effectivePublicSiteUrl ||
+                  (typeof window !== 'undefined' ? window.location.origin : '')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  const target =
+                    publicSiteUrl ||
+                    seo.effectivePublicSiteUrl ||
+                    (typeof window !== 'undefined' ? window.location.origin : '');
+                  if (!target) return;
+                  try {
+                    await navigator.clipboard.writeText(target);
+                    showToast('نشانی مرکزی سایت کپی شد', target, 'success');
+                  } catch {
+                    showToast('کپی دستی', 'نشانی را به صورت دستی کپی کنید.', 'info');
+                  }
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                کپی نشانی
+              </Button>
+              <Link to="/admin/settings">
+                <Button type="button" size="sm" variant="ghost">
+                  تنظیم دامنه در تنظیمات عمومی
+                </Button>
+              </Link>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Global Meta & Patterns */}
-            <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 xl:col-span-7 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                تنظیمات متادیتا، الگوهای خودکار املاک و شبکه های اجتماعی
-              </h2>
+            <AdminSection
+              title="تنظیمات متادیتا، الگوهای خودکار املاک و شبکه های اجتماعی"
+              icon={<Globe className="h-4 w-4" />}
+              variant="default"
+              persistKey="seo_global_meta"
+              className="xl:col-span-7"
+              bodyClassName="space-y-5"
+            >
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Input
@@ -722,15 +771,16 @@ export function AdminSeoPage() {
                   ذخیره تنظیمات سئو
                 </Button>
               </div>
-            </div>
+            </AdminSection>
 
             {/* Live SERP Preview + Homepage Checklist */}
             <div className="space-y-5 xl:col-span-5">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                    پیش نمایش زنده گوگل (صفحه اصلی)
-                  </h3>
+              <AdminSection
+                title="پیش نمایش زنده گوگل (صفحه اصلی)"
+                icon={<Monitor className="h-4 w-4" />}
+                variant="sky"
+                persistKey="seo_global_serp"
+                headerActions={
                   <div className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
                     <button
                       type="button"
@@ -759,7 +809,8 @@ export function AdminSeoPage() {
                       موبایل
                     </button>
                   </div>
-                </div>
+                }
+              >
 
                 <div
                   className={cn(
@@ -768,7 +819,7 @@ export function AdminSeoPage() {
                   )}
                 >
                   <p className="truncate text-[11px] text-emerald-700 dark:text-emerald-400" dir="ltr">
-                    https://kashaneh.ir/
+                    {buildCanonicalUrl('/', publicSiteUrl || seo.effectivePublicSiteUrl || undefined)}
                   </p>
                   <p className="mt-1 line-clamp-1 text-base font-bold text-blue-700 dark:text-blue-400">
                     {seo.defaultTitle}
@@ -777,16 +828,16 @@ export function AdminSeoPage() {
                     {seo.defaultDescription}
                   </p>
                 </div>
-              </div>
+              </AdminSection>
 
               {globalAnalysis && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-                  <div className="mb-3 flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                      چک لیست سلامت سئوی صفحه اصلی
-                    </h3>
-                    {renderScoreBadge(globalAnalysis)}
-                  </div>
+                <AdminSection
+                  title="چک لیست سلامت سئوی صفحه اصلی"
+                  icon={<CheckCircle2 className="h-4 w-4" />}
+                  badge={renderScoreBadge(globalAnalysis)}
+                  variant="jade"
+                  persistKey="seo_global_checklist"
+                >
                   <div className="space-y-2">
                     {globalAnalysis.checks.map((chk) => (
                       <div
@@ -814,7 +865,7 @@ export function AdminSeoPage() {
                       </div>
                     ))}
                   </div>
-                </div>
+                </AdminSection>
               )}
             </div>
           </div>
@@ -825,10 +876,13 @@ export function AdminSeoPage() {
       {!loading && !error && activeTab === 'analyzer' && (
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
           {/* Property Picker */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 xl:col-span-4 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-              انتخاب ملک برای بهینه سازی سئو
-            </h2>
+          <AdminSection
+            title="انتخاب ملک برای بهینه سازی سئو"
+            icon={<Search className="h-4 w-4" />}
+            variant="slate"
+            persistKey="seo_analyzer_picker"
+            className="xl:col-span-4"
+          >
             <div className="relative mt-3">
               <Search className="pointer-events-none absolute top-3 right-3 h-4 w-4 text-slate-400" />
               <input
@@ -871,22 +925,20 @@ export function AdminSeoPage() {
                 );
               })}
             </div>
-          </div>
+          </AdminSection>
 
           {/* Per-property editor + Deterministic Analysis */}
           <div className="space-y-6 xl:col-span-8">
             {selectedProp ? (
               <>
-                <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-                    <div>
-                      <h2 className="text-base font-extrabold text-[#0B1F3A] dark:text-white">
-                        سئوی اختصاصی: {selectedProp.code} — {selectedProp.title}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        تغییرات مستقیما روی صفحه عمومی همین ملک اعمال می شود.
-                      </p>
-                    </div>
+                <AdminSection
+                  title={`سئوی اختصاصی: ${selectedProp.code}`}
+                  description={`${selectedProp.title} — تغییرات مستقیما روی صفحه عمومی همین ملک اعمال می شود.`}
+                  icon={<Sparkles className="h-4 w-4" />}
+                  variant="gold"
+                  persistKey="seo_analyzer_editor"
+                  bodyClassName="space-y-4"
+                  headerActions={
                     <div className="flex flex-wrap items-center gap-2">
                       {renderScoreBadge(propAnalysis)}
                       <Button
@@ -908,7 +960,8 @@ export function AdminSeoPage() {
                         ذخیره سئوی ملک
                       </Button>
                     </div>
-                  </div>
+                  }
+                >
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Input
@@ -1032,14 +1085,16 @@ export function AdminSeoPage() {
                       />
                     </div>
                   </div>
-                </div>
+                </AdminSection>
 
                 {/* Live SERP + 13-Point Telemetry + Duplicate Check + Checklist */}
-                <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                      پیش نمایش گوگل و گزارش تحلیلگر ۱۳ شاخصی
-                    </h3>
+                <AdminSection
+                  title="پیش نمایش گوگل و گزارش تحلیلگر ۱۳ شاخصی"
+                  icon={<FileSearch className="h-4 w-4" />}
+                  variant="sky"
+                  persistKey="seo_analyzer_report"
+                  bodyClassName="space-y-5"
+                  headerActions={
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
                         <button
@@ -1074,7 +1129,8 @@ export function AdminSeoPage() {
                         بازمحاسبه
                       </Button>
                     </div>
-                  </div>
+                  }
+                >
 
                   <div
                     className={cn(
@@ -1083,7 +1139,11 @@ export function AdminSeoPage() {
                     )}
                   >
                     <p className="truncate text-[11px] text-emerald-700 dark:text-emerald-400" dir="ltr">
-                      {propDraft.canonicalUrl || `https://kashaneh.ir/properties/${propDraft.slug || selectedProp.id}`}
+                      {propDraft.canonicalUrl ||
+                        buildCanonicalUrl(
+                          `/properties/${propDraft.slug || selectedProp.id}`,
+                          publicSiteUrl || seo?.effectivePublicSiteUrl || undefined,
+                        )}
                     </p>
                     <p className="mt-1 line-clamp-1 text-base font-bold text-blue-700 dark:text-blue-400">
                       {propDraft.seoTitle || selectedProp.title}
@@ -1158,7 +1218,7 @@ export function AdminSeoPage() {
                       </div>
                     </>
                   )}
-                </div>
+                </AdminSection>
               </>
             ) : (
               <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-[#0B172A]">
@@ -1171,15 +1231,15 @@ export function AdminSeoPage() {
 
       {/* TAB 3: Site-wide Duplicate Detector */}
       {!loading && !error && activeTab === 'duplicates' && (
-        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-          <div>
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              اسکنر سراسری عنوان، توضیحات متا و نامک تکراری
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              موارد تکراری باعث رقابت منفی صفحات در نتایج گوگل (Keyword Cannibalization) می شوند. با کلیک روی هر ملک، مستقیما سئوی آن را ویرایش کنید.
-            </p>
-          </div>
+        <AdminSection
+          title="اسکنر سراسری عنوان، توضیحات متا و نامک تکراری"
+          description="موارد تکراری باعث رقابت منفی صفحات در نتایج گوگل (Keyword Cannibalization) می شوند. با کلیک روی هر ملک، مستقیما سئوی آن را ویرایش کنید."
+          icon={<Copy className="h-4 w-4" />}
+          badge={<Badge variant="gold">{formatNumberFa(siteDuplicateGroups.length)} مورد تکراری</Badge>}
+          variant="cream"
+          persistKey="seo_duplicates"
+          bodyClassName="space-y-4"
+        >
 
           {siteDuplicateGroups.length === 0 ? (
             <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-950/20 dark:text-emerald-300">
@@ -1229,21 +1289,19 @@ export function AdminSeoPage() {
               ))}
             </div>
           )}
-        </div>
+        </AdminSection>
       )}
 
       {/* TAB 4: Bulk Image Alt Editor */}
       {!loading && !error && activeTab === 'bulk_alt' && (
-        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                ویرایشگر گروهی متن جایگزین تصاویر (Alt Text)
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                متن جایگزین استاندارد برای دسترسی پذیری و سئوی تصاویر گوگل ضروری است.
-              </p>
-            </div>
+        <AdminSection
+          title="ویرایشگر گروهی متن جایگزین تصاویر (Alt Text)"
+          description="متن جایگزین استاندارد برای دسترسی پذیری و سئوی تصاویر گوگل ضروری است."
+          icon={<ImageIcon className="h-4 w-4" />}
+          variant="default"
+          persistKey="seo_bulk_alt"
+          bodyClassName="space-y-4"
+          headerActions={
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" onClick={handleBulkAutoFillMissingAlt}>
                 <Sparkles className="h-3.5 w-3.5 text-[#C59B27]" />
@@ -1254,7 +1312,8 @@ export function AdminSeoPage() {
                 ذخیره گروهی Alt
               </Button>
             </div>
-          </div>
+          }
+        >
 
           {mediaAssets.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500">تصویری در آرشیو رسانه یافت نشد.</p>
@@ -1309,46 +1368,48 @@ export function AdminSeoPage() {
               </table>
             </div>
           )}
-        </div>
+        </AdminSection>
       )}
 
       {/* TAB 5: Schema JSON-LD Inspector, Sitemap & robots.txt */}
       {!loading && !error && seo && activeTab === 'technical' && (
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <form
-            onSubmit={handleSaveGlobal}
-            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 xl:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]"
+          <AdminSection
+            title="پیکربندی فایل robots.txt و نقشه سایت"
+            icon={<Code2 className="h-4 w-4" />}
+            variant="slate"
+            persistKey="seo_technical_robots"
+            className="xl:col-span-6"
           >
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              پیکربندی فایل robots.txt و نقشه سایت
-            </h2>
-            <Textarea
-              rows={8}
-              dir="ltr"
-              className="font-mono text-xs"
-              value={seo.robotsTxt}
-              onChange={(e) => setSeo({ ...seo, robotsTxt: e.target.value })}
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-slate-500">
-                تعداد کل نشانی های فعال Sitemap: {formatNumberFa(seo.indexedUrlsCount)}
-              </span>
-              <Button type="submit" size="sm" isLoading={saving}>
-                <Save className="h-3.5 w-3.5" />
-                ذخیره robots.txt
-              </Button>
-            </div>
-          </form>
+            <form onSubmit={handleSaveGlobal} className="space-y-4">
+              <Textarea
+                rows={8}
+                dir="ltr"
+                className="font-mono text-xs"
+                value={seo.robotsTxt}
+                onChange={(e) => setSeo({ ...seo, robotsTxt: e.target.value })}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-500">
+                  تعداد کل نشانی های فعال Sitemap: {formatNumberFa(seo.indexedUrlsCount)}
+                </span>
+                <Button type="submit" size="sm" isLoading={saving}>
+                  <Save className="h-3.5 w-3.5" />
+                  ذخیره robots.txt
+                </Button>
+              </div>
+            </form>
+          </AdminSection>
 
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 xl:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                بازرس ساختار Schema.org JSON-LD
-              </h2>
-              {selectedProp && (
-                <Badge variant="gold">{selectedProp.code}</Badge>
-              )}
-            </div>
+          <AdminSection
+            title="بازرس ساختار Schema.org JSON-LD"
+            icon={<Code2 className="h-4 w-4" />}
+            badge={selectedProp ? <Badge variant="gold">{selectedProp.code}</Badge> : undefined}
+            variant="gold"
+            persistKey="seo_technical_schema"
+            className="xl:col-span-6"
+            bodyClassName="space-y-4"
+          >
             <pre
               dir="ltr"
               className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-[11px] leading-5 text-slate-800 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-200"
@@ -1358,7 +1419,7 @@ export function AdminSeoPage() {
             <p className="text-xs text-slate-500">
               این اسکیما به صورت خودکار در تگ head صفحه عمومی ملک قرار می گیرد.
             </p>
-          </div>
+          </AdminSection>
         </div>
       )}
     </AdminLayout>

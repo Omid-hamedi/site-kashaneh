@@ -131,7 +131,7 @@ class PublicActiveMessagesView(APIView):
         )
         dismissed_map = {str(r["message_id"]): int(r["dismissed_version"]) for r in dismissed_rows}
 
-        serialized_all = [_serialize_message(m) for m in AnnouncementMessage.objects.all()]
+        serialized_all = [_serialize_message(m) for m in AnnouncementMessage.objects.filter(is_deleted=False)]
         active_items = filter_active_messages_for_viewer(
             serialized_all,
             page_key=page_key,
@@ -156,7 +156,7 @@ class PublicMessageViewTrackView(APIView):
     authentication_classes = []
 
     def post(self, request, message_id):
-        msg = get_object_or_404(AnnouncementMessage, id=message_id)
+        msg = get_object_or_404(AnnouncementMessage, id=message_id, is_deleted=False)
         actor_key, _is_customer, _is_admin, generated_vid = _resolve_viewer_identity(request)
         now = timezone.now()
         state, _created = AnnouncementUserState.objects.get_or_create(
@@ -187,7 +187,7 @@ class PublicMessageDismissView(APIView):
     authentication_classes = []
 
     def post(self, request, message_id):
-        msg = get_object_or_404(AnnouncementMessage, id=message_id)
+        msg = get_object_or_404(AnnouncementMessage, id=message_id, is_deleted=False)
         actor_key, _is_customer, _is_admin, generated_vid = _resolve_viewer_identity(request)
         now = timezone.now()
         state, _created = AnnouncementUserState.objects.get_or_create(
@@ -240,7 +240,7 @@ class AdminMessagesListCreateView(APIView):
         dmode = str(request.query_params.get("display_mode") or "").strip()
         status_filter = str(request.query_params.get("publish_status") or "").strip()
 
-        rows = [_serialize_message(m) for m in AnnouncementMessage.objects.all()]
+        rows = [_serialize_message(m) for m in AnnouncementMessage.objects.filter(is_deleted=False)]
         if search:
             rows = [
                 r
@@ -297,11 +297,11 @@ class AdminMessageDetailView(APIView):
     permission_classes = [HasAdminPermission.for_keys("messages")]
 
     def get(self, request, message_id):
-        msg = get_object_or_404(AnnouncementMessage, id=message_id)
+        msg = get_object_or_404(AnnouncementMessage, id=message_id, is_deleted=False)
         return Response(_serialize_message(msg))
 
     def patch(self, request, message_id):
-        msg = get_object_or_404(AnnouncementMessage, id=message_id)
+        msg = get_object_or_404(AnnouncementMessage, id=message_id, is_deleted=False)
         try:
             cleaned = validate_announcement_payload(request.data or {}, partial=True)
         except ValueError as exc:
@@ -332,7 +332,7 @@ class AdminMessageDetailView(APIView):
         return self.patch(request, message_id)
 
     def delete(self, request, message_id):
-        msg = get_object_or_404(AnnouncementMessage, id=message_id)
+        msg = get_object_or_404(AnnouncementMessage, id=message_id, is_deleted=False)
         title = msg.title
         msg_id = str(msg.id)
         msg.delete()
@@ -351,7 +351,7 @@ class AdminMessageRepublishView(APIView):
     permission_classes = [HasAdminPermission.for_keys("messages")]
 
     def post(self, request, message_id):
-        msg = get_object_or_404(AnnouncementMessage, id=message_id)
+        msg = get_object_or_404(AnnouncementMessage, id=message_id, is_deleted=False)
         msg.version = int(msg.version) + 1
         msg.is_active = True
         if msg.ends_at and msg.ends_at <= timezone.now():

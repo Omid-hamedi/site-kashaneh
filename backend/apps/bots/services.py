@@ -26,7 +26,7 @@ from .adapters import (
     sanitize_bot_error_message,
 )
 from .models import BotChannelConfig, PublicationJob
-from .status_service import evaluate_config_model
+from .status_service import evaluate_config_model, resolve_bot_runtime_token
 from .templates import (
     ADMIN_BOT_MENU,
     CUSTOMER_BOT_MENU,
@@ -49,10 +49,46 @@ def _get_confidential_snapshot(prop: Property) -> dict[str, Any] | None:
     }
 
 
-def _collect_public_media_paths(prop: Property) -> list[dict[str, str]]:
-    items = PropertyMedia.objects.filter(property=prop).order_by("-is_primary", "sort_order")[:5]
+def _collect_public_media_paths(
+    prop: Property,
+    *,
+    template_dict: dict[str, Any] | None = None,
+    media_ids: list[str] | None = None,
+) -> list[dict[str, str]]:
+    from apps.cms_settings.ad_templates_services import select_property_media_for_ad
+
+    all_items = list(PropertyMedia.objects.filter(property=prop).order_by("-is_primary", "sort_order", "created_at"))
+    by_id = {str(item.id): item for item in all_items}
+
+    ordered_items: list[PropertyMedia] = []
+    if media_ids is not None:
+        seen: set[str] = set()
+        for raw_id in media_ids:
+            sid = str(raw_id).strip()
+            if not sid:
+                continue
+            item = by_id.get(sid)
+            if item is None:
+                raise ValidationError({"media_ids": "برخی رسانه های انتخاب شده متعلق به این ملک نیستند."})
+            if sid not in seen:
+                seen.add(sid)
+                ordered_items.append(item)
+    else:
+        effective_tmpl = template_dict or {
+            "include_media": True,
+            "max_images": 5,
+            "include_video": False,
+            "media_order": "primary_first",
+        }
+        try:
+            selection = select_property_media_for_ad(prop, effective_tmpl)
+            selected_ids = [str(m.get("id") or "") for m in selection.get("media_items", [])]
+            ordered_items = [by_id[mid] for mid in selected_ids if mid in by_id]
+        except Exception:
+            ordered_items = all_items[:5]
+
     result: list[dict[str, str]] = []
-    for item in items:
+    for item in ordered_items:
         key = item.optimized_key or item.storage_key
         try:
             p = resolve_private_media_path(key)
@@ -70,6 +106,7 @@ def preview_property_for_platform(
     include_price: bool = True,
     template_id: str | None = None,
     template_key: str | None = None,
+    media_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     if platform not in PLATFORM_CAPABILITIES:
         raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
@@ -80,14 +117,20 @@ def preview_property_for_platform(
 
     cfg = load_central_config()
     ad_payload = _property_model_to_ad_dict(prop)
-    rendered = render_property_with_central_template(
-        property_data_or_model=ad_payload,
-        template_id=template_id,
-        template_key=template_key,
-        include_price=include_price,
-        public_site_url=cfg.public_site_url,
-        confidential_values=_get_confidential_snapshot(prop),
-    )
+    try:
+        rendered = render_property_with_central_template(
+            property_data_or_model=ad_payload,
+            template_id=template_id,
+            template_key=template_key,
+            include_price=include_price,
+            public_site_url=cfg.public_site_url,
+            confidential_values=_get_confidential_snapshot(prop),
+            explicit_media_ids=media_ids,
+        )
+    except ValueError as exc:
+        raise ValidationError({"media_ids": str(exc)}) from exc
+
+    media_items = rendered.get("media_items") or []
     return {
         "platform": platform,
         "property_code": prop.code,
@@ -96,7 +139,12 @@ def preview_property_for_platform(
         "template_id": rendered.get("template_id"),
         "template_key": rendered.get("template_key"),
         "template_name": rendered.get("template_name"),
-        "media_count": len(ad_payload.get("media") or []),
+        "used_fields": rendered.get("used_fields") or [],
+        "skipped_fields": rendered.get("skipped_fields") or [],
+        "media_items": media_items,
+        "available_media": rendered.get("available_media") or [],
+        "media_policy": rendered.get("media_policy") or {},
+        "media_count": len(media_items),
         "capabilities": PLATFORM_CAPABILITIES[platform].__dict__,
     }
 
@@ -110,6 +158,7 @@ def publish_property_to_platform(
     template_id: str | None = None,
     template_key: str | None = None,
     caption_override: str | None = None,
+    media_ids: list[str] | None = None,
 ) -> PublicationJob:
     """
     Publish an active East Azerbaijan property to a configured bot destination.
@@ -119,9 +168,9 @@ def publish_property_to_platform(
     if platform not in PLATFORM_CAPABILITIES:
         raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
 
-    if prop.status != Property.Status.ACTIVE or prop.city.province.name != DEFAULT_PROVINCE:
+    if prop.is_deleted or prop.status != Property.Status.ACTIVE or prop.city.province.name != DEFAULT_PROVINCE:
         raise ValidationError(
-            {"property": "فقط آگهی های فعال در استان آذربایجان شرقی مجاز به انتشار در ربات هستند."}
+            {"property": "فقط آگهی های فعال و حذف نشده در استان آذربایجان شرقی مجاز به انتشار در ربات هستند."}
         )
 
     bot_cfg, _ = BotChannelConfig.objects.get_or_create(
@@ -163,15 +212,31 @@ def publish_property_to_platform(
             is_active_post=True,
         )
 
-    from apps.cms_settings.ad_templates_services import _property_model_to_ad_dict
+    from apps.cms_settings.ad_templates_services import (
+        _property_model_to_ad_dict,
+        resolve_default_ad_template,
+    )
     from .templates import assert_no_confidential_leak
+
+    ad_payload = _property_model_to_ad_dict(prop)
+    resolved_tmpl = resolve_default_ad_template(
+        category_slug=str(ad_payload.get("category_slug") or prop.category.slug if prop.category_id else ""),
+        deal_type=str(ad_payload.get("deal_type") or prop.deal_type),
+        property_data=ad_payload,
+        template_key=template_key,
+        template_id=template_id,
+    )
+    media_file_paths = _collect_public_media_paths(
+        prop,
+        template_dict=resolved_tmpl,
+        media_ids=media_ids,
+    )
 
     conf_snapshot = _get_confidential_snapshot(prop)
     if caption_override and caption_override.strip():
         caption = caption_override.strip()
         assert_no_confidential_leak(rendered_text=caption, confidential_values=conf_snapshot)
     else:
-        ad_payload = _property_model_to_ad_dict(prop)
         caption = format_property_caption(
             platform=platform,
             property_data=ad_payload,
@@ -194,7 +259,7 @@ def publish_property_to_platform(
         external_id = adapter.send_post(
             destination=target_dest,
             caption=caption,
-            media_file_paths=_collect_public_media_paths(prop),
+            media_file_paths=media_file_paths,
         )
         now = timezone.now()
         job.status = PublicationJob.Status.SUCCESS
@@ -244,7 +309,11 @@ def publish_property_to_platform(
                 phone_number=telethon_sec.get("phone_number", ""),
             )
         else:
-            err_msg = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+            effective_token = str(
+                resolve_bot_runtime_token(bot_cfg, central_platform).get("token")
+                or central_platform.token_or_secret
+            )
+            err_msg = sanitize_bot_error_message(str(exc), effective_token)
         job.status = PublicationJob.Status.FAILED
         job.is_active_post = False
         job.retry_count += 1
@@ -379,7 +448,9 @@ def execute_bot_menu_command(
                 "message": "شناسه شما مجوز دسترسی به منوی مدیریت ربات را ندارد.",
             }
         if cmd == "/admin_pending":
-            pending_count = Property.objects.filter(status=Property.Status.PENDING_DELETION).count()
+            pending_count = Property.objects.filter(
+                Q(status=Property.Status.PENDING_DELETION) | Q(is_deleted=True)
+            ).count()
             return {
                 "authorized": True,
                 "command": cmd,
@@ -387,7 +458,7 @@ def execute_bot_menu_command(
                 "pending_deletion_count": pending_count,
                 "message": f"تعداد آگهی های در انتظار حذف: {pending_count}",
             }
-        active_count = Property.objects.filter(status=Property.Status.ACTIVE).count()
+        active_count = Property.objects.filter(status=Property.Status.ACTIVE, is_deleted=False).count()
         effective_ttl = max(
             central_cfg.bot_heartbeat_ttl_seconds,
             central_cfg.bot_long_poll_timeout_seconds * 2 + 15,
@@ -524,6 +595,7 @@ def execute_bot_menu_command(
     qs = (
         Property.objects.filter(
             status=Property.Status.ACTIVE,
+            is_deleted=False,
             city__province__name=DEFAULT_PROVINCE,
             city__is_active=True,
         )
@@ -532,7 +604,18 @@ def execute_bot_menu_command(
         .order_by("-created_at")
     )
     q = query_text.strip()
-    if cmd == "/sale":
+    if cmd == "/detail":
+        if not q:
+            return {
+                "command": cmd,
+                "menu": CUSTOMER_BOT_MENU,
+                "is_admin": is_admin,
+                "count": 0,
+                "items": [],
+                "message": "لطفا کد ملک را وارد کنید (مثال: /detail APT-1001).",
+            }
+        qs = qs.filter(Q(code__iexact=q) | Q(slug__iexact=q))
+    elif cmd == "/sale":
         if q == "پیش فروش":
             qs = qs.filter(deal_type="presale")
         else:
@@ -637,7 +720,11 @@ def check_bot_platform_connection(*, platform: str, actor_label: str = "admin") 
                 phone_number=telethon_sec.get("phone_number", ""),
             )
         else:
-            error_message = sanitize_bot_error_message(str(exc), central_platform.token_or_secret)
+            effective_token = str(
+                resolve_bot_runtime_token(bot_cfg, central_platform).get("token")
+                or central_platform.token_or_secret
+            )
+            error_message = sanitize_bot_error_message(str(exc), effective_token)
         bot_cfg.connection_status = BotChannelConfig.ConnectionStatus.ERROR
         bot_cfg.last_error_at = now
         bot_cfg.last_error_message = error_message

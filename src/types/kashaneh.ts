@@ -75,6 +75,7 @@ export interface Property {
   dealType: DealType;
   category: PropertyCategorySlug;
   status: PropertyStatus;
+  version?: number;
   deletionCountdownDays?: number;
   deletionDeadlineAt?: string;
   price: number;
@@ -92,6 +93,10 @@ export interface Property {
   documentType?: string;
   habitable?: boolean;
   carAccessibleAlley?: boolean;
+  hasVilla?: boolean;
+  fruitGarden?: boolean;
+  plantableLand?: boolean;
+  waterChannelsCount?: number;
   utilities?: string[];
   equipment?: string[];
   city: string;
@@ -154,6 +159,7 @@ export interface NeshanSearchResult {
   region: string;
   type: string;
   category: string;
+  poiHash?: string;
   lat: number;
   lng: number;
 }
@@ -209,6 +215,7 @@ export interface PropertyFilters {
   page?: number;
   pageSize?: number;
   includeAllStatuses?: boolean;
+  status?: PropertyStatus | 'all';
 }
 
 export interface PaginatedResponse<T> {
@@ -404,6 +411,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'user_logins',
   'panel_layout',
   'settings',
+  'data_purge',
 ] as const;
 
 export type AdminPermissionKey = (typeof ADMIN_PERMISSION_KEYS)[number];
@@ -420,6 +428,7 @@ export const ADMIN_ACTION_KEYS = [
   'republish_messages',
   'assign_roles',
   'view_audit_logs',
+  'permanent_purge_data',
 ] as const;
 export type AdminStandaloneActionKey = (typeof ADMIN_ACTION_KEYS)[number];
 
@@ -432,6 +441,7 @@ export const ADMIN_ACTION_LABELS: Record<AdminStandaloneActionKey, string> = {
   republish_messages: 'بازانتشار اطلاعیه برای همه کاربران',
   assign_roles: 'مشاهده و مدیریت نقش های سفارشی',
   view_audit_logs: 'مشاهده گزارش تغییرات نقش ها',
+  permanent_purge_data: 'پاک کردن دائمی اطلاعات از پایگاه داده',
 };
 
 export interface CrudGrantMap {
@@ -458,6 +468,7 @@ export interface CustomAdminRole {
   subsectionPermissions: Record<string, Record<string, boolean>>;
   isSystemDefault: boolean;
   isActive: boolean;
+  membersCount?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -593,6 +604,12 @@ export const ADMIN_PERMISSION_DEFINITIONS: AdminPermissionDefinition[] = [
     description: 'ویرایش اطلاعات دفتر، شبکه های اجتماعی فوتر، کمیسیون، اپلیکیشن و لاگ سیستم',
     group: 'محتوا، ربات ها و تنظیمات',
   },
+  {
+    key: 'data_purge',
+    label: 'مدیریت پاک سازی اطلاعات',
+    description: 'انتقال به سطل بازیافت، بازیابی داده های حذف شده، پاک سازی دائمی و مشاهده گزارش عملیات',
+    group: 'ابزارهای تکمیلی پنل مدیریت',
+  },
 ];
 
 export interface UserAccount {
@@ -663,7 +680,10 @@ export interface MediaAsset {
   dimensions: string;
   sizeLabel: string;
   sizeBytes?: number;
-  scope?: 'library' | 'property' | 'cms' | 'brand_logo' | 'request';
+  contentHash?: string;
+  scope?: 'library' | 'property' | 'cms' | 'brand_logo' | 'favicon' | 'request';
+  isPrimary?: boolean;
+  sortOrder?: number;
   linkedProperties?: MediaLinkedProperty[];
   cmsUsages?: string[];
   usageCount?: number;
@@ -737,6 +757,11 @@ export interface SocialChannelConfig {
   connectionStatus: 'connected' | 'connecting' | 'disconnected' | 'error' | 'pending_config';
   statusReason?: string;
   tokenConfigured?: boolean;
+  hasToken?: boolean;
+  tokenMasked?: string;
+  credentialSource?: 'panel' | 'env' | 'none' | string;
+  envTokenConfigured?: boolean;
+  allowedAdminIds?: string[];
   pollingActive?: boolean;
   botUsername?: string;
   lastHeartbeatAt?: string | null;
@@ -858,6 +883,7 @@ export interface SeoSettings {
   robotsTxt: string;
   lastSitemapGeneratedAt: string;
   indexedUrlsCount: number;
+  effectivePublicSiteUrl?: string;
 }
 
 export interface SeoAnalysisCheck {
@@ -934,6 +960,8 @@ export interface SiteSettings {
   brandName: string;
   tagline: string;
   brandLogoUrl?: string;
+  faviconUrl?: string;
+  publicSiteUrl?: string;
   primaryColor: string;
   secondaryColor: string;
   mainPhone: string;
@@ -1079,6 +1107,10 @@ export interface ChatbotPublicConfig {
   rateLimitPerDay: number;
 }
 
+export type ChatbotAdEmojiLevel = 'none' | 'balanced' | 'high';
+export type ChatbotAdParagraphStyle = 'compact' | 'balanced' | 'spacious';
+export type ChatbotAdToneStyle = 'formal' | 'persuasive' | 'luxury';
+
 export interface ChatbotAdminSettings {
   enabled: boolean;
   provider: ChatbotProvider;
@@ -1091,6 +1123,11 @@ export interface ChatbotAdminSettings {
   rateLimitPerDay: number;
   welcomeMessage: string;
   systemPrompt: string;
+  adPromptMaster: string;
+  adPromptEmojiLevel: ChatbotAdEmojiLevel;
+  adPromptParagraphStyle: ChatbotAdParagraphStyle;
+  adPromptToneStyle: ChatbotAdToneStyle;
+  adPromptStructure: string[];
   lastConnectionStatus: ChatbotConnectionStatus;
   lastTestedAt?: string | null;
   lastErrorMessage?: string;
@@ -1109,6 +1146,18 @@ export interface ChatbotAdminUpdatePayload {
   rateLimitPerDay?: number;
   welcomeMessage?: string;
   systemPrompt?: string;
+  adPromptMaster?: string;
+  adPromptEmojiLevel?: ChatbotAdEmojiLevel;
+  adPromptParagraphStyle?: ChatbotAdParagraphStyle;
+  adPromptToneStyle?: ChatbotAdToneStyle;
+  adPromptStructure?: string[];
+}
+
+export interface AdPolishResult {
+  polishedText: string;
+  usedAiModel: boolean;
+  mode: 'llm' | 'structured_fallback';
+  notice: string;
 }
 
 export interface ChatbotTestResult {
@@ -1491,6 +1540,26 @@ export interface AdTemplateFieldCatalogItem {
   defaultSuffix?: string;
 }
 
+export type AdTemplateMediaOrder = 'primary_first' | 'gallery_order' | 'videos_first';
+
+export interface AdTemplateMediaPolicy {
+  includeMedia: boolean;
+  maxImages: number;
+  includeVideo: boolean;
+  mediaOrder: AdTemplateMediaOrder;
+}
+
+export interface AdPreviewMediaItem {
+  id: string;
+  title: string;
+  mediaType: 'image' | 'video';
+  isPrimary: boolean;
+  sortOrder: number;
+  url: string;
+  thumbnailUrl: string;
+  altText: string;
+}
+
 export interface AdTemplate {
   id: string;
   key: string;
@@ -1507,6 +1576,10 @@ export interface AdTemplate {
   includeContactInfo: boolean;
   includeSocialLinks: boolean;
   includeSiteUrl: boolean;
+  includeMedia: boolean;
+  maxImages: number;
+  includeVideo: boolean;
+  mediaOrder: AdTemplateMediaOrder;
   fieldsConfig: AdTemplateFieldConfig[];
   sortOrder: number;
   createdByLabel: string;
@@ -1529,6 +1602,10 @@ export interface AdTemplateWritePayload {
   includeContactInfo?: boolean;
   includeSocialLinks?: boolean;
   includeSiteUrl?: boolean;
+  includeMedia?: boolean;
+  maxImages?: number;
+  includeVideo?: boolean;
+  mediaOrder?: AdTemplateMediaOrder;
   fieldsConfig: AdTemplateFieldConfig[];
   sortOrder?: number;
 }
@@ -1543,6 +1620,10 @@ export interface AdTemplatePreviewResult {
   skippedFields: string[];
   propertyCode: string;
   propertyTitle: string;
+  mediaItems?: AdPreviewMediaItem[];
+  availableMedia?: AdPreviewMediaItem[];
+  mediaPolicy?: AdTemplateMediaPolicy;
+  mediaCount?: number;
 }
 
 export interface AdTemplateAuditLogItem {
@@ -1586,5 +1667,262 @@ export interface BotPreviewResult {
   templateName: string;
   usedFields: string[];
   skippedFields: string[];
+  mediaItems?: AdPreviewMediaItem[];
+  availableMedia?: AdPreviewMediaItem[];
+  mediaPolicy?: AdTemplateMediaPolicy;
+  mediaCount?: number;
+}
+
+export type DataPurgeEntityType =
+  | 'property'
+  | 'customer_request'
+  | 'media_asset'
+  | 'announcement'
+  | 'saved_location'
+  | 'ad_template'
+  | 'coding_rule';
+
+export interface DataPurgeSummary {
+  totalActive: number;
+  totalRecycleBin: number;
+  auditLogsCount: number;
+  byType: Record<
+    DataPurgeEntityType,
+    { label: string; activeCount: number; recycleBinCount: number }
+  >;
+}
+
+export interface DataPurgeCandidate {
+  entityType: DataPurgeEntityType;
+  entityTypeLabel: string;
+  entityId: string;
+  label: string;
+  subLabel: string;
+  status: string;
+  canSoftDelete: boolean;
+  blockReason: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DataPurgeDependencyIssue {
+  code: string;
+  title: string;
+  count?: number;
+}
+
+export interface DataPurgeDependencyResult {
+  entityType: DataPurgeEntityType;
+  entityTypeLabel: string;
+  entityId: string;
+  entityLabel: string;
+  isDeleted: boolean;
+  canPermanentDelete: boolean;
+  blockingDependencies: DataPurgeDependencyIssue[];
+  warnings: DataPurgeDependencyIssue[];
+}
+
+export interface DataPurgeRecycleBinItem {
+  entityType: DataPurgeEntityType;
+  entityTypeLabel: string;
+  entityId: string;
+  label: string;
+  subLabel: string;
+  deletedAt: string | null;
+  deletedBy: string;
+  deleteReason: string;
+  previousStateSnapshot: Record<string, unknown> | null;
+  dependencyAnalysis: DataPurgeDependencyResult | null;
+}
+
+export interface DataPurgeTargetInput {
+  entityType: DataPurgeEntityType;
+  entityId: string;
+}
+
+export interface DataPurgeSoftDeleteResult {
+  moved: Array<{ entityType: DataPurgeEntityType; entityId: string; label: string }>;
+  errors: Array<{ entityType: DataPurgeEntityType; entityId: string; detail: string }>;
+}
+
+export interface DataPurgeRestoreResult {
+  restored: Array<{ entityType: DataPurgeEntityType; entityId: string; label: string }>;
+  errors: Array<{ entityType: DataPurgeEntityType; entityId: string; detail: string; code?: string }>;
+}
+
+export interface DataPurgePermanentDeleteResult {
+  ok: boolean;
+  statusCode: number;
+  detail: string;
+  deleted: Array<{
+    entityType: DataPurgeEntityType;
+    entityId: string;
+    label: string;
+    removedFiles: string[];
+  }>;
+  blocked: Array<{
+    entityType: DataPurgeEntityType;
+    entityId: string;
+    detail: string;
+    dependencies: DataPurgeDependencyResult;
+  }>;
+}
+
+export interface DataPurgeAuditLogEntry {
+  id: string;
+  entityType: DataPurgeEntityType | string;
+  entityId: string;
+  entityLabel: string;
+  actionType: 'soft_delete' | 'restore' | 'permanent_delete' | string;
+  actorId: string;
+  actorUsername: string;
+  actorLabel: string;
+  reason: string;
+  secondaryConfirmed: boolean;
+  confirmationPhrase: string;
+  removedFiles: string[];
+  status: 'success' | 'blocked' | string;
+  errorMessage: string;
+  beforeSnapshot?: Record<string, unknown> | null;
+  afterSnapshot?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export type SmsIrEnvironment = 'sandbox' | 'production';
+export type OtpPurpose = 'register_verify' | 'login_otp' | 'password_reset';
+
+export interface SmsIrSettings {
+  enabled: boolean;
+  environment: SmsIrEnvironment;
+  hasSandboxApiKey: boolean;
+  sandboxApiKeyMasked: string;
+  sandboxKeySource: 'panel' | 'env' | 'none' | string;
+  hasProductionApiKey: boolean;
+  productionApiKeyMasked: string;
+  productionKeySource: 'panel' | 'env' | 'none' | string;
+  sandboxTemplateId: number;
+  productionTemplateId: number | null;
+  parameterName: string;
+  selectedLineNumber: string;
+  otpLength: number;
+  otpExpirySeconds: number;
+  otpResendCooldownSeconds: number;
+  otpMaxAttempts: number;
+  otpMaxResendsPerWindow: number;
+  lastTestedAt: string | null;
+  lastTestStatus: string;
+  lastErrorMessage: string;
+  updatedAt?: string | null;
+}
+
+export interface SmsIrSettingsUpdatePayload {
+  enabled?: boolean;
+  environment?: SmsIrEnvironment;
+  sandboxApiKey?: string;
+  clearSandboxApiKey?: boolean;
+  productionApiKey?: string;
+  clearProductionApiKey?: boolean;
+  sandboxTemplateId?: number;
+  productionTemplateId?: number | null;
+  parameterName?: string;
+  selectedLineNumber?: string;
+  otpLength?: number;
+  otpExpirySeconds?: number;
+  otpResendCooldownSeconds?: number;
+  otpMaxAttempts?: number;
+  otpMaxResendsPerWindow?: number;
+}
+
+export interface SmsIrTemplate {
+  id: number;
+  templateId: number;
+  name: string;
+  content: string;
+  parameterName: string;
+  parameters: string[];
+  type: number;
+  typeLabel: string;
+  status: number;
+  statusLabel: string;
+  editable: boolean;
+  selectableForOtp: boolean;
+  isActive: boolean;
+}
+
+export interface SmsIrMessageLog {
+  id: string;
+  messageId: string;
+  phoneMasked: string;
+  purpose: string;
+  environment: SmsIrEnvironment;
+  templateId: number | null;
+  templateNameSnapshot: string;
+  lineNumber: string;
+  sendStatus: 'sent' | 'failed' | 'sandbox_simulated' | string;
+  gatewayStatusCode: number | null;
+  deliveryState: number | null;
+  deliveryLabel: string;
+  errorMessage: string;
+  lastCheckedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface OtpRequestResult {
+  message: string;
+  maskedPhone: string;
+  environment?: string;
+  expiresInSeconds: number;
+  cooldownSeconds: number;
+  otpLength: number;
+}
+
+export interface ManagedFaqItem {
+  id: string;
+  category: string;
+  question: string;
+  answer: string;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type LegalDocType = 'privacy' | 'terms';
+
+export interface LegalContentSection {
+  id: string;
+  docType: LegalDocType;
+  title: string;
+  summary: string;
+  content: string;
+  isActive: boolean;
+  sortOrder: number;
+  versionLabel: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PublicSiteContentPayload {
+  faqs: ManagedFaqItem[];
+  privacy: LegalContentSection[];
+  terms: LegalContentSection[];
+}
+
+export interface FaqWritePayload {
+  category: string;
+  question: string;
+  answer: string;
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+export interface LegalContentWritePayload {
+  docType: LegalDocType;
+  title: string;
+  summary?: string;
+  content: string;
+  isActive?: boolean;
+  sortOrder?: number;
+  versionLabel?: string;
 }
 

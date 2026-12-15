@@ -28,9 +28,19 @@ def serialize_public_dynamic_values(property_obj) -> list[dict[str, Any]]:
     Prior values for disabled or other-category fields stay safely in DB without leaking publicly.
     """
     category_id = property_obj.category_id
-    values = property_obj.dynamic_values.select_related("field", "selected_option").prefetch_related(
-        "field__categories"
+    category_slug = getattr(getattr(property_obj, "category", None), "slug", "")
+    values = list(
+        property_obj.dynamic_values.select_related("field", "selected_option").prefetch_related(
+            "field__categories"
+        )
     )
+    has_villa_val: bool | None = None
+    if category_slug == "villa_garden":
+        for dv in values:
+            if dv.field.key == "has_villa" and dv.value_bool is not None:
+                has_villa_val = bool(dv.value_bool)
+                break
+
     output: list[dict[str, Any]] = []
     for dv in values:
         fdef = dv.field
@@ -38,6 +48,13 @@ def serialize_public_dynamic_values(property_obj) -> list[dict[str, Any]]:
             continue
         if not fdef.categories.filter(id=category_id).exists():
             continue
+        if category_slug == "villa_garden":
+            if fdef.key == "floor":
+                continue
+            if has_villa_val is True and fdef.key in {"fruit_garden", "plantable_land"}:
+                continue
+            if has_villa_val is False and fdef.key in {"total_floors", "bedrooms", "bathrooms", "year_built"}:
+                continue
 
         resolved_val: Any = None
         display_val: str = ""
@@ -46,7 +63,10 @@ def serialize_public_dynamic_values(property_obj) -> list[dict[str, Any]]:
             display_val = str(dv.value_int)
         elif fdef.field_type == "boolean" and dv.value_bool is not None:
             resolved_val = dv.value_bool
-            display_val = "دارد" if dv.value_bool else "ندارد"
+            if fdef.key == "has_villa":
+                display_val = "بله" if dv.value_bool else "خیر"
+            else:
+                display_val = "دارد" if dv.value_bool else "ندارد"
         elif fdef.field_type == "select" and dv.selected_option_id and dv.selected_option.is_active:
             resolved_val = dv.selected_option.value
             display_val = dv.selected_option.label_fa

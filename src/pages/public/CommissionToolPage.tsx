@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Info, Percent } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
-import { Input, Select } from '../../components/ui/FormControls';
+import { FormattedPriceInput, Select } from '../../components/ui/FormControls';
 import { formatNumberFa, formatTomanParts, toPersianDigits } from '../../lib/formatters';
 import { kashanehApi } from '../../services/kashanehApi';
 import { INITIAL_SITE_SETTINGS } from '../../services/seedData';
@@ -90,36 +90,28 @@ export function CommissionToolPage() {
             </Select>
 
             {dealMode === 'sale' || dealMode === 'presale' ? (
-              <Input
+              <FormattedPriceInput
                 label="مبلغ کل معامله (تومان)"
-                type="number"
-                dir="ltr"
                 value={salePrice}
-                onChange={(e) => setSalePrice(e.target.value)}
+                onValueChange={setSalePrice}
               />
             ) : dealMode === 'mortgage' ? (
-              <Input
+              <FormattedPriceInput
                 label="مبلغ رهن کامل (تومان)"
-                type="number"
-                dir="ltr"
                 value={depositAmount}
-                onChange={(e) => setDepositAmount(e.target.value)}
+                onValueChange={setDepositAmount}
               />
             ) : (
               <>
-                <Input
+                <FormattedPriceInput
                   label="مبلغ رهن / ودیعه (تومان)"
-                  type="number"
-                  dir="ltr"
                   value={depositAmount}
-                  onChange={(e) => setDepositAmount(e.target.value)}
+                  onValueChange={setDepositAmount}
                 />
-                <Input
+                <FormattedPriceInput
                   label="اجاره ماهانه (تومان)"
-                  type="number"
-                  dir="ltr"
                   value={rentAmount}
-                  onChange={(e) => setRentAmount(e.target.value)}
+                  onValueChange={setRentAmount}
                 />
               </>
             )}

@@ -15,7 +15,7 @@ export function FloatingSupportWidgets() {
   if (!showCompare && !showContact) return null;
 
   return (
-    <div className="no-print fixed bottom-5 left-5 z-40 flex flex-col items-start gap-2.5">
+    <div className="no-print fixed bottom-[4.5rem] left-3 z-40 flex flex-col items-start gap-2.5 md:bottom-5 md:left-5">
       {showCompare && (
         <Link
           to="/compare"

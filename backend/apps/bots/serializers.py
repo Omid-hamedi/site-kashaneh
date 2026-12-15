@@ -18,9 +18,17 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
     status_reason = serializers.SerializerMethodField()
     env_enabled = serializers.SerializerMethodField()
     token_configured = serializers.SerializerMethodField()
+    has_token = serializers.SerializerMethodField()
+    token_masked = serializers.SerializerMethodField()
+    credential_source = serializers.SerializerMethodField()
+    env_token_configured = serializers.SerializerMethodField()
     polling_active = serializers.SerializerMethodField()
     capabilities = serializers.SerializerMethodField()
     telethon = serializers.SerializerMethodField()
+    bot_token = serializers.CharField(
+        max_length=256, required=False, allow_blank=True, write_only=True
+    )
+    clear_bot_token = serializers.BooleanField(required=False, default=False, write_only=True)
 
     class Meta:
         model = BotChannelConfig
@@ -42,6 +50,10 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "last_published_at",
             "last_report",
             "token_configured",
+            "has_token",
+            "token_masked",
+            "credential_source",
+            "env_token_configured",
             "polling_active",
             "bot_username",
             "last_heartbeat_at",
@@ -52,6 +64,8 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "last_error_message",
             "capabilities",
             "telethon",
+            "bot_token",
+            "clear_bot_token",
             "updated_at",
         )
         read_only_fields = (
@@ -61,6 +75,10 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "status_reason",
             "env_enabled",
             "token_configured",
+            "has_token",
+            "token_masked",
+            "credential_source",
+            "env_token_configured",
             "polling_active",
             "bot_username",
             "last_published_at",
@@ -74,6 +92,63 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "telethon",
             "updated_at",
         )
+
+    def validate_bot_token(self, value: str) -> str:
+        clean = str(value or "").strip()
+        if not clean:
+            return ""
+        if is_placeholder_value(clean):
+            raise serializers.ValidationError("توکن نمونه قابل ثبت نیست؛ لطفا توکن واقعی ربات را وارد کنید.")
+        if any(ch.isspace() for ch in clean) or len(clean) < 12:
+            raise serializers.ValidationError("فرمت توکن ربات معتبر نیست (حداقل ۱۲ کاراکتر بدون فاصله).")
+        platform = str(getattr(self.instance, "platform", "") or "")
+        if platform == BotChannelConfig.Platform.TELEGRAM and ":" not in clean:
+            raise serializers.ValidationError("فرمت توکن ربات تلگرام نامعتبر است (باید شامل کاراکتر «:» باشد).")
+        return clean
+
+    def validate_allowed_admin_ids(self, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("شناسه مدیران مجاز باید در قالب آرایه ارسال شود.")
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            s = str(item or "").strip()
+            if not s or s in seen:
+                continue
+            seen.add(s)
+            cleaned.append(s[:64])
+        return cleaned
+
+    def update(self, instance: BotChannelConfig, validated_data: dict) -> BotChannelConfig:
+        from .proxy_manager import encrypt_proxy_password
+
+        new_bot_token = str(validated_data.pop("bot_token", "") or "").strip()
+        clear_bot_token = bool(validated_data.pop("clear_bot_token", False))
+        token_changed = False
+
+        if instance.platform in (
+            BotChannelConfig.Platform.TELEGRAM,
+            BotChannelConfig.Platform.RUBIKA,
+        ):
+            if clear_bot_token:
+                if instance.bot_token_encrypted:
+                    token_changed = True
+                instance.bot_token_encrypted = ""
+                setattr(instance, "_token_audit_flag", "cleared_bot_token")
+            elif new_bot_token:
+                encrypted = encrypt_proxy_password(new_bot_token)
+                if encrypted != instance.bot_token_encrypted:
+                    token_changed = True
+                instance.bot_token_encrypted = encrypted
+                setattr(instance, "_token_audit_flag", "updated_bot_token")
+
+        if token_changed:
+            instance.last_error_message = ""
+            instance.update_offset = ""
+
+        return super().update(instance, validated_data)
 
     def _get_eval(self, obj: BotChannelConfig) -> dict:
         cache = getattr(obj, "_evaluated_runtime_status", None)
@@ -95,6 +170,10 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
                     "connection_status": "disconnected",
                     "status_reason": "پیکربندی پلتفرم در تنظیمات مرکزی یافت نشد.",
                     "token_configured": False,
+                    "has_token": False,
+                    "token_masked": "",
+                    "credential_source": "none",
+                    "env_token_configured": False,
                     "env_enabled": False,
                     "listener_active": False,
                 }
@@ -112,6 +191,18 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
 
     def get_token_configured(self, obj: BotChannelConfig) -> bool:
         return bool(self._get_eval(obj)["token_configured"])
+
+    def get_has_token(self, obj: BotChannelConfig) -> bool:
+        return bool(self._get_eval(obj).get("has_token"))
+
+    def get_token_masked(self, obj: BotChannelConfig) -> str:
+        return str(self._get_eval(obj).get("token_masked") or "")
+
+    def get_credential_source(self, obj: BotChannelConfig) -> str:
+        return str(self._get_eval(obj).get("credential_source") or "none")
+
+    def get_env_token_configured(self, obj: BotChannelConfig) -> bool:
+        return bool(self._get_eval(obj).get("env_token_configured"))
 
     def get_polling_active(self, obj: BotChannelConfig) -> bool:
         return bool(self._get_eval(obj)["listener_active"])
@@ -181,6 +272,12 @@ class BotPropertyActionSerializer(serializers.Serializer):
     property_id = serializers.UUIDField()
     destination = serializers.CharField(max_length=160, required=False, allow_blank=True)
     include_price = serializers.BooleanField(required=False, default=True)
+    template_id = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    template_key = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    caption_override = serializers.CharField(max_length=4096, required=False, allow_blank=True)
+    media_ids = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_empty=True, max_length=15
+    )
 
 
 class BotInternalCommandSerializer(serializers.Serializer):

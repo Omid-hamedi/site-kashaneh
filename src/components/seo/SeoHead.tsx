@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { buildCanonicalUrl } from '../../lib/utils';
 
 interface SeoHeadProps {
@@ -45,6 +46,7 @@ export function SeoHead({
   ogSiteName = 'کاشانه',
   schemaData,
 }: SeoHeadProps) {
+  const { publicSiteUrl } = useSiteExperience();
   const keywordsJoined = keywords?.filter(Boolean).join('، ') ?? '';
 
   useEffect(() => {
@@ -73,7 +75,8 @@ export function SeoHead({
       canonicalUrl && canonicalUrl.trim()
         ? canonicalUrl.trim()
         : buildCanonicalUrl(
-            canonicalPath ?? (typeof window !== 'undefined' ? window.location.pathname : '/')
+            canonicalPath ?? (typeof window !== 'undefined' ? window.location.pathname : '/'),
+            publicSiteUrl || undefined,
           );
     upsertMeta('property', 'og:url', canonicalHref);
 
@@ -111,6 +114,7 @@ export function SeoHead({
     ogImage,
     ogSiteName,
     schemaData,
+    publicSiteUrl,
   ]);
 
   return null;

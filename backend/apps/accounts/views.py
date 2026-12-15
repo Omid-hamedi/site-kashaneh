@@ -64,6 +64,20 @@ from .services import (
     update_panel_preferences,
     verify_customer_registration_phone,
 )
+from .smsir_services import (
+    check_smsir_log_delivery,
+    create_smsir_template,
+    delete_smsir_template,
+    fetch_smsir_credit,
+    fetch_smsir_lines,
+    get_or_create_smsir_config,
+    list_smsir_logs,
+    list_smsir_templates,
+    serialize_smsir_config,
+    test_smsir_connection,
+    update_smsir_settings,
+    update_smsir_template,
+)
 
 
 def _client_ip(request) -> str:
@@ -441,22 +455,32 @@ class AdminRoleCollectionView(APIView):
     permission_classes = [IsSuperAdmin]
 
     def get(self, request):
+        from .models import ADMIN_SUBSECTION_CATALOG
+
         list_admin_roles()
         roles = AdminRole.objects.annotate(members_count_val=Count("admin_users")).order_by(
             "-is_system", "name"
         )
-        return Response({"results": AdminRoleSerializer(roles, many=True).data})
+        return Response(
+            {
+                "results": AdminRoleSerializer(roles, many=True).data,
+                "subsection_catalog": {k: list(v) for k, v in ADMIN_SUBSECTION_CATALOG.items()},
+            }
+        )
 
     def post(self, request):
         serializer = AdminRoleWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
+        drawers = d.get("drawer_permissions")
+        if drawers is None:
+            drawers = d.get("permissions", [])
         role_obj = create_or_update_admin_role(
             actor=request.user.account,
             name=d["name"],
-            slug=d.get("slug", ""),
+            slug=d.get("slug") or d.get("key") or "",
             description=d.get("description", ""),
-            drawer_permissions=d.get("drawer_permissions", []),
+            drawer_permissions=drawers,
             crud_permissions=d.get("crud_permissions", {}),
             action_permissions=d.get("action_permissions", []),
             subsection_permissions=d.get("subsection_permissions", {}),
@@ -475,13 +499,19 @@ class AdminRoleDetailView(APIView):
         existing = AdminRole.objects.filter(id=role_id).first()
         if not existing:
             return Response({"detail": "نقش مورد نظر یافت نشد."}, status=status.HTTP_404_NOT_FOUND)
+        if "drawer_permissions" in d:
+            drawers = d["drawer_permissions"]
+        elif "permissions" in d:
+            drawers = d["permissions"]
+        else:
+            drawers = existing.drawer_permissions
         role_obj = create_or_update_admin_role(
             actor=request.user.account,
             role_id=str(role_id),
             name=d.get("name", existing.name),
-            slug=d.get("slug", existing.slug),
+            slug=d.get("slug") or d.get("key") or existing.slug,
             description=d.get("description", existing.description),
-            drawer_permissions=d.get("drawer_permissions", existing.drawer_permissions),
+            drawer_permissions=drawers,
             crud_permissions=d.get("crud_permissions", existing.crud_permissions),
             action_permissions=d.get("action_permissions", existing.action_permissions),
             subsection_permissions=d.get("subsection_permissions", existing.subsection_permissions),
@@ -489,8 +519,26 @@ class AdminRoleDetailView(APIView):
         return Response(AdminRoleSerializer(role_obj).data)
 
     def delete(self, request, role_id):
-        delete_admin_role(actor=request.user.account, role_id=str(role_id))
-        return Response({"deleted": True, "id": str(role_id)})
+        body = request.data if isinstance(request.data, dict) else {}
+        unassign_raw = (
+            request.query_params.get("unassign_users")
+            if "unassign_users" in request.query_params
+            else body.get("unassign_users", body.get("unassignUsers", False))
+        )
+        unassign_users = str(unassign_raw).lower() in {"1", "true", "yes"}
+        reassign_role_id = (
+            request.query_params.get("reassign_role_id")
+            or body.get("reassign_role_id")
+            or body.get("reassignRoleId")
+            or None
+        )
+        result = delete_admin_role(
+            actor=request.user.account,
+            role_id=str(role_id),
+            unassign_users=unassign_users,
+            reassign_role_id=str(reassign_role_id) if reassign_role_id else None,
+        )
+        return Response(result)
 
 
 class AdminRoleAuditListView(APIView):
@@ -587,3 +635,120 @@ class AdminUserLoginEventListView(APIView):
                 "results": UserLoginEventSerializer(qs[:200], many=True).data,
             }
         )
+
+
+class AdminSmsSettingsView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def get(self, request):
+        cfg = get_or_create_smsir_config()
+        return Response(serialize_smsir_config(cfg))
+
+    def put(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        return Response(update_smsir_settings(actor=request.user.account, data=body))
+
+    def patch(self, request):
+        return self.put(request)
+
+
+class AdminSmsTestConnectionView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def post(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        env_override = body.get("environment")
+        result = test_smsir_connection(
+            actor=request.user.account,
+            env_override=str(env_override).strip().lower() if env_override else None,
+        )
+        return Response(result)
+
+
+class AdminSmsCreditView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def get(self, request):
+        env_override = (request.query_params.get("environment") or "").strip().lower() or None
+        return Response(fetch_smsir_credit(env_override=env_override))
+
+
+class AdminSmsLinesView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def get(self, request):
+        env_override = (request.query_params.get("environment") or "").strip().lower() or None
+        return Response(fetch_smsir_lines(env_override=env_override))
+
+
+class AdminSmsTemplateCollectionView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def get(self, request):
+        env_override = (request.query_params.get("environment") or "").strip().lower() or None
+        return Response(list_smsir_templates(env_override=env_override))
+
+    def post(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        env_override = body.get("environment") or request.query_params.get("environment")
+        created = create_smsir_template(
+            actor=request.user.account,
+            name=str(body.get("name") or ""),
+            content=str(body.get("content") or ""),
+            env_override=str(env_override).strip().lower() if env_override else None,
+        )
+        return Response(created, status=status.HTTP_201_CREATED)
+
+
+class AdminSmsTemplateDetailView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def put(self, request, template_id: int):
+        body = request.data if isinstance(request.data, dict) else {}
+        env_override = body.get("environment") or request.query_params.get("environment")
+        updated = update_smsir_template(
+            actor=request.user.account,
+            template_id=int(template_id),
+            name=str(body.get("name") or ""),
+            content=str(body.get("content") or ""),
+            env_override=str(env_override).strip().lower() if env_override else None,
+        )
+        return Response(updated)
+
+    def patch(self, request, template_id: int):
+        return self.put(request, template_id)
+
+    def delete(self, request, template_id: int):
+        env_override = request.query_params.get("environment")
+        result = delete_smsir_template(
+            actor=request.user.account,
+            template_id=int(template_id),
+            env_override=str(env_override).strip().lower() if env_override else None,
+        )
+        return Response(result)
+
+
+class AdminSmsLogListView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def get(self, request):
+        env_filter = (request.query_params.get("environment") or "").strip().lower()
+        status_filter = (request.query_params.get("status") or "").strip().lower()
+        results = list_smsir_logs(env_filter=env_filter, status_filter=status_filter)
+        return Response({"results": results})
+
+
+class AdminSmsLogDeliveryCheckView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("settings")]
+
+    def post(self, request, message_id: str):
+        return Response(check_smsir_log_delivery(message_id=message_id))
+

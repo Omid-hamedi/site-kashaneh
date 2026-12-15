@@ -22,6 +22,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
+import { SmsIrAdminSection } from '../../components/admin/SmsIrAdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -862,34 +864,22 @@ export function AdminExternalConnectionsPage() {
       {!loading && !error && overview && (
         <div className="space-y-6">
           {/* Section 1: Routing Policy Header & Active Telemetry */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex flex-col gap-4 border-b border-slate-100 pb-5 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#D4AF37]">
-                    <Globe className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                      سیاست مسیریابی ترافیک Telegram Bot API
-                    </h2>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <Badge variant={modeInfo.variant}>{modeInfo.label}</Badge>
-                      {overview.telegramConfig.activeProxyName && (
-                        <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                          پروکسی فعال: {overview.telegramConfig.activeProxyName}
-                        </span>
-                      )}
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        | آماده جایگزینی (Standby):{' '}
-                        {toPersianDigits(overview.telegramConfig.standbyEligibleCount)} مورد
-                      </span>
-                    </div>
-                  </div>
-                </div>
+          <AdminSection
+            title="سیاست مسیریابی ترافیک Telegram Bot API"
+            description={`آماده جایگزینی (Standby): ${toPersianDigits(overview.telegramConfig.standbyEligibleCount)} مورد`}
+            icon={<Globe className="h-4 w-4" />}
+            badge={
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant={modeInfo.variant}>{modeInfo.label}</Badge>
+                {overview.telegramConfig.activeProxyName && (
+                  <Badge variant="success">پروکسی فعال: {overview.telegramConfig.activeProxyName}</Badge>
+                )}
               </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
+            }
+            variant="gold"
+            persistKey="ext_conn_routing_policy"
+            headerActions={
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="outline"
@@ -908,7 +898,8 @@ export function AdminExternalConnectionsPage() {
                   افزودن پروکسی
                 </Button>
               </div>
-            </div>
+            }
+          >
 
             <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
               <div className="space-y-3.5 lg:col-span-7">
@@ -1005,24 +996,23 @@ export function AdminExternalConnectionsPage() {
                 </Button>
               </form>
             </div>
-          </div>
+          </AdminSection>
 
           {/* Section 2: Telegram Proxy Pool */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
-              <div>
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  فهرست پروکسی های تلگرام ({formatNumberFa(overview.telegramProxies.length)})
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  سوییچ زنده بین پروکسی ها تنها پس از تایید سلامت اتصال به Telegram API انجام می شود.
-                </p>
-              </div>
+          <AdminSection
+            title={`فهرست پروکسی های تلگرام (${formatNumberFa(overview.telegramProxies.length)})`}
+            description="سوییچ زنده بین پروکسی ها تنها پس از تایید سلامت اتصال به Telegram API انجام می شود."
+            icon={<Wifi className="h-4 w-4" />}
+            variant="default"
+            persistKey="ext_conn_proxy_pool"
+            bodyClassName="p-0 sm:p-0"
+            headerActions={
               <Button size="sm" variant="outline" onClick={loadData}>
                 <RefreshCw className="h-3.5 w-3.5" />
                 بروزرسانی لیست
               </Button>
-            </div>
+            }
+          >
 
             {overview.telegramProxies.length === 0 ? (
               <div className="p-8">
@@ -1203,21 +1193,19 @@ export function AdminExternalConnectionsPage() {
                 </table>
               </div>
             )}
-          </div>
+          </AdminSection>
 
           {/* Section 3: MTProto Honest Info & Extensible Services Registry */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Services Registry */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  رجیستری سرویس های خارجی سامانه (معماری توسعه پذیر)
-                </h2>
-              </div>
-              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                در فاز اول، مدیریت پروکسی منحصرا برای تلگرام فعال شده و سرویس های روبیکا، نشان و چت بات بدون تغییر روی مسیر مستقیم باقی می مانند.
-              </p>
+            <AdminSection
+              title="رجیستری سرویس های خارجی سامانه (معماری توسعه پذیر)"
+              description="مدیریت پروکسی برای تلگرام فعال شده و سایر سرویس ها طبق سیاست خود متصل می شوند."
+              icon={<Sparkles className="h-4 w-4" />}
+              variant="sky"
+              persistKey="ext_conn_services_registry"
+              className="lg:col-span-7"
+            >
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {overview.services.map((svc) => (
@@ -1248,10 +1236,17 @@ export function AdminExternalConnectionsPage() {
                   </div>
                 ))}
               </div>
-            </div>
+            </AdminSection>
 
             {/* Honest MTProto & Security Notice */}
-            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5 dark:border-slate-800 dark:bg-[#0B172A]">
+            <AdminSection
+              title="پروتکل ها، MTProto و امنیت VPS"
+              icon={<ShieldCheck className="h-4 w-4" />}
+              variant="cream"
+              persistKey="ext_conn_security_notice"
+              className="lg:col-span-5"
+              bodyClassName="space-y-4"
+            >
               <div className="rounded-xl border border-amber-300/60 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-950/20">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -1286,16 +1281,18 @@ export function AdminExternalConnectionsPage() {
                   </li>
                 </ul>
               </div>
-            </div>
+            </AdminSection>
           </div>
 
           {/* Section 4: Recent Events */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                تاریخچه رویدادها و Failover پروکسی تلگرام
-              </h2>
-            </div>
+          <AdminSection
+            title="تاریخچه رویدادها و Failover پروکسی تلگرام"
+            icon={<Activity className="h-4 w-4" />}
+            variant="slate"
+            persistKey="ext_conn_recent_events"
+            defaultOpen={false}
+            bodyClassName="p-0 sm:p-0"
+          >
             {overview.recentEvents.length === 0 ? (
               <div className="px-6 py-8 text-center text-xs text-slate-500">
                 هنوز رویدادی برای مدیریت پروکسی ثبت نشده است.
@@ -1335,7 +1332,10 @@ export function AdminExternalConnectionsPage() {
                 ))}
               </div>
             )}
-          </div>
+          </AdminSection>
+
+          {/* SMS.ir Dedicated OTP Gateway Section */}
+          <SmsIrAdminSection />
         </div>
       )}
 

@@ -17,6 +17,14 @@ from .views import (
     AdminSessionListView,
     AdminSessionRevokeView,
     AdminSessionVerifyView,
+    AdminSmsCreditView,
+    AdminSmsLinesView,
+    AdminSmsLogDeliveryCheckView,
+    AdminSmsLogListView,
+    AdminSmsSettingsView,
+    AdminSmsTemplateCollectionView,
+    AdminSmsTemplateDetailView,
+    AdminSmsTestConnectionView,
     AdminTOTPDisableView,
     AdminTOTPSetupView,
     AdminTOTPVerifyView,
@@ -86,6 +94,22 @@ admin_auth_urlpatterns = [
         name="admin-panel-preferences-reset",
     ),
     path("admin/user-logins/", AdminUserLoginEventListView.as_view(), name="admin-user-logins"),
+    path("admin/sms/settings/", AdminSmsSettingsView.as_view(), name="admin-sms-settings"),
+    path("admin/sms/test/", AdminSmsTestConnectionView.as_view(), name="admin-sms-test"),
+    path("admin/sms/credit/", AdminSmsCreditView.as_view(), name="admin-sms-credit"),
+    path("admin/sms/lines/", AdminSmsLinesView.as_view(), name="admin-sms-lines"),
+    path("admin/sms/templates/", AdminSmsTemplateCollectionView.as_view(), name="admin-sms-templates"),
+    path(
+        "admin/sms/templates/<int:template_id>/",
+        AdminSmsTemplateDetailView.as_view(),
+        name="admin-sms-template-detail",
+    ),
+    path("admin/sms/logs/", AdminSmsLogListView.as_view(), name="admin-sms-logs"),
+    path(
+        "admin/sms/logs/<str:message_id>/check-delivery/",
+        AdminSmsLogDeliveryCheckView.as_view(),
+        name="admin-sms-log-check-delivery",
+    ),
 ]
 
 urlpatterns = customer_urlpatterns + admin_auth_urlpatterns

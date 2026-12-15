@@ -17,6 +17,7 @@ class PropertyMedia(UUIDTimeStampedModel):
         LIBRARY = "library", "کتابخانه رسانه"
         CMS = "cms", "اسلاید و صفحات سایت"
         BRAND_LOGO = "brand_logo", "نشان برند"
+        FAVICON = "favicon", "آیکون سایت (Favicon)"
         REQUEST = "request", "درخواست مشتری"
 
     property = models.ForeignKey(
@@ -45,6 +46,12 @@ class PropertyMedia(UUIDTimeStampedModel):
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_primary = models.BooleanField(default=False)
     alt_text = models.CharField(max_length=220, blank=True)
+    content_hash = models.CharField(max_length=64, blank=True, db_index=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "kashaneh_property_media"

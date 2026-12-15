@@ -1,17 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Calendar,
   Edit3,
   ExternalLink,
   Eye,
+  Film,
+  Home,
+  Image as ImageIcon,
   Lock,
+  MapPin,
   RotateCcw,
   Send,
   User,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
 import { StatusIndicator } from '../../components/property/StatusIndicator';
 import { SeoHead } from '../../components/seo/SeoHead';
@@ -62,6 +69,7 @@ export function AdminPropertyDetailPage() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [botDestination, setBotDestination] = useState<string>('');
   const [botCaption, setBotCaption] = useState<string>('');
+  const [selectedBotMediaIds, setSelectedBotMediaIds] = useState<string[] | null>(null);
   const [botPreviewMeta, setBotPreviewMeta] = useState<BotPreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [publishingBot, setPublishingBot] = useState(false);
@@ -122,17 +130,24 @@ export function AdminPropertyDetailPage() {
   const loadBotPreview = async (
     propId: string,
     platform: 'telegram' | 'telegram_supplemental' | 'rubika',
-    templateId: string
+    templateId: string,
+    mediaIdsOverride?: string[] | null
   ) => {
     setLoadingPreview(true);
     try {
       const res = await kashanehApi.previewBotProperty(platform, {
         propertyId: propId,
         ...(templateId ? { templateId } : {}),
+        ...(mediaIdsOverride !== undefined && mediaIdsOverride !== null
+          ? { mediaIds: mediaIdsOverride }
+          : {}),
       });
       setBotPreviewMeta(res);
       setBotCaption(res.caption);
       setBotDestination((prev) => prev || res.destination);
+      if (mediaIdsOverride === undefined || mediaIdsOverride === null) {
+        setSelectedBotMediaIds((res.mediaItems ?? []).map((m) => m.id));
+      }
     } catch (err) {
       showToast(
         'خطا در پیش نمایش ربات',
@@ -144,10 +159,30 @@ export function AdminPropertyDetailPage() {
     }
   };
 
+  const handleToggleBotMedia = (mediaId: string) => {
+    const cur = selectedBotMediaIds ?? (botPreviewMeta?.mediaItems ?? []).map((m) => m.id);
+    if (cur.includes(mediaId)) {
+      setSelectedBotMediaIds(cur.filter((id) => id !== mediaId));
+    } else {
+      setSelectedBotMediaIds([...cur, mediaId]);
+    }
+  };
+
+  const handleMoveBotMedia = (mediaId: string, dir: -1 | 1) => {
+    const cur = [...(selectedBotMediaIds ?? (botPreviewMeta?.mediaItems ?? []).map((m) => m.id))];
+    const idx = cur.indexOf(mediaId);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= cur.length) return;
+    const [removed] = cur.splice(idx, 1);
+    cur.splice(target, 0, removed);
+    setSelectedBotMediaIds(cur);
+  };
+
   const handleOpenBotModal = async () => {
     if (!property) return;
     setBotModalOpen(true);
     setBotDestination('');
+    setSelectedBotMediaIds(null);
     if (adTemplates.length === 0) {
       try {
         const res = await kashanehApi.listAdTemplates({ activeOnly: true });
@@ -156,7 +191,7 @@ export function AdminPropertyDetailPage() {
         // fallback cleanly to default resolution
       }
     }
-    await loadBotPreview(property.id, botPlatform, selectedTemplateId);
+    await loadBotPreview(property.id, botPlatform, selectedTemplateId, null);
   };
 
   const handlePublishToBot = async () => {
@@ -168,6 +203,7 @@ export function AdminPropertyDetailPage() {
         ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
         ...(botCaption.trim() ? { captionOverride: botCaption.trim() } : {}),
         ...(botDestination.trim() ? { destination: botDestination.trim() } : {}),
+        ...(selectedBotMediaIds !== null ? { mediaIds: selectedBotMediaIds } : {}),
       });
       setPubJobs((prev) => [job, ...prev]);
       setBotModalOpen(false);
@@ -241,17 +277,12 @@ export function AdminPropertyDetailPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="space-y-6 lg:col-span-8">
             {/* Summary Card */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="gold">{categoryLabel(property.category)}</Badge>
-                  <Badge variant="navy">{dealTypeLabel(property.dealType)}</Badge>
-                  <span className="font-mono text-xs font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
-                    {property.code}
-                  </span>
-                  {property.isFeatured && <Badge variant="success">ملک ویژه</Badge>}
-                </div>
-
+            <AdminSection
+              title={`اطلاعات عمومی پرونده (${property.code})`}
+              icon={<Home className="h-4 w-4" />}
+              variant="gold"
+              persistKey="prop_detail_summary"
+              headerActions={
                 <div className="flex items-center gap-2">
                   <StatusIndicator
                     status={property.status}
@@ -264,6 +295,15 @@ export function AdminPropertyDetailPage() {
                     </Button>
                   )}
                 </div>
+              }
+            >
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
+                <Badge variant="gold">{categoryLabel(property.category)}</Badge>
+                <Badge variant="navy">{dealTypeLabel(property.dealType)}</Badge>
+                <span className="font-mono text-xs font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
+                  {property.code}
+                </span>
+                {property.isFeatured && <Badge variant="success">ملک ویژه</Badge>}
               </div>
 
               <h2 className="mt-4 text-xl font-extrabold text-[#0B1F3A] dark:text-white">
@@ -329,44 +369,118 @@ export function AdminPropertyDetailPage() {
                     <strong className="tabular-nums">{formatNumberFa(property.landArea)} متر</strong>
                   </div>
                 )}
-                {typeof property.bedrooms === 'number' && (
-                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-                    <span className="text-slate-500">تعداد خواب:</span>{' '}
-                    <strong className="tabular-nums">{formatNumberFa(property.bedrooms)}</strong>
-                  </div>
-                )}
-                {typeof property.floor === 'number' && (
-                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-                    <span className="text-slate-500">طبقه:</span>{' '}
-                    <strong className="tabular-nums">
-                      {formatNumberFa(property.floor)}
-                      {property.totalFloors ? ` از ${formatNumberFa(property.totalFloors)}` : ''}
-                    </strong>
-                  </div>
-                )}
-                {property.yearBuilt && (
-                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-                    <span className="text-slate-500">سال ساخت:</span>{' '}
-                    <strong className="tabular-nums">{toPersianDigits(property.yearBuilt)}</strong>
-                  </div>
-                )}
-                {property.documentType && (
-                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-                    <span className="text-slate-500">وضعیت سند:</span>{' '}
-                    <strong>{property.documentType}</strong>
-                  </div>
-                )}
-                {property.category === 'courtyard' && (
+                {property.category === 'villa_garden' ? (
                   <>
-                    <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-                      <span className="text-slate-500">قابل سکونت:</span>{' '}
-                      <strong>{property.habitable ? 'بله' : 'نیازمند بازسازی / کلنگی'}</strong>
-                    </div>
-                    <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
-                      <span className="text-slate-500">کوچه ماشین رو:</span>{' '}
-                      <strong>{property.carAccessibleAlley ? 'دارد' : 'ندارد'}</strong>
-                    </div>
+                    {property.documentType && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">نوع سند:</span>{' '}
+                        <strong>{property.documentType}</strong>
+                      </div>
+                    )}
+                    {typeof property.hasVilla === 'boolean' && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">ویلا دارد:</span>{' '}
+                        <strong>{property.hasVilla ? 'بله' : 'خیر'}</strong>
+                      </div>
+                    )}
+                    {property.hasVilla !== false ? (
+                      <>
+                        {typeof property.totalFloors === 'number' && (
+                          <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                            <span className="text-slate-500">تعداد طبقات:</span>{' '}
+                            <strong className="tabular-nums">{formatNumberFa(property.totalFloors)}</strong>
+                          </div>
+                        )}
+                        {typeof property.bedrooms === 'number' && (
+                          <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                            <span className="text-slate-500">تعداد اتاق خواب:</span>{' '}
+                            <strong className="tabular-nums">{formatNumberFa(property.bedrooms)}</strong>
+                          </div>
+                        )}
+                        {typeof property.bathrooms === 'number' && (
+                          <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                            <span className="text-slate-500">تعداد سرویس بهداشتی:</span>{' '}
+                            <strong className="tabular-nums">{formatNumberFa(property.bathrooms)}</strong>
+                          </div>
+                        )}
+                        {property.yearBuilt && (
+                          <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                            <span className="text-slate-500">سال ساخت:</span>{' '}
+                            <strong className="tabular-nums">{toPersianDigits(property.yearBuilt)}</strong>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {typeof property.fruitGarden === 'boolean' && (
+                          <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                            <span className="text-slate-500">باغ میوه:</span>{' '}
+                            <strong>{property.fruitGarden ? 'بله' : 'خیر'}</strong>
+                          </div>
+                        )}
+                        {typeof property.plantableLand === 'boolean' && (
+                          <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                            <span className="text-slate-500">زمین خالی مناسب برای کاشت:</span>{' '}
+                            <strong>{property.plantableLand ? 'بله' : 'خیر'}</strong>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
+                ) : (
+                  <>
+                    {typeof property.bedrooms === 'number' && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">تعداد خواب:</span>{' '}
+                        <strong className="tabular-nums">{formatNumberFa(property.bedrooms)}</strong>
+                      </div>
+                    )}
+                    {typeof property.bathrooms === 'number' && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">تعداد سرویس:</span>{' '}
+                        <strong className="tabular-nums">{formatNumberFa(property.bathrooms)}</strong>
+                      </div>
+                    )}
+                    {typeof property.floor === 'number' && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">طبقه:</span>{' '}
+                        <strong className="tabular-nums">
+                          {formatNumberFa(property.floor)}
+                          {property.totalFloors ? ` از ${formatNumberFa(property.totalFloors)}` : ''}
+                        </strong>
+                      </div>
+                    )}
+                    {property.yearBuilt && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">سال ساخت:</span>{' '}
+                        <strong className="tabular-nums">{toPersianDigits(property.yearBuilt)}</strong>
+                      </div>
+                    )}
+                    {property.documentType && (
+                      <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                        <span className="text-slate-500">وضعیت سند:</span>{' '}
+                        <strong>{property.documentType}</strong>
+                      </div>
+                    )}
+                    {property.category === 'courtyard' && (
+                      <>
+                        <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                          <span className="text-slate-500">قابل سکونت:</span>{' '}
+                          <strong>{property.habitable ? 'بله' : 'نیازمند بازسازی / کلنگی'}</strong>
+                        </div>
+                        <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                          <span className="text-slate-500">کوچه ماشین رو:</span>{' '}
+                          <strong>{property.carAccessibleAlley ? 'دارد' : 'ندارد'}</strong>
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+                {typeof property.waterChannelsCount === 'number' && (
+                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                    <span className="text-slate-500">تعداد راه آب:</span>{' '}
+                    <strong className="tabular-nums">{formatNumberFa(property.waterChannelsCount)}</strong>
+                  </div>
                 )}
               </div>
 
@@ -391,14 +505,16 @@ export function AdminPropertyDetailPage() {
                   ))}
                 </div>
               )}
-            </div>
+            </AdminSection>
 
             {/* Gallery Preview */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                تصاویر ملک ({formatNumberFa(property.images.length)})
-              </h3>
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <AdminSection
+              title={`تصاویر ملک (${formatNumberFa(property.images.length)})`}
+              icon={<ImageIcon className="h-4 w-4" />}
+              variant="slate"
+              persistKey="prop_detail_gallery"
+            >
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {property.images.map((img) => (
                   <div
                     key={img.id}
@@ -413,37 +529,45 @@ export function AdminPropertyDetailPage() {
                   ویدیو پیوست: <span dir="ltr">{property.videoUrl}</span>
                 </p>
               )}
-            </div>
+            </AdminSection>
 
             {/* Exact Map for Admin */}
-            <InteractiveLocationMap
-              city={property.city}
-              district={property.district}
-              address={property.confidential.exactAddress}
-              approximateMode={false}
-              locationSelected={
-                adminLocation
-                  ? adminLocation.locationSelected
-                  : Boolean(property.locationSelected !== false && property.coordinates)
-              }
-              coordinates={
-                adminLocation?.locationSelected &&
-                adminLocation.latitude !== null &&
-                adminLocation.longitude !== null
-                  ? { lat: adminLocation.latitude, lng: adminLocation.longitude }
-                  : property.coordinates ?? null
-              }
-            />
+            <AdminSection
+              title="موقعیت مکانی دقیق روی نقشه (نمای مدیر)"
+              icon={<MapPin className="h-4 w-4" />}
+              variant="sky"
+              persistKey="prop_detail_map"
+            >
+              <InteractiveLocationMap
+                city={property.city}
+                district={property.district}
+                address={property.confidential.exactAddress}
+                approximateMode={false}
+                locationSelected={
+                  adminLocation
+                    ? adminLocation.locationSelected
+                    : Boolean(property.locationSelected !== false && property.coordinates)
+                }
+                coordinates={
+                  adminLocation?.locationSelected &&
+                  adminLocation.latitude !== null &&
+                  adminLocation.longitude !== null
+                    ? { lat: adminLocation.latitude, lng: adminLocation.longitude }
+                    : property.coordinates ?? null
+                }
+              />
+            </AdminSection>
           </div>
 
           <div className="space-y-6 lg:col-span-4">
             {/* Confidential Box */}
-            <div className="rounded-2xl border border-amber-300 bg-amber-50/60 p-6 dark:border-amber-900/50 dark:bg-amber-950/20">
-              <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
-                <Lock className="h-4 w-4" />
-                <h3 className="text-base font-bold">اطلاعات محرمانه پرونده</h3>
-              </div>
-              <div className="mt-4 space-y-3 text-xs">
+            <AdminSection
+              title="اطلاعات محرمانه پرونده"
+              icon={<Lock className="h-4 w-4" />}
+              variant="cream"
+              persistKey="prop_detail_confidential"
+            >
+              <div className="space-y-3 text-xs">
                 <div>
                   <span className="text-slate-500">نام مالک:</span>
                   <p className="mt-0.5 font-bold text-slate-900 dark:text-white">
@@ -474,15 +598,16 @@ export function AdminPropertyDetailPage() {
                   باز کردن مدیریت محرمانه و مذاکرات
                 </Button>
               </Link>
-            </div>
+            </AdminSection>
 
             {/* Metadata & Assignee */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2 text-[#0B1F3A] dark:text-[#D4AF37]">
-                <Calendar className="h-4 w-4" />
-                <h3 className="text-base font-bold">مسئول پیگیری و تاریخ ها</h3>
-              </div>
-              <div className="mt-4 space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
+            <AdminSection
+              title="مسئول پیگیری و تاریخ ها"
+              icon={<Calendar className="h-4 w-4" />}
+              variant="default"
+              persistKey="prop_detail_meta"
+            >
+              <div className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
                 <p className="flex items-center gap-1.5">
                   <User className="h-3.5 w-3.5 text-[#C59B27]" />
                   مسئول فایل: <strong>{property.assigneeName ?? property.advisor.name}</strong>
@@ -492,26 +617,26 @@ export function AdminPropertyDetailPage() {
                 <p>تاریخ انقضا: {property.expiresAt ? formatDateFa(property.expiresAt) : 'بدون انقضا'}</p>
                 <p>بازدید ثبت شده: {formatNumberFa(property.viewsCount)}</p>
               </div>
-            </div>
+            </AdminSection>
 
             {/* Publication Jobs Summary */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-[#0B1F3A] dark:text-[#D4AF37]">
-                  <Send className="h-4 w-4" />
-                  <h3 className="text-base font-bold">وضعیت انتشار در شبکه ها</h3>
-                </div>
-                <Link to="/admin/integrations" className="text-xs font-semibold text-[#C59B27]">
+            <AdminSection
+              title="وضعیت انتشار در شبکه ها"
+              icon={<Send className="h-4 w-4" />}
+              variant="jade"
+              persistKey="prop_detail_pub_jobs"
+              headerActions={
+                <Link to="/admin/integrations" className="text-xs font-semibold text-[#C59B27] hover:underline">
                   مدیریت ربات ها
                 </Link>
-              </div>
-
+              }
+            >
               {pubJobs.length === 0 ? (
-                <p className="mt-3 text-xs text-slate-500">
+                <p className="text-xs text-slate-500">
                   هنوز رویداد انتشاری برای این فایل ثبت نشده است.
                 </p>
               ) : (
-                <div className="mt-4 space-y-2.5">
+                <div className="space-y-2.5">
                   {pubJobs.map((job) => (
                     <div
                       key={job.id}
@@ -536,7 +661,7 @@ export function AdminPropertyDetailPage() {
                   ))}
                 </div>
               )}
-            </div>
+            </AdminSection>
           </div>
         </div>
       )}
@@ -581,7 +706,7 @@ export function AdminPropertyDetailPage() {
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setSelectedTemplateId(nextId);
-                  void loadBotPreview(property.id, botPlatform, nextId);
+                  void loadBotPreview(property.id, botPlatform, nextId, null);
                 }}
               >
                 <option value="">قالب پیش فرض متناسب با دسته و معامله</option>
@@ -607,7 +732,7 @@ export function AdminPropertyDetailPage() {
                   variant="outline"
                   size="sm"
                   isLoading={loadingPreview}
-                  onClick={() => void loadBotPreview(property.id, botPlatform, selectedTemplateId)}
+                  onClick={() => void loadBotPreview(property.id, botPlatform, selectedTemplateId, null)}
                 >
                   <Eye className="h-4 w-4" />
                   تولید مجدد از قالب
@@ -623,10 +748,94 @@ export function AdminPropertyDetailPage() {
 
             <Textarea
               label="متن نهایی آگهی (قابل ویرایش پیش از انتشار)"
-              rows={10}
+              rows={8}
               value={botCaption}
               onChange={(e) => setBotCaption(e.target.value)}
             />
+
+            {botPreviewMeta && (botPreviewMeta.availableMedia?.length ?? 0) > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
+                <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ImageIcon className="h-4 w-4 text-[#C59B27]" />
+                    رسانه های پیوست از آرشیو ملک (
+                    {toPersianDigits(
+                      (selectedBotMediaIds ?? (botPreviewMeta.mediaItems ?? []).map((m) => m.id)).length
+                    )}{' '}
+                    از {toPersianDigits(botPreviewMeta.availableMedia?.length ?? 0)})
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {(botPreviewMeta.availableMedia ?? []).map((media) => {
+                    const activeList =
+                      selectedBotMediaIds ?? (botPreviewMeta.mediaItems ?? []).map((m) => m.id);
+                    const selIdx = activeList.indexOf(media.id);
+                    const isChecked = selIdx >= 0;
+                    return (
+                      <div
+                        key={media.id}
+                        className={`rounded-lg border p-1.5 ${
+                          isChecked
+                            ? 'border-[#C59B27] bg-white dark:bg-[#0B172A]'
+                            : 'border-slate-200 bg-slate-100/60 opacity-60 dark:border-slate-800 dark:bg-[#0B172A]/40'
+                        }`}
+                      >
+                        <div className="relative aspect-[4/3] overflow-hidden rounded bg-slate-950">
+                          {media.mediaType === 'video' ? (
+                            <div className="flex h-full w-full items-center justify-center text-white">
+                              <Film className="h-5 w-5 text-[#C59B27]" />
+                            </div>
+                          ) : (
+                            <SafeImage src={media.thumbnailUrl || media.url} alt={media.altText || media.title} />
+                          )}
+                          {media.isPrimary && (
+                            <span className="absolute top-1 right-1 rounded bg-[#C59B27] px-1 py-0.5 text-[9px] font-bold text-[#060F1D]">
+                              اصلی
+                            </span>
+                          )}
+                          {isChecked && (
+                            <span className="absolute bottom-1 left-1 rounded bg-[#0B1F3A]/90 px-1 py-0.5 text-[9px] font-bold text-white tabular-nums">
+                              #{toPersianDigits(selIdx + 1)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex items-center justify-between">
+                          <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleBotMedia(media.id)}
+                              className="h-3.5 w-3.5 accent-[#C59B27]"
+                            />
+                            <span>پیوست</span>
+                          </label>
+                          {isChecked && (
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={selIdx === 0}
+                                onClick={() => handleMoveBotMedia(media.id, -1)}
+                                className="cursor-pointer rounded border border-slate-200 p-0.5 disabled:opacity-35 dark:border-slate-700"
+                              >
+                                <ArrowUp className="h-2.5 w-2.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={selIdx === activeList.length - 1}
+                                onClick={() => handleMoveBotMedia(media.id, 1)}
+                                className="cursor-pointer rounded border border-slate-200 p-0.5 disabled:opacity-35 dark:border-slate-700"
+                              >
+                                <ArrowDown className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="flex justify-end gap-2">
               <Button

@@ -104,6 +104,16 @@ export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) 
   } else if (property.category === 'courtyard') {
     if (property.habitable) verifiedHighlights.push('قابل سکونت');
     if (property.carAccessibleAlley) verifiedHighlights.push('کوچه ماشین رو');
+  } else if (property.category === 'villa_garden') {
+    if (property.hasVilla === false) {
+      if (property.fruitGarden) verifiedHighlights.push('باغ میوه');
+      if (property.plantableLand) verifiedHighlights.push('زمین مناسب کاشت');
+    } else if (property.hasVilla === true) {
+      if (property.totalFloors) verifiedHighlights.push(`ویلا ${formatNumberFa(property.totalFloors)} طبقه`);
+    }
+    if (verifiedHighlights.length < 3 && property.features.length > 0) {
+      verifiedHighlights.push(...property.features.slice(0, 3 - verifiedHighlights.length));
+    }
   } else if (property.category === 'shop' || property.category === 'industrial') {
     if (property.utilities && property.utilities.length > 0) {
       verifiedHighlights.push(`انشعابات: ${property.utilities.slice(0, 2).join('، ')}`);
@@ -145,7 +155,7 @@ export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) 
                 aria-label={inCompare ? 'حذف از مقایسه' : 'افزودن به مقایسه'}
                 title={inCompare ? 'حذف از مقایسه' : 'مقایسه ملک'}
                 className={cn(
-                  'flex h-9 w-9 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer',
+                  'flex h-11 w-11 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer md:h-9 md:w-9',
                   inCompare
                     ? 'border-[#C59B27] bg-[#C59B27] text-[#060F1D]'
                     : 'border-white/30 bg-[#0B1F3A]/70 text-white hover:bg-[#0B1F3A]',
@@ -163,7 +173,7 @@ export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) 
                 aria-label={isFav ? 'حذف از علاقه مندی ها' : 'افزودن به علاقه مندی ها'}
                 title={isFav ? 'حذف از علاقه مندی ها' : 'نشان کردن ملک'}
                 className={cn(
-                  'flex h-9 w-9 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer',
+                  'flex h-11 w-11 items-center justify-center rounded-xl border backdrop-blur-sm transition-colors cursor-pointer md:h-9 md:w-9',
                   isFav
                     ? 'border-rose-500 bg-rose-600 text-white'
                     : 'border-white/30 bg-[#0B1F3A]/70 text-white hover:bg-[#0B1F3A]',
@@ -190,7 +200,7 @@ export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) 
         </div>
       </Link>
 
-      <div className="flex flex-1 flex-col p-5">
+      <div className="flex flex-1 flex-col p-4 md:p-5">
         <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-1.5">
             <span className="font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
@@ -268,7 +278,7 @@ export function PropertyCard({ property, variant = 'grid' }: PropertyCardProps) 
           )}
 
           <Link to={`/properties/${property.id}`} className="block pt-1">
-            <Button variant="outline" size="sm" className="w-full justify-between">
+            <Button variant="outline" size="sm" className="min-h-[44px] w-full justify-between md:min-h-0">
               <span>اطلاعات بیشتر</span>
               <ArrowLeft className="h-3.5 w-3.5" />
             </Button>

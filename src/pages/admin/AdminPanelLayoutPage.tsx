@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ADMIN_NAV, AdminLayout, type AdminNavItem } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -286,14 +287,14 @@ export function AdminPanelLayoutPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Custom Groups Manager */}
           <div className="space-y-4 lg:col-span-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2">
-                <LayoutGrid className="h-5 w-5 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  گروه های سفارشی منو
-                </h2>
-              </div>
-              <p className="mt-1.5 text-xs leading-5 text-slate-500 dark:text-slate-400">
+            <AdminSection
+              title="گروه های سفارشی منو"
+              description="ساخت و مدیریت گروه های شخصی برای دسته بندی کشوهای مجاز"
+              icon={<LayoutGrid className="h-4 w-4" />}
+              variant="gold"
+              persistKey="panel_layout_groups"
+            >
+              <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
                 برای دسته بندی بخش های مجاز خود گروه های اختصاصی بسازید و کشوها را در هر گروه قرار
                 دهید. این تنظیمات فقط مخصوص حساب شما است و هرگز دسترسی جدیدی ایجاد نمی کند.
               </p>
@@ -342,33 +343,32 @@ export function AdminPanelLayoutPage() {
                   ))
                 )}
               </div>
-            </div>
+            </AdminSection>
 
-            <div className="rounded-2xl border border-[#C59B27]/35 bg-[#C59B27]/10 p-4 text-xs leading-6 text-[#0B1F3A] dark:text-slate-200">
-              <p className="font-bold">خلاصه وضعیت چیدمان شما</p>
-              <ul className="mt-2 space-y-1">
+            <AdminSection
+              title="خلاصه وضعیت چیدمان شما"
+              variant="cream"
+              persistKey="panel_layout_summary"
+            >
+              <ul className="space-y-1.5 text-xs leading-6 text-[#0B1F3A] dark:text-slate-200">
                 <li>تعداد بخش های مجاز قابل شخصی سازی: {formatNumberFa(orderedItems.length)} مورد</li>
                 <li>بخش های سنجاق شده: {formatNumberFa(pinnedDrawers.length)} مورد</li>
                 <li>بخش های پنهان شخصی: {formatNumberFa(hiddenSections.length)} مورد</li>
                 <li>گروه های سفارشی فعال: {formatNumberFa(groups.length)} گروه</li>
               </ul>
-            </div>
+            </AdminSection>
           </div>
 
           {/* Drag & Drop Reordering, Pinning, Visibility, and Group Assignment */}
           <div className="space-y-3 lg:col-span-8">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    ترتیب، سنجاق و نمایش بخش های مجاز سایدبار
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    کارت ها را با ماوس بکشید و رها کنید یا با دکمه های بالا و پایین مرتب نمایید.
-                  </p>
-                </div>
-                <Badge variant="gold">ذخیره مستقل برای حساب فعلی</Badge>
-              </div>
+            <AdminSection
+              title="ترتیب، سنجاق و نمایش بخش های مجاز سایدبار"
+              description="کارت ها را با ماوس بکشید و رها کنید یا با دکمه های بالا و پایین مرتب نمایید."
+              badge={<Badge variant="gold">ذخیره مستقل برای حساب فعلی</Badge>}
+              icon={<LayoutGrid className="h-4 w-4" />}
+              variant="default"
+              persistKey="panel_layout_drawers"
+            >
 
               <div className="space-y-2.5">
                 {orderedItems.map((item, idx) => {
@@ -514,7 +514,7 @@ export function AdminPanelLayoutPage() {
                   ذخیره چیدمان شخصی
                 </Button>
               </div>
-            </div>
+            </AdminSection>
           </div>
         </div>
       )}

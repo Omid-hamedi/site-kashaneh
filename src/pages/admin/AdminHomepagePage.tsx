@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Home, Plus, Save, Trash2, Upload } from 'lucide-react';
+import { Home, Image as ImageIcon, MessageSquareQuote, Plus, Save, Sparkles, Star, Trash2, Upload } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Switch } from '../../components/ui/Dialog';
@@ -141,16 +142,16 @@ export function AdminHomepagePage() {
       {!loading && error && <ErrorState description={error} onRetry={loadConfig} />}
 
       {!loading && !error && config && (
-        <form onSubmit={handleSave} className="mx-auto max-w-5xl space-y-6">
+        <form onSubmit={handleSave} className="mx-auto max-w-5xl space-y-5">
           {/* Texts & Titles */}
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex items-center gap-2">
-              <Home className="h-4 w-4 text-[#C59B27]" />
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                متون کلیدی صفحه اصلی، درباره ما و فوتر
-              </h2>
-            </div>
-
+          <AdminSection
+            title="متون کلیدی صفحه اصلی، درباره ما و فوتر"
+            description="تنظیم تیترهای صفحه نخست، متون معرفی دفتر و کپی رایت فوتر سایت."
+            icon={<Home className="h-4 w-4" />}
+            persistKey="homepage_texts"
+            variant="default"
+            bodyClassName="space-y-4"
+          >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
                 label="نشان بالای بنر اصلی"
@@ -222,18 +223,23 @@ export function AdminHomepagePage() {
                 onChange={(e) => setConfig({ ...config, footerLegalNote: e.target.value })}
               />
             </div>
-          </div>
+          </AdminSection>
 
           {/* Manual Featured & Latest Selectors */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                انتخاب دستی ملک های ویژه صفحه اصلی
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                فایل های تیک خورده در اسلایدر ملک های ویژه صفحه نخست نمایش داده می شوند.
-              </p>
-              <div className="mt-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <AdminSection
+              title="انتخاب دستی ملک های ویژه صفحه اصلی"
+              description="فایل های تیک خورده در اسلایدر ملک های ویژه صفحه نخست نمایش داده می شوند."
+              icon={<Star className="h-4 w-4" />}
+              badge={
+                <span className="rounded-lg bg-[#C59B27]/15 px-2 py-0.5 text-[11px] font-bold text-[#9B7716] tabular-nums dark:text-[#E2C265]">
+                  {formatNumberFa((config.featuredPropertyIds ?? []).length)} انتخاب
+                </span>
+              }
+              persistKey="homepage_featured_picker"
+              variant="gold"
+            >
+              <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
                 {activeProperties.map((p) => (
                   <label
                     key={p.id}
@@ -252,16 +258,21 @@ export function AdminHomepagePage() {
                   </label>
                 ))}
               </div>
-            </div>
+            </AdminSection>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                انتخاب دستی جدیدترین ملک های صفحه اصلی
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                فایل های انتخاب شده در بخش جدیدترین املاک صفحه اول اولویت نمایش دارند.
-              </p>
-              <div className="mt-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+            <AdminSection
+              title="انتخاب دستی جدیدترین ملک های صفحه اصلی"
+              description="فایل های انتخاب شده در بخش جدیدترین املاک صفحه اول اولویت نمایش دارند."
+              icon={<Sparkles className="h-4 w-4" />}
+              badge={
+                <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-700 tabular-nums dark:bg-sky-900/40 dark:text-sky-300">
+                  {formatNumberFa((config.latestPropertyIds ?? []).length)} انتخاب
+                </span>
+              }
+              persistKey="homepage_latest_picker"
+              variant="sky"
+            >
+              <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
                 {activeProperties.map((p) => (
                   <label
                     key={p.id}
@@ -280,15 +291,23 @@ export function AdminHomepagePage() {
                   </label>
                 ))}
               </div>
-            </div>
+            </AdminSection>
           </div>
 
           {/* Hero Slides */}
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              اسلایدر اصلی صفحه نخست
-            </h2>
-
+          <AdminSection
+            title="اسلایدر اصلی صفحه نخست"
+            description="تنظیم تصاویر، تیتر و دکمه های فراخوان بنر اصلی وب سایت."
+            icon={<ImageIcon className="h-4 w-4" />}
+            badge={
+              <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 tabular-nums dark:bg-amber-900/40 dark:text-amber-300">
+                {formatNumberFa(config.heroSlides.length)} اسلاید
+              </span>
+            }
+            persistKey="homepage_hero_slides"
+            variant="cream"
+            bodyClassName="space-y-4"
+          >
             {config.heroSlides.map((slide, idx) => (
               <div
                 key={slide.id}
@@ -358,14 +377,22 @@ export function AdminHomepagePage() {
                 </div>
               </div>
             ))}
-          </div>
+          </AdminSection>
 
           {/* Approved Testimonials */}
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-              مدیریت نظرات مشتریان (تایید شده برای نمایش)
-            </h2>
-
+          <AdminSection
+            title="مدیریت نظرات مشتریان (تایید شده برای نمایش)"
+            description="تایید، مخفی سازی یا افزودن دیدگاه های مشتریان برای نمایش در صفحه اصلی."
+            icon={<MessageSquareQuote className="h-4 w-4" />}
+            badge={
+              <span className="rounded-lg bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700 tabular-nums dark:bg-emerald-900/40 dark:text-emerald-300">
+                {formatNumberFa(config.testimonials.length)} نظر
+              </span>
+            }
+            persistKey="homepage_testimonials"
+            variant="jade"
+            bodyClassName="space-y-4"
+          >
             <div className="space-y-3">
               {config.testimonials.map((t) => (
                 <div
@@ -447,7 +474,7 @@ export function AdminHomepagePage() {
                 </Button>
               </div>
             </div>
-          </div>
+          </AdminSection>
 
           <div className="flex justify-end">
             <Button type="submit" isLoading={saving}>

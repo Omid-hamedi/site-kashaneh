@@ -15,10 +15,11 @@ import {
   Wifi,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { Switch } from '../../components/ui/Dialog';
+import { Switch, Dialog } from '../../components/ui/Dialog';
 import { Input, Select } from '../../components/ui/FormControls';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useToast } from '../../contexts/ToastContext';
@@ -121,8 +122,18 @@ export function AdminCommunicationsPage() {
   const [showDraftSecrets, setShowDraftSecrets] = useState(false);
   const [confirmClearAllTelethon, setConfirmClearAllTelethon] = useState(false);
   const [clearingTelethon, setClearingTelethon] = useState(false);
+  const [botTokenDrafts, setBotTokenDrafts] = useState<Partial<Record<BotPlatform, string>>>({});
+  const [showBotTokenDraft, setShowBotTokenDraft] = useState<Partial<Record<BotPlatform, boolean>>>({});
+  const [adminIdsDrafts, setAdminIdsDrafts] = useState<Partial<Record<BotPlatform, string>>>({});
+  const [clearBotTokenTarget, setClearBotTokenTarget] = useState<SocialChannelConfig | null>(null);
+  const [clearingBotToken, setClearingBotToken] = useState(false);
 
-  const syncTelethonDraftFromChannels = (list: SocialChannelConfig[]) => {
+  const syncDraftsFromChannels = (list: SocialChannelConfig[]) => {
+    const nextAdmins: Partial<Record<BotPlatform, string>> = {};
+    for (const item of list) {
+      nextAdmins[item.platform] = (item.allowedAdminIds || []).join(', ');
+    }
+    setAdminIdsDrafts(nextAdmins);
     const supp = list.find((c) => c.platform === 'telegram_supplemental')?.telethon;
     if (!supp) return;
     setTelethonDraft({
@@ -153,7 +164,7 @@ export function AdminCommunicationsPage() {
       ]);
       setChannels(ch);
       setHistory(hist);
-      syncTelethonDraftFromChannels(ch);
+      syncDraftsFromChannels(ch);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در بارگذاری تنظیمات شبکه ها و ربات ها');
     } finally {
@@ -209,6 +220,12 @@ export function AdminCommunicationsPage() {
             }
           : undefined;
 
+      const parsedAdminIds = (adminIdsDrafts[ch.platform] ?? (ch.allowedAdminIds || []).join(', '))
+        .split(/[\n,]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+      const tokenDraft = (botTokenDrafts[ch.platform] || '').trim();
+
       const saved = await kashanehApi.updateSocialChannel(ch.id, {
         platform: ch.platform,
         name: ch.name,
@@ -218,12 +235,22 @@ export function AdminCommunicationsPage() {
         autoShareFeatured: ch.autoShareFeatured,
         notifyOnPriceChange: ch.notifyOnPriceChange,
         includePriceInCaption: ch.includePriceInCaption,
+        allowedAdminIds: parsedAdminIds,
         commands: ch.commands,
         telethonPatch,
+        ...(!telethonPatch && tokenDraft ? { botToken: tokenDraft } : {}),
       });
       setChannels((prev) =>
         prev.map((item) => (item.id === saved.id || item.platform === saved.platform ? saved : item))
       );
+      setAdminIdsDrafts((prev) => ({
+        ...prev,
+        [saved.platform]: (saved.allowedAdminIds || []).join(', '),
+      }));
+      if (saved.platform !== 'telegram_supplemental') {
+        setBotTokenDrafts((prev) => ({ ...prev, [saved.platform]: '' }));
+        setShowBotTokenDraft((prev) => ({ ...prev, [saved.platform]: false }));
+      }
       if (saved.platform === 'telegram_supplemental' && saved.telethon) {
         setTelethonDraft({
           authMode: saved.telethon.authMode,
@@ -252,6 +279,35 @@ export function AdminCommunicationsPage() {
       );
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleConfirmClearBotToken = async () => {
+    if (!clearBotTokenTarget) return;
+    setClearingBotToken(true);
+    try {
+      const saved = await kashanehApi.updateSocialChannel(clearBotTokenTarget.id, {
+        platform: clearBotTokenTarget.platform,
+        clearBotToken: true,
+      });
+      setChannels((prev) =>
+        prev.map((item) => (item.id === saved.id || item.platform === saved.platform ? saved : item))
+      );
+      setBotTokenDrafts((prev) => ({ ...prev, [saved.platform]: '' }));
+      setClearBotTokenTarget(null);
+      showToast(
+        'توکن پنل حذف شد',
+        `توکن ذخیره شده برای ${PLATFORM_LABELS[saved.platform]} با موفقیت پاک سازی گردید.`,
+        'info'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در حذف توکن',
+        err instanceof Error ? err.message : 'حذف توکن انجام نشد.',
+        'error'
+      );
+    } finally {
+      setClearingBotToken(false);
     }
   };
 
@@ -391,53 +447,37 @@ export function AdminCommunicationsPage() {
           </div>
 
           {/* Channels & Dedicated Bots Grid */}
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
             {channels.map((ch) => {
               const connInfo = CONNECTION_LABELS[ch.connectionStatus] ?? CONNECTION_LABELS.disconnected;
               const isTelethon = ch.platform === 'telegram_supplemental';
               const telethonMeta = ch.telethon;
               return (
-                <div
+                <AdminSection
                   key={ch.id}
-                  className="flex flex-col justify-between space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]"
+                  title={ch.name}
+                  description={`بستر: ${PLATFORM_LABELS[ch.platform]}${ch.botUsername ? ` | @${ch.botUsername}` : ''}`}
+                  icon={isTelethon ? <ShieldCheck className="h-4 w-4" /> : <Send className="h-4 w-4" />}
+                  badge={
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={connInfo.variant}>{connInfo.label}</Badge>
+                      {ch.capabilities?.libraryName && (
+                        <Badge variant="neutral">{ch.capabilities.libraryName}</Badge>
+                      )}
+                    </div>
+                  }
+                  headerActions={
+                    <Switch
+                      checked={ch.enabled}
+                      onChange={(enabled) => updateLocal(ch.id, { enabled })}
+                      label={ch.enabled ? 'فعال' : 'متوقف'}
+                    />
+                  }
+                  persistKey={`bot_panel_${ch.platform}`}
+                  variant={isTelethon ? 'gold' : ch.platform === 'telegram' ? 'sky' : 'jade'}
+                  bodyClassName="flex flex-col justify-between space-y-5"
                 >
                   <div className="space-y-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0B1F3A] text-[#D4AF37]">
-                          {isTelethon ? (
-                            <ShieldCheck className="h-4 w-4" />
-                          ) : (
-                            <Send className="h-4 w-4" />
-                          )}
-                        </div>
-                        <div>
-                          <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                            {ch.name}
-                          </h2>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] text-slate-500">
-                              بستر: {PLATFORM_LABELS[ch.platform]}
-                            </span>
-                            <Badge variant={connInfo.variant}>{connInfo.label}</Badge>
-                            {ch.capabilities?.libraryName && (
-                              <Badge variant="neutral">{ch.capabilities.libraryName}</Badge>
-                            )}
-                            {ch.botUsername && (
-                              <span dir="ltr" className="font-mono text-[11px] text-slate-500">
-                                @{ch.botUsername}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <Switch
-                        checked={ch.enabled}
-                        onChange={(enabled) => updateLocal(ch.id, { enabled })}
-                        label={ch.enabled ? 'فعال' : 'متوقف'}
-                      />
-                    </div>
 
                     {/* Honest Runtime Telemetry Box */}
                     <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-[#060F1D]">
@@ -808,6 +848,101 @@ export function AdminCommunicationsPage() {
                       </div>
                     )}
 
+                    {/* Encrypted Bot Token & Credential Source Panel for Telegram & Rubika */}
+                    {!isTelethon && (
+                      <div className="space-y-3 rounded-xl border border-[#C59B27]/40 bg-[#C59B27]/5 p-4 text-xs dark:border-[#C59B27]/30 dark:bg-[#060F1D]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
+                            <KeyRound className="h-3.5 w-3.5" />
+                            <span>احراز هویت امن و توکن {PLATFORM_LABELS[ch.platform]}</span>
+                          </div>
+                          <Badge
+                            variant={
+                              ch.credentialSource === 'panel'
+                                ? 'success'
+                                : ch.credentialSource === 'env'
+                                  ? 'warning'
+                                  : 'danger'
+                            }
+                          >
+                            {ch.credentialSource === 'panel'
+                              ? 'ثبت در پنل (رمزنگاری شده)'
+                              : ch.credentialSource === 'env'
+                                ? 'فایل محیطی سرور'
+                                : 'تنظیم نشده'}
+                          </Badge>
+                        </div>
+
+                        <p className="text-[11px] leading-5 text-slate-600 dark:text-slate-300">
+                          توکن وارد شده در سرور رمزنگاری می شود و هرگز به پنل بازگردانده نمی شود. تغییر توکن این ربات تنها سرویس همین بستر را بروزرسانی می کند.
+                        </p>
+
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                          <span>
+                            توکن فعلی:{' '}
+                            <strong dir="ltr" className="font-mono text-[#0B1F3A] dark:text-slate-200">
+                              {ch.hasToken ? ch.tokenMasked || '********' : 'تنظیم نشده'}
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowBotTokenDraft((prev) => ({
+                                ...prev,
+                                [ch.platform]: !prev[ch.platform],
+                              }))
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 text-[#0B1F3A] hover:text-[#C59B27] dark:text-[#D4AF37]"
+                          >
+                            {showBotTokenDraft[ch.platform] ? (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" />
+                                پنهان کردن
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                نمایش ورودی جدید
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <Input
+                          label={`توکن جدید ربات ${PLATFORM_LABELS[ch.platform]}`}
+                          dir="ltr"
+                          type={showBotTokenDraft[ch.platform] ? 'text' : 'password'}
+                          autoComplete="off"
+                          value={botTokenDrafts[ch.platform] || ''}
+                          onChange={(e) =>
+                            setBotTokenDrafts((prev) => ({
+                              ...prev,
+                              [ch.platform]: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            ch.hasToken
+                              ? 'برای حفظ توکن فعلی خالی بگذارید'
+                              : ch.platform === 'telegram'
+                                ? 'مثال: 123456789:AA...'
+                                : 'توکن ربات دریافتی از روبیکا'
+                          }
+                        />
+
+                        {ch.credentialSource === 'panel' && (
+                          <button
+                            type="button"
+                            onClick={() => setClearBotTokenTarget(ch)}
+                            className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-rose-600 hover:underline"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            حذف توکن ذخیره شده در پنل
+                            {ch.envTokenConfigured ? ' (بازگشت به توکن محیطی)' : ''}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <Input
                       label="مقصد اصلی / شناسه کانال یا شماره"
                       dir="ltr"
@@ -821,6 +956,19 @@ export function AdminCommunicationsPage() {
                       value={ch.secondaryDestination ?? ''}
                       onChange={(e) => updateLocal(ch.id, { secondaryDestination: e.target.value })}
                       placeholder="شناسه یا لینک مقصد دوم"
+                    />
+
+                    <Input
+                      label="شناسه مدیران مجاز ربات (با کاما جدا کنید)"
+                      dir="ltr"
+                      value={adminIdsDrafts[ch.platform] ?? (ch.allowedAdminIds || []).join(', ')}
+                      onChange={(e) =>
+                        setAdminIdsDrafts((prev) => ({
+                          ...prev,
+                          [ch.platform]: e.target.value,
+                        }))
+                      }
+                      placeholder="مثال: 123456789, 987654321"
                     />
 
                     <div className="space-y-2.5 pt-1">
@@ -897,21 +1045,25 @@ export function AdminCommunicationsPage() {
                     <Save className="h-3.5 w-3.5" />
                     ذخیره تنظیمات {PLATFORM_LABELS[ch.platform]}
                   </Button>
-                </div>
+                </AdminSection>
               );
             })}
           </div>
 
           {/* Publication Jobs Status & Retry Table */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                وضعیت انتشار به ازای هر ملک و مقصد (۷ وضعیت)
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                وضعیت های در صف، در حال ارسال، موفق، ناموفق، در انتظار حذف، حذف شده و حذف ناموفق
-              </p>
-            </div>
+          <AdminSection
+            title="وضعیت انتشار به ازای هر ملک و مقصد (۷ وضعیت)"
+            description="وضعیت های در صف، در حال ارسال، موفق، ناموفق، در انتظار حذف، حذف شده و حذف ناموفق"
+            icon={<Activity className="h-4 w-4" />}
+            badge={
+              <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-200">
+                {toPersianDigits(history.length)} گزارش
+              </span>
+            }
+            persistKey="bot_publish_history"
+            variant="slate"
+            bodyClassName="p-0 sm:p-0"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -974,9 +1126,49 @@ export function AdminCommunicationsPage() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </AdminSection>
         </div>
       )}
+
+      <Dialog
+        open={Boolean(clearBotTokenTarget)}
+        onClose={() => !clearingBotToken && setClearBotTokenTarget(null)}
+        title="حذف توکن ربات ذخیره شده در پنل"
+        maxWidthClass="max-w-sm"
+      >
+        <div className="space-y-4 text-xs leading-6 text-slate-600 dark:text-slate-300">
+          <p>
+            آیا از حذف توکن ذخیره شده برای ربات{' '}
+            <strong className="text-[#0B1F3A] dark:text-white">
+              {clearBotTokenTarget ? PLATFORM_LABELS[clearBotTokenTarget.platform] : ''}
+            </strong>{' '}
+            اطمینان دارید؟
+          </p>
+          {clearBotTokenTarget?.envTokenConfigured ? (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+              پس از حذف، در صورت تنظیم بودن متغیر محیطی سرور (.env)، اتصال به صورت خودکار به توکن محیطی برمی گردد.
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={clearingBotToken}
+              onClick={() => setClearBotTokenTarget(null)}
+            >
+              انصراف
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              isLoading={clearingBotToken}
+              onClick={() => void handleConfirmClearBotToken()}
+            >
+              تایید و حذف توکن
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </AdminLayout>
   );
 }

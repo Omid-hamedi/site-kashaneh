@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { StatusIndicator } from '../../components/property/StatusIndicator';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
@@ -112,8 +113,15 @@ export function AdminOverviewPage() {
           )}
 
           {/* Primary KPI Row */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
+          <AdminSection
+            title="شاخص های کلیدی وضعیت املاک"
+            description="نمای فوری آمار فایل های فعال، معاملات، بازدیدها و درخواست های مشتریان"
+            icon={<Building2 className="h-4 w-4" />}
+            variant="gold"
+            persistKey="overview_kpis"
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5 dark:border-slate-800 dark:bg-[#060F1D]">
               <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                 <span className="text-xs font-medium">کل املاک ثبت شده</span>
                 <Building2 className="h-4 w-4 text-[#C59B27]" />
@@ -196,31 +204,30 @@ export function AdminOverviewPage() {
                 </p>
               </div>
             )}
-          </div>
+            </div>
+          </AdminSection>
 
           {/* Charts + Category Distribution */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    روند بازدید ماهانه املاک (شمسی)
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    آمار بازدید ثبت شده صفحات ملک بر اساس ماه های شمسی
-                  </p>
-                </div>
-                {canViewReports && (
+            <AdminSection
+              title="روند بازدید ماهانه املاک (شمسی)"
+              description="آمار بازدید ثبت شده صفحات ملک بر اساس ماه های شمسی"
+              icon={<TrendingUp className="h-4 w-4" />}
+              variant="sky"
+              persistKey="overview_monthly_views"
+              className="lg:col-span-7"
+              headerActions={
+                canViewReports ? (
                   <Link
                     to="/admin/reports"
                     className="text-xs font-semibold text-[#C59B27] hover:underline"
                   >
                     گزارش کامل آمار
                   </Link>
-                )}
-              </div>
-
-              <div className="mt-6 grid h-52 grid-cols-6 items-end gap-3 pt-4">
+                ) : undefined
+              }
+            >
+              <div className="grid h-52 grid-cols-6 items-end gap-3 pt-2">
                 {stats.monthlySeries.map((point) => {
                   const heightPct = Math.max(12, Math.round((point.views / maxMonthlyViews) * 100));
                   return (
@@ -245,17 +252,17 @@ export function AdminOverviewPage() {
                   );
                 })}
               </div>
-            </div>
+            </AdminSection>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                توزیع شش گانه انواع ملک
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                سهم هر نوع کاربری از کل فایل های سامانه
-              </p>
-
-              <div className="mt-5 space-y-3.5">
+            <AdminSection
+              title="توزیع شش گانه انواع ملک"
+              description="سهم هر نوع کاربری از کل فایل های سامانه"
+              icon={<Star className="h-4 w-4" />}
+              variant="cream"
+              persistKey="overview_category_dist"
+              className="lg:col-span-5"
+            >
+              <div className="space-y-3.5">
                 {stats.categoryDistribution.map((cat) => (
                   <div key={cat.label}>
                     <div className="mb-1 flex items-center justify-between text-xs">
@@ -275,26 +282,29 @@ export function AdminOverviewPage() {
                   </div>
                 ))}
               </div>
-            </div>
+            </AdminSection>
           </div>
 
           {/* Latest Properties + Recent Activities */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white lg:col-span-8 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  آخرین فایل های ملکی
-                </h2>
-                {canManageProperties && (
+            <AdminSection
+              title="آخرین فایل های ملکی"
+              icon={<Building2 className="h-4 w-4" />}
+              variant="default"
+              persistKey="overview_latest_properties"
+              className="lg:col-span-8"
+              bodyClassName="p-0"
+              headerActions={
+                canManageProperties ? (
                   <Link
                     to="/admin/properties"
                     className="text-xs font-semibold text-[#C59B27] hover:underline"
                   >
                     مدیریت همه فایل ها
                   </Link>
-                )}
-              </div>
-
+                ) : undefined
+              }
+            >
               <div className="overflow-x-auto">
                 <table className="w-full text-right text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-400">
@@ -344,27 +354,26 @@ export function AdminOverviewPage() {
                   </tbody>
                 </table>
               </div>
-            </div>
+            </AdminSection>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-4 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Activity className="h-4 w-4 text-[#C59B27]" />
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    آخرین فعالیت ها
-                  </h2>
-                </div>
-                {canViewLogs && (
+            <AdminSection
+              title="آخرین فعالیت ها"
+              icon={<Activity className="h-4 w-4" />}
+              variant="slate"
+              persistKey="overview_activities"
+              className="lg:col-span-4"
+              headerActions={
+                canViewLogs ? (
                   <Link
                     to="/admin/logs"
                     className="text-xs font-semibold text-[#C59B27] hover:underline"
                   >
                     لاگ کامل
                   </Link>
-                )}
-              </div>
-
-              <div className="mt-4 space-y-3">
+                ) : undefined
+              }
+            >
+              <div className="space-y-3">
                 {activities.map((act) => (
                   <div
                     key={act.id}
@@ -387,7 +396,7 @@ export function AdminOverviewPage() {
                   </div>
                 ))}
               </div>
-            </div>
+            </AdminSection>
           </div>
         </div>
       )}

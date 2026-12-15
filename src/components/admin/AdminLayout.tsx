@@ -34,6 +34,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Trash2,
   Users,
   Wrench,
   X,
@@ -78,6 +79,15 @@ export const ADMIN_NAV: AdminNavItem[] = [
     end: true,
     permission: 'content',
     sectionKey: 'admin_about_contact',
+  },
+  {
+    id: 'site_content',
+    to: '/admin/site-content',
+    label: 'مدیریت محتوای سایت',
+    icon: FileText,
+    end: true,
+    permission: 'content',
+    sectionKey: 'admin_site_content',
   },
   { id: 'messages', to: '/admin/messages', label: 'مدیریت پیام ها', icon: Megaphone, end: true, permission: 'messages', sectionKey: 'admin_messages' },
   { id: 'visibility', to: '/admin/visibility', label: 'پنهان کردن', icon: EyeOff, end: true, permission: 'visibility', sectionKey: 'admin_visibility' },
@@ -127,6 +137,7 @@ const SUPPLEMENTAL_CATEGORIES: SupplementalCategory[] = [
     title: 'سیستم و امنیت',
     items: [
       { to: '/admin/logs', label: 'لاگ های سامانه', icon: Activity, anyOf: ['settings'] },
+      { to: '/admin/data-purge', label: 'مدیریت پاک سازی اطلاعات', icon: Trash2, anyOf: ['data_purge'] },
       { to: '/admin/security', label: 'امنیت و نشست ها', icon: ShieldAlert, anyOf: ['primary_only'] },
     ],
   },
@@ -162,6 +173,7 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   if (
     pathname.startsWith('/admin/homepage') ||
     pathname.startsWith('/admin/about-contact-settings') ||
+    pathname.startsWith('/admin/site-content') ||
     pathname.startsWith('/admin/seo')
   ) {
     return ['content'];
@@ -184,6 +196,7 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   if (pathname.startsWith('/admin/customer-requests')) return ['requests'];
   if (pathname.startsWith('/admin/user-logins')) return ['user_logins'];
   if (pathname.startsWith('/admin/panel-layout')) return ['panel_layout'];
+  if (pathname.startsWith('/admin/data-purge')) return ['data_purge'];
   if (pathname.startsWith('/admin/settings') || pathname.startsWith('/admin/logs')) {
     return ['settings'];
   }
@@ -234,7 +247,7 @@ export function AdminLayout({
   const [collapsed, setCollapsed] = useState(false);
   const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(false);
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(() =>
-    ['/admin/seo', '/admin/media', '/admin/logs', '/admin/security'].some((p) =>
+    ['/admin/seo', '/admin/media', '/admin/logs', '/admin/security', '/admin/data-purge'].some((p) =>
       location.pathname.startsWith(p)
     )
   );
@@ -811,7 +824,7 @@ export function AdminLayout({
   );
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-[#050B16] dark:text-slate-100">
+    <div className="flex min-h-screen bg-[#F3F5F7] text-slate-900 dark:bg-[#040A14] dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside
         className={cn(

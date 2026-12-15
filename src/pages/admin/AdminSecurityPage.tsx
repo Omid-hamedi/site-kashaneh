@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Laptop, LogOut, ShieldCheck } from 'lucide-react';
+import { ArrowRight, History, Laptop, LogOut, ShieldCheck } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -84,14 +85,14 @@ export function AdminSecurityPage() {
             هر نشست را به صورت فوری لغو کند.
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex items-center gap-2 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <ShieldCheck className="h-4 w-4 text-[#C59B27]" />
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                نشست های فعال و اخیر مدیران
-              </h2>
-            </div>
-
+          <AdminSection
+            title="نشست های فعال و اخیر مدیران"
+            description="مشاهده و ابطال لحظه ای نشست های مدیریتی فعال"
+            icon={<ShieldCheck className="h-4 w-4" />}
+            variant="gold"
+            persistKey="security_sessions"
+            bodyClassName="p-0 sm:p-0"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -154,14 +155,16 @@ export function AdminSecurityPage() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </AdminSection>
 
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                گزارش رویدادهای امنیتی و ورود
-              </h2>
-            </div>
+          <AdminSection
+            title="گزارش رویدادهای امنیتی و ورود"
+            description="تاریخچه ثبت شده ورود و خروج حساب های مدیریتی"
+            icon={<History className="h-4 w-4" />}
+            variant="slate"
+            persistKey="security_auth_logs"
+            bodyClassName="p-0 sm:p-0"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -190,7 +193,7 @@ export function AdminSecurityPage() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </AdminSection>
         </div>
       )}
     </AdminLayout>

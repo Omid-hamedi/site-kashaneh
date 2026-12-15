@@ -1,18 +1,21 @@
 """Transactional domain services for properties, dynamic fields, pricing, status, and confidential data."""
 from __future__ import annotations
 
+import hashlib
+import json
 import secrets
 from datetime import timedelta
-from typing import Any
+from typing import Any, Callable
 
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.text import slugify
-from rest_framework.exceptions import ValidationError
+from rest_framework import status as drf_status
+from rest_framework.exceptions import APIException, ValidationError
 
 from apps.accounts.models import AdminUser
-from apps.audit.models import AuditLog, ConfidentialAccessLog
+from apps.audit.models import AuditLog, ConfidentialAccessLog, IdempotencyRecord
 from apps.bots.models import PublicationJob
 from apps.coding.services import allocate_next_property_code
 from apps.core.constants import DEFAULT_PROVINCE, validate_category_and_deal_type
@@ -33,6 +36,76 @@ from .models import (
     PropertyStatusHistory,
 )
 from .pricing import validate_and_normalize_pricing
+
+
+class VersionConflictError(APIException):
+    status_code = drf_status.HTTP_409_CONFLICT
+    default_detail = "این ملک همزمان توسط کاربر یا ربات دیگری ویرایش شده است. لطفا صفحه را تازه سازی کنید."
+    default_code = "version_conflict"
+
+
+class IdempotencyConflictError(APIException):
+    status_code = drf_status.HTTP_409_CONFLICT
+    default_detail = "این کلید عملیات (Idempotency-Key) قبلا با اطلاعات متفاوتی ارسال شده است."
+    default_code = "idempotency_conflict"
+
+
+def check_expected_version(prop: Property, expected_version: int | None) -> None:
+    if expected_version is None:
+        return
+    if int(expected_version) != int(getattr(prop, "version", 1) or 1):
+        raise VersionConflictError(
+            {
+                "detail": "این ملک همزمان توسط مدیر یا فرآیند دیگری بروزرسانی شده است. لطفا اطلاعات جدید را دریافت و مجددا تلاش کنید.",
+                "code": "version_conflict",
+                "current_version": int(getattr(prop, "version", 1) or 1),
+                "expected_version": int(expected_version),
+            }
+        )
+
+
+def execute_idempotent_admin_action(
+    *,
+    idempotency_key: str | None,
+    scope: str,
+    actor_key: str,
+    payload_for_hash: Any,
+    callback: Callable[[], tuple[int, dict[str, Any]]],
+) -> tuple[int, dict[str, Any]]:
+    clean_key = str(idempotency_key or "").strip()[:128]
+    if not clean_key:
+        return callback()
+
+    serialized_payload = json.dumps(payload_for_hash, sort_keys=True, default=str)
+    req_hash = hashlib.sha256(serialized_payload.encode("utf-8")).hexdigest()
+
+    existing = IdempotencyRecord.objects.filter(
+        idempotency_key=clean_key, scope=scope, actor_key=actor_key
+    ).first()
+    if existing:
+        if existing.request_hash != req_hash:
+            raise IdempotencyConflictError()
+        return existing.status_code, existing.response_payload
+
+    status_code, response_payload = callback()
+    try:
+        IdempotencyRecord.objects.create(
+            idempotency_key=clean_key,
+            scope=scope,
+            actor_key=actor_key,
+            request_hash=req_hash,
+            status_code=status_code,
+            response_payload=response_payload,
+        )
+    except IntegrityError:
+        existing = IdempotencyRecord.objects.filter(
+            idempotency_key=clean_key, scope=scope, actor_key=actor_key
+        ).first()
+        if existing:
+            if existing.request_hash != req_hash:
+                raise IdempotencyConflictError()
+            return existing.status_code, existing.response_payload
+    return status_code, response_payload
 
 
 def invalidate_property_caches() -> None:
@@ -84,12 +157,29 @@ def _upsert_dynamic_values(
 
         if fdef.field_type == DynamicFieldDefinition.FieldType.INTEGER:
             try:
-                defaults["value_int"] = int(raw_val)
+                int_val = int(raw_val)
             except (TypeError, ValueError) as exc:
                 raise ValidationError({key: "مقدار باید عدد صحیح باشد."}) from exc
+            if key in {
+                "bedrooms",
+                "bathrooms",
+                "total_floors",
+                "water_channels_count",
+                "parking_count",
+                "storage_count",
+                "year_built",
+            } and int_val < 0:
+                raise ValidationError({key: "مقدار عددی نمی تواند منفی باشد."})
+            defaults["value_int"] = int_val
         elif fdef.field_type == DynamicFieldDefinition.FieldType.BOOLEAN:
             if isinstance(raw_val, str):
-                defaults["value_bool"] = raw_val.strip().lower() in {"1", "true", "yes"}
+                defaults["value_bool"] = raw_val.strip().lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "بله",
+                    "دارد",
+                }
             else:
                 defaults["value_bool"] = bool(raw_val)
         elif fdef.field_type == DynamicFieldDefinition.FieldType.SELECT:
@@ -137,12 +227,14 @@ def _apply_status_transition(
         prop.scheduled_purge_at = None
 
     prop.status = new_status
+    prop.version = int(getattr(prop, "version", 1) or 1) + 1
     prop.save(
         update_fields=[
             "status",
             "previous_publish_status",
             "pending_deletion_at",
             "scheduled_purge_at",
+            "version",
             "updated_at",
         ]
     )
@@ -305,6 +397,8 @@ def create_property(
             canonical_url=str(data.get("canonical_url") or "").strip()[:500],
             schema_type=str(data.get("schema_type") or "RealEstateListing").strip()[:48],
             no_index=bool(data.get("no_index", False)),
+            video_url=str(data.get("video_url") or "").strip()[:500],
+            video_title=str(data.get("video_title") or "").strip()[:220],
             expires_at=data.get("expires_at"),
             created_by_admin=actor,
             assignee_admin_id=data.get("assignee_admin_id") or actor.id,
@@ -363,7 +457,13 @@ def create_property(
     return prop
 
 
-def update_property(*, prop: Property, actor: AdminUser, data: dict[str, Any]) -> Property:
+def update_property(
+    *,
+    prop: Property,
+    actor: AdminUser,
+    data: dict[str, Any],
+    expected_version: int | None = None,
+) -> Property:
     target_category = prop.category
     if "category" in data:
         target_category = PropertyCategory.objects.filter(
@@ -389,6 +489,10 @@ def update_property(*, prop: Property, actor: AdminUser, data: dict[str, Any]) -
         raise ValidationError({"non_field_errors": [str(exc)]}) from exc
 
     with transaction.atomic():
+        prop = Property.objects.select_for_update().get(id=prop.id)
+        if prop.is_deleted:
+            raise ValidationError({"property": "این ملک در سطل بازیافت است و ابتدا باید بازیابی شود."})
+        check_expected_version(prop, expected_version)
         old_price, old_deposit, old_rent = prop.price, prop.deposit, prop.monthly_rent
 
         prop.category = target_category
@@ -432,6 +536,10 @@ def update_property(*, prop: Property, actor: AdminUser, data: dict[str, Any]) -
             prop.schema_type = str(data.get("schema_type") or "RealEstateListing").strip()[:48]
         if "no_index" in data:
             prop.no_index = bool(data.get("no_index"))
+        if "video_url" in data:
+            prop.video_url = str(data.get("video_url") or "").strip()[:500]
+        if "video_title" in data:
+            prop.video_title = str(data.get("video_title") or "").strip()[:220]
         if "expires_at" in data:
             prop.expires_at = data["expires_at"]
         if "city_id" in data:
@@ -457,6 +565,7 @@ def update_property(*, prop: Property, actor: AdminUser, data: dict[str, Any]) -
         prop.monthly_rent = pricing.monthly_rent
         prop.price_per_meter = pricing.price_per_meter
         prop.partnership_terms = pricing.partnership_terms
+        prop.version = int(getattr(prop, "version", 1) or 1) + 1
         prop.save()
 
         if (
@@ -535,6 +644,7 @@ def update_property_price_only(
     monthly_rent: int = 0,
     price_per_meter: int | None = None,
     note: str = "",
+    expected_version: int | None = None,
 ) -> Property:
     try:
         pricing = validate_and_normalize_pricing(
@@ -551,12 +661,26 @@ def update_property_price_only(
         raise ValidationError({"non_field_errors": [str(exc)]}) from exc
 
     with transaction.atomic():
+        prop = Property.objects.select_for_update().get(id=prop.id)
+        if prop.is_deleted:
+            raise ValidationError({"property": "این ملک در سطل بازیافت است و قابل قیمت گذاری نیست."})
+        check_expected_version(prop, expected_version)
         old_price, old_deposit, old_rent = prop.price, prop.deposit, prop.monthly_rent
         prop.price = pricing.price
         prop.deposit = pricing.deposit
         prop.monthly_rent = pricing.monthly_rent
         prop.price_per_meter = pricing.price_per_meter
-        prop.save(update_fields=["price", "deposit", "monthly_rent", "price_per_meter", "updated_at"])
+        prop.version = int(getattr(prop, "version", 1) or 1) + 1
+        prop.save(
+            update_fields=[
+                "price",
+                "deposit",
+                "monthly_rent",
+                "price_per_meter",
+                "version",
+                "updated_at",
+            ]
+        )
 
         PropertyPriceHistory.objects.create(
             property=prop,
@@ -583,10 +707,18 @@ def update_property_price_only(
 
 
 def change_property_status(
-    *, prop: Property, new_status: str, actor: AdminUser, reason: str = ""
+    *,
+    prop: Property,
+    new_status: str,
+    actor: AdminUser,
+    reason: str = "",
+    expected_version: int | None = None,
 ) -> Property:
     with transaction.atomic():
         prop_locked = Property.objects.select_for_update().get(id=prop.id)
+        if prop_locked.is_deleted:
+            raise ValidationError({"property": "این ملک در سطل بازیافت است و ابتدا باید بازیابی شود."})
+        check_expected_version(prop_locked, expected_version)
         _apply_status_transition(prop=prop_locked, new_status=new_status, actor=actor, reason=reason)
         AuditLog.objects.create(
             level=AuditLog.Level.WARNING if new_status == Property.Status.PENDING_DELETION else AuditLog.Level.INFO,
@@ -658,6 +790,8 @@ def duplicate_property(*, source: Property, actor: AdminUser) -> Property:
             approx_lat=source.approx_lat,
             approx_lng=source.approx_lng,
             description=source.description,
+            video_url=source.video_url,
+            video_title=source.video_title,
             created_by_admin=actor,
             assignee_admin=actor,
         )
@@ -740,6 +874,7 @@ def set_property_location(
         prop.public_longitude = pub_lng
         prop.approx_lat = pub_lat
         prop.approx_lng = pub_lng
+        prop.version = int(getattr(prop, "version", 1) or 1) + 1
         prop.save(
             update_fields=[
                 "location_selected",
@@ -747,6 +882,7 @@ def set_property_location(
                 "public_longitude",
                 "approx_lat",
                 "approx_lng",
+                "version",
                 "updated_at",
             ]
         )
@@ -793,6 +929,7 @@ def clear_property_location(
         prop.public_longitude = None
         prop.approx_lat = None
         prop.approx_lng = None
+        prop.version = int(getattr(prop, "version", 1) or 1) + 1
         prop.save(
             update_fields=[
                 "location_selected",
@@ -800,6 +937,7 @@ def clear_property_location(
                 "public_longitude",
                 "approx_lat",
                 "approx_lng",
+                "version",
                 "updated_at",
             ]
         )

@@ -1,6 +1,7 @@
 """Domain services for customer auth, independent admin auth, custom RBAC roles, panel preferences, OTP, TOTP, and sessions."""
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any
@@ -151,7 +152,10 @@ def _issue_session_and_tokens(
 
 
 def request_otp_challenge(*, raw_phone: str, purpose: str, ip_address: str | None = None) -> dict[str, Any]:
-    cfg = load_central_config()
+    from django.core.cache import cache
+
+    from .smsir_services import dispatch_otp_via_smsir, get_or_create_smsir_config
+
     try:
         phone = normalize_iran_phone(raw_phone)
     except ValueError as exc:
@@ -160,49 +164,88 @@ def request_otp_challenge(*, raw_phone: str, purpose: str, ip_address: str | Non
     if purpose not in OTPChallenge.Purpose.values:
         raise ValidationError({"purpose": "نوع درخواست کد تایید نامعتبر است."})
 
+    sms_cfg = get_or_create_smsir_config()
+    otp_length = max(4, min(8, int(sms_cfg.otp_length or 5)))
+    expiry_seconds = max(60, int(sms_cfg.otp_expiry_seconds or 120))
+    cooldown_seconds = max(30, int(sms_cfg.otp_resend_cooldown_seconds or 60))
+    max_attempts = max(3, int(sms_cfg.otp_max_attempts or 5))
+    max_resends = max(2, int(sms_cfg.otp_max_resends_per_window or 5))
+
     now = timezone.now()
-    cooldown_cutoff = now - timedelta(seconds=cfg.otp_resend_cooldown_seconds)
+    cooldown_cutoff = now - timedelta(seconds=cooldown_seconds)
     recent = OTPChallenge.objects.filter(
         phone=phone, purpose=purpose, created_at__gt=cooldown_cutoff
     ).exists()
     if recent:
         raise ValidationError(
             {
-                "phone": f"لطفا پیش از درخواست مجدد، {cfg.otp_resend_cooldown_seconds} ثانیه صبر کنید."
+                "phone": f"لطفا پیش از درخواست مجدد، {cooldown_seconds} ثانیه صبر کنید."
             }
         )
 
-    code = generate_numeric_otp(6)
+    window_cutoff = now - timedelta(minutes=15)
+    window_count = OTPChallenge.objects.filter(
+        phone=phone, created_at__gt=window_cutoff
+    ).count()
+    if window_count >= max_resends:
+        raise ValidationError(
+            {
+                "phone": "سقف درخواست کد تایید برای این شماره در بازه ۱۵ دقیقه تکمیل شده است. لطفا دقایقی بعد تلاش کنید."
+            }
+        )
+
+    if ip_address:
+        ip_cache_key = f"otp_ip_limit:{ip_address}"
+        ip_hits = int(cache.get(ip_cache_key) or 0)
+        if ip_hits >= max(max_resends * 3, 15):
+            raise ValidationError(
+                {"detail": "تعداد درخواست های کد تایید از این شبکه بیش از حد مجاز است. لطفا کمی بعد تلاش کنید."}
+            )
+        cache.set(ip_cache_key, ip_hits + 1, timeout=900)
+
+    code = generate_numeric_otp(otp_length)
     code_digest = hash_otp_code(phone, purpose, code, _otp_pepper())
 
     with transaction.atomic():
         OTPChallenge.objects.filter(
             phone=phone, purpose=purpose, consumed_at__isnull=True
         ).update(consumed_at=now)
-        OTPChallenge.objects.create(
+        challenge = OTPChallenge.objects.create(
             phone=phone,
             purpose=purpose,
             code_hash=code_digest,
-            max_attempts=cfg.otp_max_attempts,
-            expires_at=now + timedelta(seconds=cfg.otp_expiry_seconds),
+            max_attempts=max_attempts,
+            expires_at=now + timedelta(seconds=expiry_seconds),
         )
 
-    delivery = get_sms_provider().send_otp(phone, code, purpose)
+    delivered, detail_msg = dispatch_otp_via_smsir(
+        phone=phone,
+        code=code,
+        purpose=purpose,
+        otp_challenge=challenge,
+        ip_address=ip_address,
+    )
     _write_audit(
-        level="info" if delivery.delivered else "warning",
+        level="info" if delivered else "warning",
         actor_type="customer",
         actor_label=mask_phone_number(phone),
         action=f"درخواست کد تایید پیامکی ({purpose})",
-        details=f"provider={delivery.provider}, delivered={delivery.delivered}",
+        details=f"provider=smsir, env={sms_cfg.environment}, delivered={delivered}",
         ip=ip_address,
     )
-    if not delivery.delivered:
-        raise ValidationError({"detail": delivery.detail})
+    if not delivered:
+        # Roll back/invalidate the challenge immediately so failed SMS never leaves an active OTP
+        OTPChallenge.objects.filter(id=challenge.id, consumed_at__isnull=True).update(
+            consumed_at=timezone.now()
+        )
+        raise ValidationError({"detail": detail_msg})
 
     return {
-        "message": "کد تایید به شماره همراه شما ارسال شد.",
-        "expires_in_seconds": cfg.otp_expiry_seconds,
-        "cooldown_seconds": cfg.otp_resend_cooldown_seconds,
+        "message": detail_msg or "کد تایید به شماره همراه شما ارسال شد.",
+        "expires_in_seconds": expiry_seconds,
+        "cooldown_seconds": cooldown_seconds,
+        "otp_length": otp_length,
+        "environment": sms_cfg.environment,
     }
 
 
@@ -722,18 +765,26 @@ def _sanitize_crud_permissions(raw_crud: Any) -> dict[str, dict[str, bool]]:
     return cleaned
 
 
+def _normalize_role_name(name: str) -> str:
+    collapsed = re.sub(r"\s+", " ", (name or "").strip())
+    return (
+        collapsed.replace("ي", "ی")
+        .replace("ك", "ک")
+        .replace("ة", "ه")
+        .replace("ى", "ی")
+        .lower()
+    )
+
+
 def _sanitize_action_permissions(raw_actions: Any) -> list[str]:
+    allowed = set(ADMIN_ACTION_KEYS)
+    if isinstance(raw_actions, dict):
+        selected = {k for k, v in raw_actions.items() if k in allowed and bool(v)}
+        return [a for a in ADMIN_ACTION_KEYS if a in selected]
     if not isinstance(raw_actions, list):
         return []
-    allowed = set(ADMIN_ACTION_KEYS)
-    seen: set[str] = set()
-    result: list[str] = []
-    for item in raw_actions:
-        key = str(item).strip()
-        if key in allowed and key not in seen:
-            seen.add(key)
-            result.append(key)
-    return result
+    seen = {str(item).strip() for item in raw_actions} & allowed
+    return [a for a in ADMIN_ACTION_KEYS if a in seen]
 
 
 def _sanitize_subsection_permissions(raw_subs: Any) -> dict[str, list[str]]:
@@ -741,9 +792,16 @@ def _sanitize_subsection_permissions(raw_subs: Any) -> dict[str, list[str]]:
         return {}
     cleaned: dict[str, list[str]] = {}
     for key, valid_subs in ADMIN_SUBSECTION_CATALOG.items():
-        if key in raw_subs and isinstance(raw_subs[key], list):
-            allowed = set(valid_subs)
-            cleaned[key] = [s for s in valid_subs if s in set(raw_subs[key]) & allowed]
+        if key not in raw_subs:
+            continue
+        allowed = set(valid_subs)
+        val = raw_subs[key]
+        if isinstance(val, list):
+            chosen = {str(x).strip() for x in val} & allowed
+            cleaned[key] = [s for s in valid_subs if s in chosen]
+        elif isinstance(val, dict):
+            chosen = {k for k, flag in val.items() if k in allowed and bool(flag)}
+            cleaned[key] = [s for s in valid_subs if s in chosen]
     return cleaned
 
 
@@ -830,15 +888,16 @@ def create_or_update_admin_role(
     description: str = "",
     drawer_permissions: list[str] | None = None,
     crud_permissions: dict[str, Any] | None = None,
-    action_permissions: list[str] | None = None,
+    action_permissions: list[str] | dict[str, Any] | None = None,
     subsection_permissions: dict[str, Any] | None = None,
     role_id: str | None = None,
 ) -> AdminRole:
     if actor.role != AdminUser.Role.SUPER_ADMIN:
         raise PermissionDenied("فقط مدیر اصلی سامانه مجاز به تعریف یا ویرایش نقش ها است.")
-    clean_name = name.strip()
-    if not clean_name:
-        raise ValidationError({"name": "عنوان نقش الزامی است."})
+    clean_name = re.sub(r"\s+", " ", (name or "").strip())
+    if len(clean_name) < 2:
+        raise ValidationError({"name": "عنوان نقش باید حداقل ۲ کاراکتر باشد."})
+    norm_name = _normalize_role_name(clean_name)
 
     cleaned_drawers = _sanitize_permissions_list(drawer_permissions)
     cleaned_crud = _sanitize_crud_permissions(crud_permissions or {})
@@ -849,9 +908,13 @@ def create_or_update_admin_role(
         role_obj = AdminRole.objects.filter(id=role_id).first()
         if not role_obj:
             raise ValidationError({"id": "نقش مورد نظر یافت نشد."})
-        if AdminRole.objects.exclude(id=role_obj.id).filter(name=clean_name).exists():
-            raise ValidationError({"name": "نقشی با این عنوان قبلا ثبت شده است."})
-        role_obj.name = clean_name
+        for other in AdminRole.objects.exclude(id=role_obj.id):
+            if _normalize_role_name(other.name) == norm_name:
+                raise ValidationError({"name": "نقشی با این عنوان قبلا ثبت شده است."})
+        if role_obj.is_system and norm_name != _normalize_role_name(role_obj.name):
+            raise ValidationError({"name": "نام نقش پایه سامانه قابل تغییر نیست و فقط مجوزهای آن قابل ویرایش است."})
+        if not role_obj.is_system:
+            role_obj.name = clean_name
         role_obj.description = description.strip()
         role_obj.drawer_permissions = cleaned_drawers
         role_obj.crud_permissions = cleaned_crud
@@ -862,18 +925,21 @@ def create_or_update_admin_role(
             level="info",
             actor_type="admin",
             actor_label=actor.username,
-            action=f"بروزرسانی نقش سفارشی {role_obj.name}",
+            action=f"بروزرسانی نقش {'پایه' if role_obj.is_system else 'سفارشی'} {role_obj.name}",
             details=f"drawers={len(cleaned_drawers)}, actions={len(cleaned_actions)}",
             module="rbac",
         )
         return role_obj
 
-    base_slug = slugify(slug or clean_name, allow_unicode=False) or f"role-{secrets.token_hex(3)}"
+    for existing in AdminRole.objects.all():
+        if _normalize_role_name(existing.name) == norm_name:
+            raise ValidationError({"name": "نقشی با این عنوان قبلا ثبت شده است."})
+
+    raw_slug = slugify(slug or "", allow_unicode=False) if slug else slugify(clean_name, allow_unicode=False)
+    base_slug = raw_slug or f"custom-{secrets.token_hex(3)}"
     candidate = base_slug[:64]
     while AdminRole.objects.filter(slug=candidate).exists():
         candidate = f"{base_slug[:54]}-{secrets.token_hex(2)}"
-    if AdminRole.objects.filter(name=clean_name).exists():
-        raise ValidationError({"name": "نقشی با این عنوان قبلا ثبت شده است."})
 
     role_obj = AdminRole.objects.create(
         slug=candidate,
@@ -896,7 +962,13 @@ def create_or_update_admin_role(
     return role_obj
 
 
-def delete_admin_role(*, actor: AdminUser, role_id: str) -> None:
+def delete_admin_role(
+    *,
+    actor: AdminUser,
+    role_id: str,
+    unassign_users: bool = False,
+    reassign_role_id: str | None = None,
+) -> dict[str, Any]:
     if actor.role != AdminUser.Role.SUPER_ADMIN:
         raise PermissionDenied("فقط مدیر اصلی سامانه مجاز به حذف نقش ها است.")
     role_obj = AdminRole.objects.filter(id=role_id).first()
@@ -904,18 +976,48 @@ def delete_admin_role(*, actor: AdminUser, role_id: str) -> None:
         raise ValidationError({"id": "نقش مورد نظر یافت نشد."})
     if role_obj.is_system:
         raise PermissionDenied("نقش های پایه سامانه قابل حذف نیستند اما قابل ویرایش هستند.")
-    if role_obj.admin_users.exists():
-        raise ValidationError({"detail": "این نقش به یک یا چند حساب مدیر اختصاص یافته است. ابتدا نقش کاربران مرتبط را تغییر دهید."})
+
+    members_count = role_obj.admin_users.count()
+    reassigned_to: AdminRole | None = None
+    if members_count > 0:
+        if reassign_role_id:
+            if str(reassign_role_id) == str(role_obj.id):
+                raise ValidationError({"reassign_role_id": "نقش مقصد نمی تواند خود نقش در حال حذف باشد."})
+            reassigned_to = AdminRole.objects.filter(id=reassign_role_id).first()
+            if not reassigned_to:
+                raise ValidationError({"reassign_role_id": "نقش جایگزین انتخاب شده یافت نشد."})
+        elif not unassign_users:
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"این نقش به {members_count} حساب مدیر اختصاص یافته است. "
+                        "برای حذف ایمن، آزادسازی کاربران یا انتقال به نقش دیگر را انتخاب کنید."
+                    ),
+                    "members_count": members_count,
+                }
+            )
+
     role_name = role_obj.name
-    role_obj.delete()
+    with transaction.atomic():
+        if members_count > 0:
+            if reassigned_to is not None:
+                AdminUser.objects.filter(custom_role=role_obj).update(
+                    custom_role=reassigned_to,
+                    permissions=list(reassigned_to.drawer_permissions or []),
+                )
+            else:
+                AdminUser.objects.filter(custom_role=role_obj).update(custom_role=None)
+        role_obj.delete()
+
     _write_audit(
         level="warning",
         actor_type="admin",
         actor_label=actor.username,
         action=f"حذف نقش سفارشی {role_name}",
-        details=f"role_id={role_id}",
+        details=f"role_id={role_id}, affected_users={members_count}",
         module="rbac",
     )
+    return {"deleted": True, "id": str(role_id), "affected_users": members_count}
 
 
 def create_or_update_admin_account(

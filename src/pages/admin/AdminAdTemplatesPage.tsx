@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  Download,
   Eye,
   Filter,
   History,
@@ -16,25 +17,31 @@ import {
   Star,
   Trash2,
   X,
+  Image as ImageIcon,
+  Film,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Dialog, Switch } from '../../components/ui/Dialog';
 import { Input, Select, Textarea } from '../../components/ui/FormControls';
+import { SafeImage } from '../../components/ui/SafeImage';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useToast } from '../../contexts/ToastContext';
 import { categoryLabel, dealTypeLabel, formatDateTimeFa, toPersianDigits } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
+  AdPolishResult,
   AdTemplate,
   AdTemplateAuditLogItem,
   AdTemplateDealScope,
   AdTemplateDealType,
   AdTemplateFieldCatalogItem,
   AdTemplateFieldConfig,
+  AdTemplateMediaOrder,
   AdTemplatePreviewResult,
   AdTemplateWritePayload,
   DealType,
@@ -157,6 +164,10 @@ interface EditorState {
   includeContactInfo: boolean;
   includeSocialLinks: boolean;
   includeSiteUrl: boolean;
+  includeMedia: boolean;
+  maxImages: number;
+  includeVideo: boolean;
+  mediaOrder: AdTemplateMediaOrder;
   sortOrder: number;
   fieldsConfig: AdTemplateFieldConfig[];
 }
@@ -179,6 +190,10 @@ function templateToEditor(tmpl: AdTemplate): EditorState {
     includeContactInfo: tmpl.includeContactInfo,
     includeSocialLinks: tmpl.includeSocialLinks,
     includeSiteUrl: tmpl.includeSiteUrl,
+    includeMedia: tmpl.includeMedia ?? true,
+    maxImages: tmpl.maxImages ?? 5,
+    includeVideo: tmpl.includeVideo ?? false,
+    mediaOrder: tmpl.mediaOrder ?? 'primary_first',
     sortOrder: tmpl.sortOrder,
     fieldsConfig: tmpl.fieldsConfig.map((f) => ({ ...f })),
   };
@@ -207,6 +222,10 @@ function emptyEditor(overrides?: {
     includeContactInfo: true,
     includeSocialLinks: true,
     includeSiteUrl: true,
+    includeMedia: true,
+    maxImages: 5,
+    includeVideo: false,
+    mediaOrder: 'primary_first',
     sortOrder: 120,
     fieldsConfig: [
       {
@@ -363,9 +382,15 @@ export function AdminAdTemplatesPage() {
   const [propertyFilterDeal, setPropertyFilterDeal] = useState<string>('all');
   const [previewSampleDeal, setPreviewSampleDeal] = useState<string>('auto');
   const [previewIncludePrice, setPreviewIncludePrice] = useState(true);
+  const [previewMediaIds, setPreviewMediaIds] = useState<string[] | null>(null);
   const [previewResult, setPreviewResult] = useState<AdTemplatePreviewResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [copiedPreview, setCopiedPreview] = useState(false);
+  const [polishing, setPolishing] = useState(false);
+  const [polishResult, setPolishResult] = useState<AdPolishResult | null>(null);
+  const [editedPolishedText, setEditedPolishedText] = useState('');
+  const [copiedPolished, setCopiedPolished] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
 
   const previewRequestSeq = useRef(0);
 
@@ -501,6 +526,9 @@ export function AdminAdTemplatesPage() {
     const nextPropId = prop ? prop.id : '';
     setPreviewPropertyId(nextPropId);
     setPreviewSampleDeal('auto');
+    setPreviewMediaIds(null);
+    setPolishResult(null);
+    setEditedPolishedText('');
     if (!prop) return;
 
     const matching = templates
@@ -529,7 +557,8 @@ export function AdminAdTemplatesPage() {
       currentEditor: EditorState | null,
       propId: string,
       sampleDeal: string,
-      includePrice: boolean
+      includePrice: boolean,
+      mediaIdsOverride: string[] | null
     ) => {
       if (!currentEditor) return;
       const reqId = ++previewRequestSeq.current;
@@ -545,6 +574,10 @@ export function AdminAdTemplatesPage() {
           includeContactInfo: currentEditor.includeContactInfo,
           includeSocialLinks: currentEditor.includeSocialLinks,
           includeSiteUrl: currentEditor.includeSiteUrl,
+          includeMedia: currentEditor.includeMedia,
+          maxImages: currentEditor.maxImages,
+          includeVideo: currentEditor.includeVideo,
+          mediaOrder: currentEditor.mediaOrder,
           fieldsConfig: currentEditor.fieldsConfig,
         };
 
@@ -568,6 +601,7 @@ export function AdminAdTemplatesPage() {
           templateOverride: overridePayload,
           includePrice,
           sampleDealType: effectiveSampleDeal,
+          ...(mediaIdsOverride !== null ? { mediaIds: mediaIdsOverride } : {}),
         });
         if (reqId === previewRequestSeq.current) {
           setPreviewResult(result);
@@ -592,10 +626,36 @@ export function AdminAdTemplatesPage() {
   useEffect(() => {
     if (!editor) return;
     const timer = window.setTimeout(() => {
-      void runPreview(editor, previewPropertyId, previewSampleDeal, previewIncludePrice);
+      void runPreview(editor, previewPropertyId, previewSampleDeal, previewIncludePrice, previewMediaIds);
     }, 110);
     return () => window.clearTimeout(timer);
-  }, [editor, previewPropertyId, previewSampleDeal, previewIncludePrice, runPreview]);
+  }, [editor, previewPropertyId, previewSampleDeal, previewIncludePrice, previewMediaIds, runPreview]);
+
+  const handleTogglePreviewMedia = (mediaId: string) => {
+    const activeIds =
+      previewMediaIds !== null
+        ? previewMediaIds
+        : (previewResult?.mediaItems ?? []).map((m) => m.id);
+    if (activeIds.includes(mediaId)) {
+      setPreviewMediaIds(activeIds.filter((id) => id !== mediaId));
+    } else {
+      setPreviewMediaIds([...activeIds, mediaId]);
+    }
+  };
+
+  const handleMovePreviewMedia = (mediaId: string, dir: -1 | 1) => {
+    const activeIds = [
+      ...(previewMediaIds !== null
+        ? previewMediaIds
+        : (previewResult?.mediaItems ?? []).map((m) => m.id)),
+    ];
+    const idx = activeIds.indexOf(mediaId);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= activeIds.length) return;
+    const [removed] = activeIds.splice(idx, 1);
+    activeIds.splice(target, 0, removed);
+    setPreviewMediaIds(activeIds);
+  };
 
   const handleSave = async () => {
     if (!editor) return;
@@ -624,6 +684,10 @@ export function AdminAdTemplatesPage() {
         includeContactInfo: editor.includeContactInfo,
         includeSocialLinks: editor.includeSocialLinks,
         includeSiteUrl: editor.includeSiteUrl,
+        includeMedia: editor.includeMedia,
+        maxImages: Math.max(0, Math.min(10, Number(editor.maxImages) || 0)),
+        includeVideo: editor.includeVideo,
+        mediaOrder: editor.mediaOrder,
         sortOrder: Number(editor.sortOrder) || 100,
         fieldsConfig: editor.fieldsConfig,
       };
@@ -760,6 +824,75 @@ export function AdminAdTemplatesPage() {
     }
   };
 
+  const handlePolishWithChatbot = async () => {
+    if (!previewResult?.renderedText) return;
+    setPolishing(true);
+    try {
+      const res = await kashanehApi.polishAdWithChatbot({
+        renderedText: previewResult.renderedText,
+        propertyId: selectedPreviewProperty?.id || previewPropertyId || undefined,
+        propertyCode: previewResult.propertyCode || selectedPreviewProperty?.code || undefined,
+      });
+      setPolishResult(res);
+      setEditedPolishedText(res.polishedText);
+      showToast(
+        'متن آگهی بهینه سازی شد',
+        res.usedAiModel
+          ? 'نسخه بهینه شده با چت بات هوشمند با حفظ کامل اعداد آماده شد.'
+          : 'نسخه ساختارمند بدون تغییر اعداد آماده شد.',
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در بهینه سازی آگهی',
+        err instanceof Error ? err.message : 'ارتباط با سرویس چت بات هوشمند برقرار نشد.',
+        'error'
+      );
+    } finally {
+      setPolishing(false);
+    }
+  };
+
+  const handleCopyPolished = async () => {
+    if (!editedPolishedText.trim()) return;
+    try {
+      await navigator.clipboard.writeText(editedPolishedText.trim());
+      setCopiedPolished(true);
+      showToast('کپی شد', 'متن بهینه شده آگهی در کلیپ بورد ذخیره شد.', 'success');
+      window.setTimeout(() => setCopiedPolished(false), 2000);
+    } catch {
+      showToast('کپی ناموفق', 'دسترسی به کلیپ بورد در مرورگر مسدود است.', 'error');
+    }
+  };
+
+  const handleDownloadMediaZip = async () => {
+    const targetId = selectedPreviewProperty?.id || previewPropertyId;
+    if (!targetId) {
+      showToast('ملک مبنا انتخاب نشده است', 'ابتدا یک ملک مبنا را برای دانلود رسانه ها انتخاب کنید.', 'error');
+      return;
+    }
+    setDownloadingZip(true);
+    try {
+      await kashanehApi.downloadPropertyMediaZip(
+        targetId,
+        selectedPreviewProperty?.code || previewResult?.propertyCode || targetId
+      );
+      showToast(
+        'فایل ZIP آماده دانلود شد',
+        `رسانه های ملک ${selectedPreviewProperty?.code || previewResult?.propertyCode || ''} با موفقیت دریافت شد.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در دانلود فایل ZIP',
+        err instanceof Error ? err.message : 'دریافت آرشیو رسانه ها ناموفق بود.',
+        'error'
+      );
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
+
   return (
     <AdminLayout
       title="آگهی ها و قالب های انتشار"
@@ -840,20 +973,15 @@ export function AdminAdTemplatesPage() {
           {/* Searchable Base Property Picker + Live Preview Panel (always visible at top for instant feedback) */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Searchable Base Property Selector */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 xl:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <div className="flex items-center gap-2">
-                  <Search className="h-4 w-4 text-[#C59B27]" />
-                  <div>
-                    <h2 className="text-sm font-extrabold text-[#0B1F3A] dark:text-white">
-                      جستجو و انتخاب ملک مبنای پیش نمایش
-                    </h2>
-                    <p className="text-[11px] text-slate-500">
-                      با انتخاب هر ملک، نوع ملک و نوع معامله به صورت خودکار تشخیص داده می شود و بهترین قالب منطبق پیشنهاد و انتخاب می گردد.
-                    </p>
-                  </div>
-                </div>
-                {previewPropertyId && (
+            <AdminSection
+              title="جستجو و انتخاب ملک مبنای پیش نمایش"
+              description="با انتخاب هر ملک، نوع ملک و نوع معامله به صورت خودکار تشخیص داده می شود و بهترین قالب منطبق پیشنهاد و انتخاب می گردد."
+              icon={<Search className="h-4 w-4" />}
+              variant="slate"
+              persistKey="ad_tpl_base_property"
+              className="xl:col-span-6"
+              headerActions={
+                previewPropertyId ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -862,8 +990,9 @@ export function AdminAdTemplatesPage() {
                     <X className="h-3.5 w-3.5" />
                     حالت نمونه پیش فرض
                   </Button>
-                )}
-              </div>
+                ) : undefined
+              }
+            >
 
               <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <Input
@@ -970,33 +1099,44 @@ export function AdminAdTemplatesPage() {
                   })
                 )}
               </div>
-            </div>
+            </AdminSection>
 
             {/* Live Real-Time Preview Output */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 xl:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <div className="flex items-center gap-2">
-                  <Eye className="h-5 w-5 text-[#C59B27]" />
-                  <div>
-                    <h3 className="text-sm font-extrabold text-[#0B1F3A] dark:text-white">
-                      پیش نمایش زنده خروجی نهایی آگهی
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      بروزرسانی آنی با تغییر قالب، فیلدها یا ملک مبنا و محافظت خودکار از اطلاعات محرمانه
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
+            <AdminSection
+              title="پیش نمایش زنده خروجی نهایی آگهی"
+              description="بروزرسانی آنی با تغییر قالب، فیلدها یا ملک مبنا و محافظت خودکار از اطلاعات محرمانه"
+              icon={<Eye className="h-4 w-4" />}
+              variant="gold"
+              persistKey="ad_tpl_live_preview"
+              className="xl:col-span-6"
+              headerActions={
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() =>
-                      void runPreview(editor, previewPropertyId, previewSampleDeal, previewIncludePrice)
+                      void runPreview(
+                        editor,
+                        previewPropertyId,
+                        previewSampleDeal,
+                        previewIncludePrice,
+                        previewMediaIds
+                      )
                     }
                     isLoading={previewLoading}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     بروزرسانی
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!previewResult?.renderedText || polishing}
+                    isLoading={polishing}
+                    onClick={() => void handlePolishWithChatbot()}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#C59B27]" />
+                    بهینه سازی با چت بات هوشمند
                   </Button>
                   <Button
                     size="sm"
@@ -1008,7 +1148,8 @@ export function AdminAdTemplatesPage() {
                     {copiedPreview ? 'کپی شد' : 'کپی متن آگهی'}
                   </Button>
                 </div>
-              </div>
+              }
+            >
 
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Select
@@ -1054,6 +1195,9 @@ export function AdminAdTemplatesPage() {
                       </span>
                       <span>معامله رندر شده: {dealTypeLabel(previewResult.dealMode as DealType)}</span>
                       <span>فیلدهای درج شده: {toPersianDigits(previewResult.usedFields.length)}</span>
+                      <span>
+                        رسانه پیوست: {toPersianDigits(previewResult.mediaItems?.length ?? 0)} مورد
+                      </span>
                       {previewResult.skippedFields.length > 0 && (
                         <span>
                           فیلدهای حذف شده (خالی یا نامتناسب): {previewResult.skippedFields.join('، ')}
@@ -1067,23 +1211,181 @@ export function AdminAdTemplatesPage() {
                   </p>
                 )}
               </div>
-            </div>
+
+              {polishResult && (
+                <div className="mt-3 rounded-2xl border border-[#C59B27]/60 bg-amber-50/70 p-4 dark:border-[#C59B27]/40 dark:bg-[#102340]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-[#C59B27]" />
+                      <span className="text-xs font-extrabold text-[#0B1F3A] dark:text-[#E2C265]">
+                        خروجی بهینه سازی شده با چت بات هوشمند
+                      </span>
+                      <Badge variant={polishResult.usedAiModel ? 'success' : 'gold'}>
+                        {polishResult.usedAiModel ? 'مدل هوش مصنوعی' : 'مرتب سازی ساختارمند'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="gold" onClick={() => void handleCopyPolished()}>
+                        {copiedPolished ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedPolished ? 'کپی شد' : 'کپی متن بهینه شده'}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => setPolishResult(null)}
+                        aria-label="بستن متن بهینه شده"
+                        className="cursor-pointer rounded-lg p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-[#173054]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  {polishResult.notice && (
+                    <p className="mt-2 rounded-xl border border-amber-200 bg-white/80 px-3 py-1.5 text-[11px] text-amber-800 dark:border-amber-800/40 dark:bg-[#0B172A] dark:text-amber-300">
+                      {polishResult.notice}
+                    </p>
+                  )}
+                  <Textarea
+                    rows={8}
+                    value={editedPolishedText}
+                    onChange={(e) => setEditedPolishedText(e.target.value)}
+                    className="mt-3 bg-white text-xs leading-7 dark:bg-[#060F1D]"
+                  />
+                </div>
+              )}
+
+              {/* Property Archive Media Attachment Preview */}
+              {previewResult && (previewResult.availableMedia?.length ?? 0) > 0 && (
+                <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-[#060F1D]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                      <ImageIcon className="h-4 w-4 text-[#C59B27]" />
+                      <span>
+                        رسانه های پیوست از آرشیو ملک ({toPersianDigits(previewResult.mediaItems?.length ?? 0)} از{' '}
+                        {toPersianDigits(previewResult.availableMedia?.length ?? 0)})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(selectedPreviewProperty?.id || previewPropertyId) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          isLoading={downloadingZip}
+                          disabled={downloadingZip}
+                          onClick={() => void handleDownloadMediaZip()}
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#C59B27]" />
+                          دانلود همه رسانه ها (ZIP)
+                        </Button>
+                      )}
+                      {previewMediaIds !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMediaIds(null)}
+                          className="cursor-pointer text-[11px] font-semibold text-[#C59B27] hover:underline"
+                        >
+                          بازگشت به انتخاب خودکار قالب
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {(previewResult.availableMedia ?? []).map((media) => {
+                      const activeOrderList =
+                        previewMediaIds !== null
+                          ? previewMediaIds
+                          : (previewResult.mediaItems ?? []).map((m) => m.id);
+                      const selIdx = activeOrderList.indexOf(media.id);
+                      const isIncluded = selIdx >= 0;
+                      return (
+                        <div
+                          key={media.id}
+                          className={cn(
+                            'rounded-xl border p-1.5 transition',
+                            isIncluded
+                              ? 'border-[#C59B27] bg-white dark:bg-[#0B172A]'
+                              : 'border-slate-200 bg-slate-100/60 opacity-60 dark:border-slate-800 dark:bg-[#0B172A]/40'
+                          )}
+                        >
+                          <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-slate-950">
+                            {media.mediaType === 'video' ? (
+                              <div className="flex h-full w-full items-center justify-center text-white">
+                                <Film className="h-6 w-6 text-[#C59B27]" />
+                              </div>
+                            ) : (
+                              <SafeImage src={media.thumbnailUrl || media.url} alt={media.altText || media.title} />
+                            )}
+                            {media.isPrimary && (
+                              <span className="absolute top-1 right-1 rounded bg-[#C59B27] px-1 py-0.5 text-[9px] font-bold text-[#060F1D]">
+                                اصلی
+                              </span>
+                            )}
+                            {isIncluded && (
+                              <span className="absolute bottom-1 left-1 rounded bg-[#0B1F3A]/90 px-1.5 py-0.5 text-[9px] font-bold text-white tabular-nums">
+                                #{toPersianDigits(selIdx + 1)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between gap-1">
+                            <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                              <input
+                                type="checkbox"
+                                checked={isIncluded}
+                                onChange={() => handleTogglePreviewMedia(media.id)}
+                                className="h-3.5 w-3.5 accent-[#C59B27]"
+                              />
+                              <span>انتخاب</span>
+                            </label>
+                            {isIncluded && (
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={selIdx === 0}
+                                  onClick={() => handleMovePreviewMedia(media.id, -1)}
+                                  className="cursor-pointer rounded border border-slate-200 p-0.5 text-slate-600 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={selIdx === activeOrderList.length - 1}
+                                  onClick={() => handleMovePreviewMedia(media.id, 1)}
+                                  className="cursor-pointer rounded border border-slate-200 p-0.5 text-slate-600 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </AdminSection>
           </div>
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Left column: Smart-filtered Templates list */}
             <div className="space-y-4 xl:col-span-4">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0B172A]">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                    فهرست قالب های آگهی
-                  </h2>
-                  {selectedPreviewProperty && (
+              <AdminSection
+                title="فهرست قالب های آگهی"
+                icon={<Sparkles className="h-4 w-4" />}
+                badge={
+                  selectedPreviewProperty ? (
                     <Badge variant={showAllTemplates ? 'neutral' : 'gold'}>
                       {showAllTemplates ? 'نمایش دستی همه' : 'فیلتر هوشمند فعال'}
                     </Badge>
-                  )}
-                </div>
+                  ) : undefined
+                }
+                variant="default"
+                persistKey="ad_tpl_list"
+              >
 
                 {selectedPreviewProperty && (
                   <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -1257,24 +1559,23 @@ export function AdminAdTemplatesPage() {
                     })
                   )}
                 </div>
-              </div>
+              </AdminSection>
             </div>
 
             {/* Right column: Template Editor + Field Builder */}
             <div className="space-y-6 xl:col-span-8">
               {editor ? (
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-                    <div>
-                      <h2 className="text-base font-extrabold text-[#0B1F3A] dark:text-white">
-                        {editor.mode === 'create'
-                          ? 'ایجاد قالب آگهی جدید'
-                          : `ویرایش قالب: ${editor.name}`}
-                      </h2>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        تغییرات این قالب به صورت متمرکز در انتشار ربات تلگرام، ربات روبیکا و پیش نویس آگهی چت بات اعمال می شود.
-                      </p>
-                    </div>
+                <AdminSection
+                  title={
+                    editor.mode === 'create'
+                      ? 'ایجاد قالب آگهی جدید'
+                      : `ویرایش قالب: ${editor.name}`
+                  }
+                  description="تغییرات این قالب به صورت متمرکز در انتشار ربات تلگرام، ربات روبیکا و پیش نویس آگهی چت بات اعمال می شود."
+                  icon={<Save className="h-4 w-4" />}
+                  variant="jade"
+                  persistKey="ad_tpl_editor"
+                  headerActions={
                     <div className="flex items-center gap-2">
                       {editor.mode === 'create' && templates.length > 0 && (
                         <Button
@@ -1295,7 +1596,8 @@ export function AdminAdTemplatesPage() {
                         ذخیره قالب
                       </Button>
                     </div>
-                  </div>
+                  }
+                >
 
                   {/* Metadata Inputs */}
                   <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1404,6 +1706,62 @@ export function AdminAdTemplatesPage() {
                         setEditor({ ...editor, sortOrder: Number(e.target.value) || 100 })
                       }
                     />
+                  </div>
+
+                  {/* Property Media Attachment Policy Settings */}
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
+                    <div className="mb-3 flex items-center gap-2">
+                      <ImageIcon className="h-4 w-4 text-[#C59B27]" />
+                      <h3 className="text-xs font-extrabold text-[#0B1F3A] dark:text-white">
+                        تنظیمات پیوست رسانه از آرشیو ملک
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="flex items-center">
+                        <Switch
+                          checked={editor.includeMedia}
+                          onChange={(v) => setEditor({ ...editor, includeMedia: v })}
+                          label="پیوست خودکار رسانه های ملک"
+                        />
+                      </div>
+                      <Input
+                        label="حداکثر تعداد تصویر"
+                        type="number"
+                        min={0}
+                        max={10}
+                        disabled={!editor.includeMedia}
+                        value={editor.maxImages}
+                        onChange={(e) =>
+                          setEditor({
+                            ...editor,
+                            maxImages: Math.max(0, Math.min(10, Number(e.target.value) || 0)),
+                          })
+                        }
+                      />
+                      <div className="flex items-center">
+                        <Switch
+                          checked={editor.includeVideo}
+                          disabled={!editor.includeMedia}
+                          onChange={(v) => setEditor({ ...editor, includeVideo: v })}
+                          label="پیوست ویدئوی ملک در صورت وجود"
+                        />
+                      </div>
+                      <Select
+                        label="ترتیب انتخاب رسانه ها"
+                        disabled={!editor.includeMedia}
+                        value={editor.mediaOrder}
+                        onChange={(e) =>
+                          setEditor({
+                            ...editor,
+                            mediaOrder: e.target.value as AdTemplateMediaOrder,
+                          })
+                        }
+                      >
+                        <option value="primary_first">ابتدا تصویر اصلی سپس گالری</option>
+                        <option value="gallery_order">بر اساس ترتیب گالری ملک</option>
+                        <option value="videos_first">ابتدا ویدئو سپس تصاویر</option>
+                      </Select>
+                    </div>
                   </div>
 
                   {/* Field Builder */}
@@ -1583,7 +1941,7 @@ export function AdminAdTemplatesPage() {
                       })}
                     </div>
                   </div>
-                </div>
+                </AdminSection>
               ) : (
                 <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-[#0B172A]">
                   یک قالب را از ستون سمت راست برای ویرایش انتخاب کنید یا قالب جدید بسازید.
@@ -1595,21 +1953,20 @@ export function AdminAdTemplatesPage() {
       )}
 
       {!loading && !error && activeTab === 'history' && (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-            <div>
-              <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                گزارش ممیزی قالب ها و انتشار از چت بات
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                تمام تغییرات قالب آگهی، ساخت و ویرایش پیش نویس چت بات و انتشارهای تاییدشده ثبت می شوند.
-              </p>
-            </div>
+        <AdminSection
+          title="گزارش ممیزی قالب ها و انتشار از چت بات"
+          description="تمام تغییرات قالب آگهی، ساخت و ویرایش پیش نویس چت بات و انتشارهای تاییدشده ثبت می شوند."
+          icon={<History className="h-4 w-4" />}
+          variant="slate"
+          persistKey="ad_tpl_history"
+          bodyClassName="p-0 sm:p-0"
+          headerActions={
             <Button size="sm" variant="outline" onClick={() => void loadHistory()} isLoading={loadingHistory}>
               <RefreshCw className="h-3.5 w-3.5" />
               بروزرسانی
             </Button>
-          </div>
+          }
+        >
           {loadingHistory ? (
             <div className="p-5">
               <TableSkeleton rows={5} />
@@ -1661,7 +2018,7 @@ export function AdminAdTemplatesPage() {
               </table>
             </div>
           )}
-        </div>
+        </AdminSection>
       )}
 
       {/* Delete Confirmation Dialog */}

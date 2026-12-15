@@ -57,7 +57,7 @@ class PropertyCategorySerializer(serializers.ModelSerializer):
         annotated = getattr(obj, "active_count", None)
         if annotated is not None:
             return int(annotated)
-        return obj.properties.filter(status=Property.Status.ACTIVE).count()
+        return obj.properties.filter(status=Property.Status.ACTIVE, is_deleted=False).count()
 
 
 class PropertyPublicSerializer(serializers.ModelSerializer):
@@ -112,6 +112,9 @@ class PropertyPublicSerializer(serializers.ModelSerializer):
             "no_index",
             "dynamic_fields",
             "media",
+            "video_url",
+            "video_title",
+            "version",
             "views_count",
             "created_at",
             "updated_at",
@@ -137,7 +140,10 @@ class PropertyPublicSerializer(serializers.ModelSerializer):
         return serialize_public_dynamic_values(obj)
 
     def get_media(self, obj: Property) -> list[dict]:
-        items = sorted(obj.media_items.all(), key=lambda m: (m.sort_order, m.created_at))
+        items = sorted(
+            [m for m in obj.media_items.all() if not getattr(m, "is_deleted", False)],
+            key=lambda m: (m.sort_order, m.created_at),
+        )
         return PropertyMediaSerializer(items, many=True).data
 
     def _resolved_public_lat_lng(self, obj: Property) -> tuple[float, float] | None:
@@ -180,6 +186,10 @@ class PropertyAdminListSerializer(PropertyPublicSerializer):
             "previous_publish_status",
             "pending_deletion_at",
             "scheduled_purge_at",
+            "is_deleted",
+            "deleted_at",
+            "deleted_by_username",
+            "delete_reason",
             "expires_at",
             "assignee_username",
         )
@@ -231,6 +241,10 @@ class PropertyWriteSerializer(serializers.Serializer):
     canonical_url = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
     schema_type = serializers.CharField(max_length=48, required=False, allow_blank=True, default="RealEstateListing")
     no_index = serializers.BooleanField(required=False, default=False)
+    video_url = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    video_title = serializers.CharField(max_length=220, required=False, allow_blank=True, default="")
+    version = serializers.IntegerField(min_value=1, required=False)
+    expected_version = serializers.IntegerField(min_value=1, required=False)
     price_change_note = serializers.CharField(max_length=255, required=False, allow_blank=True)
     status_reason = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
@@ -269,11 +283,15 @@ class PropertyPriceUpdateSerializer(serializers.Serializer):
     monthly_rent = serializers.IntegerField(min_value=0, required=False, default=0)
     price_per_meter = serializers.IntegerField(min_value=0, required=False, allow_null=True)
     note = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    version = serializers.IntegerField(min_value=1, required=False)
+    expected_version = serializers.IntegerField(min_value=1, required=False)
 
 
 class PropertyStatusUpdateSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=Property.Status.choices)
     reason = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    version = serializers.IntegerField(min_value=1, required=False)
+    expected_version = serializers.IntegerField(min_value=1, required=False)
 
 
 class PropertyBulkStatusSerializer(serializers.Serializer):

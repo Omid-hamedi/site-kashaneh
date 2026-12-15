@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Filter, ListOrdered } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Select } from '../../components/ui/FormControls';
@@ -89,36 +90,49 @@ export function AdminLogsPage() {
       />
 
       <div className="space-y-5">
-        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-900">
-          <Select
-            aria-label="فیلتر سطح رویداد"
-            value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value)}
-          >
-            <option value="all">همه سطوح</option>
-            <option value="info">اطلاعات</option>
-            <option value="warning">هشدار</option>
-            <option value="error">خطا</option>
-          </Select>
+        <AdminSection
+          title="فیلتر رویدادها"
+          icon={<Filter className="h-4 w-4" />}
+          variant="slate"
+          persistKey="logs_filters"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Select
+              aria-label="فیلتر سطح رویداد"
+              value={levelFilter}
+              onChange={(e) => setLevelFilter(e.target.value)}
+            >
+              <option value="all">همه سطوح</option>
+              <option value="info">اطلاعات</option>
+              <option value="warning">هشدار</option>
+              <option value="error">خطا</option>
+            </Select>
 
-          <Select
-            aria-label="فیلتر ماژول"
-            value={moduleFilter}
-            onChange={(e) => setModuleFilter(e.target.value)}
-          >
-            <option value="all">همه بخش ها</option>
-            <option value="auth">احراز هویت</option>
-            <option value="properties">املاک</option>
-            <option value="confidential">اطلاعات محرمانه</option>
-            <option value="coding">کدگذاری املاک</option>
-            <option value="homepage">صفحه اصلی</option>
-            <option value="communications">شبکه های اجتماعی</option>
-            <option value="requests">ثبت درخواست مشتری</option>
-            <option value="settings">تنظیمات</option>
-          </Select>
-        </div>
+            <Select
+              aria-label="فیلتر ماژول"
+              value={moduleFilter}
+              onChange={(e) => setModuleFilter(e.target.value)}
+            >
+              <option value="all">همه بخش ها</option>
+              <option value="auth">احراز هویت</option>
+              <option value="properties">املاک</option>
+              <option value="confidential">اطلاعات محرمانه</option>
+              <option value="coding">کدگذاری املاک</option>
+              <option value="homepage">صفحه اصلی</option>
+              <option value="communications">شبکه های اجتماعی</option>
+              <option value="requests">ثبت درخواست مشتری</option>
+              <option value="settings">تنظیمات</option>
+            </Select>
+          </div>
+        </AdminSection>
 
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <AdminSection
+          title="فهرست رویدادهای ثبت شده"
+          icon={<ListOrdered className="h-4 w-4" />}
+          variant="default"
+          persistKey="logs_table"
+          bodyClassName="p-0"
+        >
           {loading && <TableSkeleton rows={6} />}
           {!loading && error && <ErrorState description={error} onRetry={loadLogs} />}
           {!loading && !error && filtered.length === 0 && (
@@ -178,7 +192,7 @@ export function AdminLogsPage() {
               </table>
             </div>
           )}
-        </div>
+        </AdminSection>
       </div>
     </AdminLayout>
   );

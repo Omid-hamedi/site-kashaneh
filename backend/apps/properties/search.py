@@ -49,6 +49,7 @@ def build_public_property_queryset(cleaned: CleanedSearchFilters, *, force_featu
     qs = (
         Property.objects.filter(
             status=Property.Status.ACTIVE,
+            is_deleted=False,
             city__province__name=DEFAULT_PROVINCE,
             city__is_active=True,
         )
@@ -183,6 +184,7 @@ def build_public_property_queryset(cleaned: CleanedSearchFilters, *, force_featu
                 PropertyMedia.objects.filter(
                     property_id=OuterRef("pk"),
                     media_type=PropertyMedia.MediaType.IMAGE,
+                    is_deleted=False,
                 )
             )
         )
@@ -207,6 +209,7 @@ def compute_dynamic_filter_ranges() -> dict[str, Any]:
 
     active = Property.objects.filter(
         status=Property.Status.ACTIVE,
+        is_deleted=False,
         city__province__name=DEFAULT_PROVINCE,
         city__is_active=True,
     ).annotate(effective_area=Coalesce("area", "land_area"))

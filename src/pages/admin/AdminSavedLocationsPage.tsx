@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import {
   InteractiveLocationMap,
   TABRIZ_DEFAULT_CENTER,
@@ -241,67 +242,68 @@ export function AdminSavedLocationsPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Map & Create/Edit Form */}
           <div className="space-y-5 lg:col-span-7">
-            <InteractiveLocationMap
-              city="تبریز"
-              district={editingId ? 'ویرایش مکان ذخیره شده' : 'ثبت مکان جدید'}
-              focusLabel={focusLabel}
-              approximateMode={false}
-              pickerMode={true}
-              searchable={true}
-              mapHeightClass="h-72 sm:h-80 md:h-96"
-              coordinates={hasValidCoords ? { lat: parsedLat, lng: parsedLng } : null}
-              locationSelected={hasValidCoords}
-              onPickCoordinates={(coords) => {
-                setLatInput(coords.lat.toFixed(6));
-                setLngInput(coords.lng.toFixed(6));
-                setFormErrors((prev) => {
-                  const next = { ...prev };
-                  delete next.coords;
-                  return next;
-                });
-              }}
-              onClearLocation={() => {
-                setLatInput('');
-                setLngInput('');
-                setFocusLabel(undefined);
-              }}
-              onSelectSearchResult={(item) => {
-                if (!name.trim()) {
-                  setName(item.title);
-                }
-                if (!description.trim() && item.address) {
-                  setDescription(item.address);
-                }
-                setFocusLabel(`نقطه جستجو: ${item.title}`);
-              }}
-              onReverseAddressResolved={(res) => {
-                if (!name.trim()) {
-                  setName(res.neighbourhood || res.routeName || res.city || 'مکان منتخب');
-                }
-                if (res.formattedAddress) {
-                  setDescription(res.formattedAddress);
-                }
-                showToast(
-                  'نشانی از نقشه نشان دریافت شد',
-                  res.formattedAddress || 'نشانی متنی در توضیحات درج شد.',
-                  'success'
-                );
-              }}
-            />
-
-            <form
-              onSubmit={handleSubmit}
-              noValidate
-              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-[#0B172A]"
+            <AdminSection
+              title="نقشه نشان و انتخاب مختصات"
+              icon={<MapPin className="h-4 w-4" />}
+              variant="sky"
+              persistKey="saved_loc_map"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <div className="flex items-center gap-2">
-                  <MapPin className="h-4 w-4 text-[#C59B27]" />
-                  <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                    {editingId ? 'ویرایش مکان ذخیره شده' : 'افزودن مکان جدید به فهرست'}
-                  </h2>
-                </div>
-                {(editingId || hasValidCoords || name || description) && (
+              <InteractiveLocationMap
+                city="تبریز"
+                district={editingId ? 'ویرایش مکان ذخیره شده' : 'ثبت مکان جدید'}
+                focusLabel={focusLabel}
+                approximateMode={false}
+                pickerMode={true}
+                searchable={true}
+                mapHeightClass="h-72 sm:h-80 md:h-96"
+                coordinates={hasValidCoords ? { lat: parsedLat, lng: parsedLng } : null}
+                locationSelected={hasValidCoords}
+                onPickCoordinates={(coords) => {
+                  setLatInput(coords.lat.toFixed(6));
+                  setLngInput(coords.lng.toFixed(6));
+                  setFormErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.coords;
+                    return next;
+                  });
+                }}
+                onClearLocation={() => {
+                  setLatInput('');
+                  setLngInput('');
+                  setFocusLabel(undefined);
+                }}
+                onSelectSearchResult={(item) => {
+                  if (!name.trim()) {
+                    setName(item.title);
+                  }
+                  if (!description.trim() && item.address) {
+                    setDescription(item.address);
+                  }
+                  setFocusLabel(`نقطه جستجو: ${item.title}`);
+                }}
+                onReverseAddressResolved={(res) => {
+                  if (!name.trim()) {
+                    setName(res.neighbourhood || res.routeName || res.city || 'مکان منتخب');
+                  }
+                  if (res.formattedAddress) {
+                    setDescription(res.formattedAddress);
+                  }
+                  showToast(
+                    'نشانی از نقشه نشان دریافت شد',
+                    res.formattedAddress || 'نشانی متنی در توضیحات درج شد.',
+                    'success'
+                  );
+                }}
+              />
+            </AdminSection>
+
+            <AdminSection
+              title={editingId ? 'ویرایش مکان ذخیره شده' : 'افزودن مکان جدید به فهرست'}
+              icon={<Plus className="h-4 w-4" />}
+              variant="gold"
+              persistKey="saved_loc_form"
+              headerActions={
+                (editingId || hasValidCoords || name || description) ? (
                   <button
                     type="button"
                     onClick={resetForm}
@@ -310,8 +312,10 @@ export function AdminSavedLocationsPage() {
                     <X className="h-3.5 w-3.5" />
                     پاک کردن فرم
                   </button>
-                )}
-              </div>
+                ) : undefined
+              }
+            >
+              <form onSubmit={handleSubmit} noValidate className="space-y-4">
 
               <Input
                 label="نام مکان *"
@@ -375,21 +379,24 @@ export function AdminSavedLocationsPage() {
                 </Button>
               </div>
             </form>
+            </AdminSection>
           </div>
 
           {/* Saved Locations Directory */}
           <div className="lg:col-span-5">
-            <div className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="space-y-3 border-b border-slate-200 p-5 dark:border-slate-800">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                    فهرست مکان های ذخیره شده
-                  </h2>
-                  <span className="rounded-lg bg-[#0B1F3A]/10 px-2.5 py-1 text-xs font-bold text-[#0B1F3A] tabular-nums dark:bg-[#C59B27]/20 dark:text-[#E2C265]">
-                    {toPersianDigits(locations.length)} مورد
-                  </span>
-                </div>
-
+            <AdminSection
+              title="فهرست مکان های ذخیره شده"
+              icon={<Search className="h-4 w-4" />}
+              variant="default"
+              persistKey="saved_loc_directory"
+              badge={
+                <span className="rounded-lg bg-[#0B1F3A]/10 px-2.5 py-0.5 text-xs font-bold text-[#0B1F3A] tabular-nums dark:bg-[#C59B27]/20 dark:text-[#E2C265]">
+                  {toPersianDigits(locations.length)} مورد
+                </span>
+              }
+              bodyClassName="p-0"
+            >
+              <div className="space-y-3 border-b border-slate-200 p-4 sm:p-5 dark:border-slate-800">
                 <div className="relative">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
@@ -511,7 +518,7 @@ export function AdminSavedLocationsPage() {
                     );
                   })}
               </div>
-            </div>
+            </AdminSection>
           </div>
         </div>
       </div>

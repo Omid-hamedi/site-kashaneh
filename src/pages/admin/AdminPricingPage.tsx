@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { Banknote, Save } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
+import { FormattedPriceInput } from '../../components/ui/FormControls';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -69,13 +71,14 @@ export function AdminPricingPage() {
     try {
       const updated = await kashanehApi.updatePropertyPrice(
         prop.id,
-        draft,
+        { ...draft, expectedVersion: prop.version },
         user?.fullName ?? 'مدیر سیستم'
       );
       setProperties((prev) => prev.map((p) => (p.id === prop.id ? updated : p)));
       showToast('قیمت بروزرسانی شد', `${updated.code} با موفقیت ذخیره شد.`, 'success');
     } catch (err) {
       showToast('خطا', err instanceof Error ? err.message : 'بروزرسانی قیمت ناموفق بود.', 'error');
+      void loadPrices();
     } finally {
       setSavingId(null);
     }
@@ -92,7 +95,19 @@ export function AdminPricingPage() {
       {!loading && error && <ErrorState description={error} onRetry={loadPrices} />}
 
       {!loading && !error && (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <AdminSection
+          title="جدول قیمت گذاری سریع املاک"
+          description="بروزرسانی مستقیم قیمت کل، ودیعه، اجاره ماهیانه و محاسبه قیمت هر متر مربع."
+          icon={<Banknote className="h-4 w-4" />}
+          badge={
+            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-200">
+              {formatNumberFa(properties.length)} ملک
+            </span>
+          }
+          persistKey="pricing_table"
+          variant="default"
+          bodyClassName="p-0 sm:p-0"
+        >
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400">
@@ -146,37 +161,29 @@ export function AdminPricingPage() {
                       <td className="px-4 py-3.5 text-xs tabular-nums text-slate-700 dark:text-slate-300">
                         {sizeVal > 0 ? `${formatNumberFa(sizeVal)} متر` : 'ثبت نشده'}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 min-w-[180px]">
                         {isPriceDeal ? (
-                          <input
-                            type="number"
-                            dir="ltr"
+                          <FormattedPriceInput
+                            compact
                             value={draft.price}
-                            onChange={(e) => updateDraft(prop.id, 'price', Number(e.target.value))}
-                            className="h-9 w-40 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            onValueChange={(val) => updateDraft(prop.id, 'price', Number(val) || 0)}
                           />
                         ) : (
-                          <input
-                            type="number"
-                            dir="ltr"
+                          <FormattedPriceInput
+                            compact
                             value={draft.deposit}
-                            onChange={(e) =>
-                              updateDraft(prop.id, 'deposit', Number(e.target.value))
-                            }
-                            className="h-9 w-40 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            onValueChange={(val) => updateDraft(prop.id, 'deposit', Number(val) || 0)}
                           />
                         )}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 min-w-[170px]">
                         {prop.dealType === 'rent' ? (
-                          <input
-                            type="number"
-                            dir="ltr"
+                          <FormattedPriceInput
+                            compact
                             value={draft.monthlyRent}
-                            onChange={(e) =>
-                              updateDraft(prop.id, 'monthlyRent', Number(e.target.value))
+                            onValueChange={(val) =>
+                              updateDraft(prop.id, 'monthlyRent', Number(val) || 0)
                             }
-                            className="h-9 w-36 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                           />
                         ) : (
                           <span className="text-xs text-slate-400">—</span>
@@ -203,7 +210,7 @@ export function AdminPricingPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </AdminSection>
       )}
     </AdminLayout>
   );

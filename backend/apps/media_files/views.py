@@ -1,6 +1,10 @@
 """Protected media delivery endpoint and admin media library/property management views."""
 from __future__ import annotations
 
+import io
+import re
+import zipfile
+
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
@@ -49,7 +53,9 @@ class ProtectedMediaDeliveryView(APIView):
 
     def get(self, request, media_id):
         media = get_object_or_404(
-            PropertyMedia.objects.select_related("property", "property__city", "property__city__province"),
+            PropertyMedia.objects.select_related("property", "property__city", "property__city__province").filter(
+                is_deleted=False
+            ),
             id=media_id,
         )
         prop = media.property
@@ -58,10 +64,12 @@ class ProtectedMediaDeliveryView(APIView):
                 PropertyMedia.Scope.LIBRARY,
                 PropertyMedia.Scope.CMS,
                 PropertyMedia.Scope.BRAND_LOGO,
+                PropertyMedia.Scope.FAVICON,
             }
         else:
             is_public_active = (
-                prop.status == Property.Status.ACTIVE
+                not prop.is_deleted
+                and prop.status == Property.Status.ACTIVE
                 and prop.city.province.name == DEFAULT_PROVINCE
                 and prop.city.is_active
             )
@@ -105,7 +113,7 @@ class AdminMediaLibraryCollectionView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
-        qs = PropertyMedia.objects.select_related("property", "property__category").order_by("-created_at")
+        qs = PropertyMedia.objects.filter(is_deleted=False).select_related("property", "property__category").order_by("-created_at")
         scope = (request.query_params.get("scope") or "").strip()
         if scope and scope != "all":
             qs = qs.filter(scope=scope)
@@ -172,12 +180,12 @@ class AdminPropertyMediaCollectionView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request, property_id):
-        prop = get_object_or_404(Property, id=property_id)
-        items = PropertyMedia.objects.filter(property=prop).order_by("sort_order", "created_at")
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
+        items = PropertyMedia.objects.filter(property=prop, is_deleted=False).order_by("sort_order", "created_at")
         return Response(PropertyMediaSerializer(items, many=True).data)
 
     def post(self, request, property_id):
-        prop = get_object_or_404(Property, id=property_id)
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
         uploaded_file = request.FILES.get("file")
         if not uploaded_file:
             raise ValidationError({"file": "ارسال فایل در فیلد file الزامی است."})
@@ -198,7 +206,7 @@ class AdminPropertyMediaReorderView(APIView):
     permission_classes = [HasAdminPermission.for_keys("content", "properties")]
 
     def post(self, request, property_id):
-        prop = get_object_or_404(Property, id=property_id)
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
         serializer = MediaReorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         items = reorder_property_media(
@@ -215,7 +223,7 @@ class AdminMediaReplaceView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def put(self, request, media_id):
-        media = get_object_or_404(PropertyMedia, id=media_id)
+        media = get_object_or_404(PropertyMedia, id=media_id, is_deleted=False)
         uploaded_file = request.FILES.get("file")
         if not uploaded_file:
             raise ValidationError({"file": "ارسال فایل جدید الزامی است."})
@@ -237,7 +245,7 @@ class AdminMediaSetPrimaryView(APIView):
     permission_classes = [HasAdminPermission.for_keys("content", "properties")]
 
     def post(self, request, media_id):
-        media = get_object_or_404(PropertyMedia, id=media_id)
+        media = get_object_or_404(PropertyMedia, id=media_id, is_deleted=False)
         updated = set_primary_property_media(media=media, actor=request.user.account)
         return Response(PropertyMediaSerializer(updated).data)
 
@@ -248,7 +256,7 @@ class AdminMediaDependenciesView(APIView):
 
     def get(self, request, media_id):
         media = get_object_or_404(
-            PropertyMedia.objects.select_related("property", "property__category"), id=media_id
+            PropertyMedia.objects.select_related("property", "property__category"), id=media_id, is_deleted=False
         )
         return Response(get_media_dependencies(media=media))
 
@@ -300,7 +308,7 @@ class AdminMediaDetailView(APIView):
     permission_classes = [HasAdminPermission.for_keys("content", "properties")]
 
     def patch(self, request, media_id):
-        media = get_object_or_404(PropertyMedia, id=media_id)
+        media = get_object_or_404(PropertyMedia, id=media_id, is_deleted=False)
         serializer = MediaMetadataUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
@@ -317,7 +325,7 @@ class AdminMediaDetailView(APIView):
 
     def delete(self, request, media_id):
         media = get_object_or_404(
-            PropertyMedia.objects.select_related("property", "property__category"), id=media_id
+            PropertyMedia.objects.select_related("property", "property__category"), id=media_id, is_deleted=False
         )
         raw_force = (
             request.query_params.get("force_unlink")
@@ -327,3 +335,67 @@ class AdminMediaDetailView(APIView):
         force_unlink = str(raw_force or "").strip().lower() in {"1", "true", "yes"}
         delete_property_media(media=media, actor=request.user.account, force_unlink=force_unlink)
         return Response({"message": "رسانه و فایل های مرتبط با آن به صورت فیزیکی حذف شدند."})
+
+
+class AdminPropertyMediaZipDownloadView(APIView):
+    """Download all non-deleted archive media (images & videos) belonging strictly to one property as a ZIP."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("ad_templates", "properties", "bots")]
+
+    def get(self, request, property_id):
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
+        items = list(
+            PropertyMedia.objects.filter(property_id=prop.id, is_deleted=False).order_by(
+                "-is_primary", "sort_order", "created_at"
+            )
+        )
+        if not items:
+            return Response(
+                {"detail": "هیچ فایل رسانه ای برای این ملک در آرشیو سرور ثبت نشده است."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        buf = io.BytesIO()
+        added_count = 0
+        used_names: set[str] = set()
+        with zipfile.ZipFile(buf, mode="w") as zf:
+            for idx, item in enumerate(items, start=1):
+                key = item.storage_key
+                file_path = resolve_private_media_path(key)
+                if not file_path.exists() and item.optimized_key:
+                    file_path = resolve_private_media_path(item.optimized_key)
+                if not file_path.exists() or not file_path.is_file():
+                    continue
+
+                ext = file_path.suffix.lower() or (".mp4" if item.media_type == "video" else ".jpg")
+                base_raw = re.sub(r"[^a-zA-Z0-9._-]+", "-", (item.title or item.media_type or "media")).strip("-")
+                if not base_raw:
+                    base_raw = "video" if item.media_type == "video" else "image"
+                candidate = f"{idx:02d}-{base_raw[:48]}{ext}"
+                suffix_counter = 2
+                while candidate in used_names:
+                    candidate = f"{idx:02d}-{base_raw[:42]}-{suffix_counter}{ext}"
+                    suffix_counter += 1
+                used_names.add(candidate)
+
+                compression = zipfile.ZIP_STORED if item.media_type == "video" else zipfile.ZIP_DEFLATED
+                with open(file_path, "rb") as fh:
+                    zf.writestr(
+                        zipfile.ZipInfo(candidate),
+                        fh.read(),
+                        compress_type=compression,
+                    )
+                added_count += 1
+
+        if added_count == 0:
+            return Response(
+                {"detail": "فایل های رسانه این ملک روی دیسک سرور یافت نشدند."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        safe_code = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(prop.code or prop.id)).strip("-") or "property"
+        response = HttpResponse(buf.getvalue(), content_type="application/zip")
+        response["Content-Disposition"] = f'attachment; filename="property-{safe_code}-media.zip"'
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

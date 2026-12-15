@@ -22,6 +22,8 @@ class PublicSiteContactSerializer(serializers.ModelSerializer):
             "brand_name",
             "tagline",
             "brand_logo_url",
+            "favicon_url",
+            "public_site_url",
             "primary_color",
             "secondary_color",
             "main_phone",

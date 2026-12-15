@@ -161,7 +161,7 @@ def analyze_seo_payload(
     # 9. Cross-site Duplicate Title / Description / Slug check
     duplicates: list[dict[str, str]] = []
     if catalog_rows is None:
-        qs = Property.objects.all()
+        qs = Property.objects.filter(is_deleted=False)
         if property_id:
             qs = qs.exclude(id=property_id)
         rows = [

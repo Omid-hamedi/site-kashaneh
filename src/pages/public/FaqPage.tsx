@@ -1,22 +1,54 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { SeoHead } from '../../components/seo/SeoHead';
+import { SafeFormattedContent, stripHtmlToPlainText } from '../../components/ui/SafeFormattedContent';
 import { EmptyState } from '../../components/ui/StateViews';
 import { cn } from '../../lib/utils';
+import { kashanehApi } from '../../services/kashanehApi';
 import { INITIAL_FAQS } from '../../services/seedData';
+import type { ManagedFaqItem } from '../../types/kashaneh';
+
+const FALLBACK_FAQS: ManagedFaqItem[] = INITIAL_FAQS.map((item, idx) => ({
+  ...item,
+  isActive: true,
+  sortOrder: idx + 1,
+}));
 
 export function FaqPage() {
+  const [faqs, setFaqs] = useState<ManagedFaqItem[]>(FALLBACK_FAQS);
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState<string>(INITIAL_FAQS[0]?.id ?? '');
+  const [openId, setOpenId] = useState<string>(FALLBACK_FAQS[0]?.id ?? '');
 
-  const filtered = INITIAL_FAQS.filter(
-    (item) =>
-      !query.trim() ||
-      item.question.includes(query.trim()) ||
-      item.answer.includes(query.trim()) ||
-      item.category.includes(query.trim())
-  );
+  useEffect(() => {
+    let active = true;
+    kashanehApi
+      .getPublicSiteContent('faq')
+      .then((res) => {
+        if (!active || !res.faqs.length) return;
+        setFaqs(res.faqs);
+        setOpenId((prev) =>
+          res.faqs.some((f) => f.id === prev) ? prev : res.faqs[0]?.id ?? ''
+        );
+      })
+      .catch(() => {
+        // Keep seeded fallback FAQs silently if backend is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const q = query.trim();
+  const filtered = faqs.filter((item) => {
+    if (!q) return true;
+    const plainAnswer = stripHtmlToPlainText(item.answer);
+    return (
+      item.question.includes(q) ||
+      plainAnswer.includes(q) ||
+      item.category.includes(q)
+    );
+  });
 
   return (
     <PublicLayout>
@@ -27,12 +59,12 @@ export function FaqPage() {
         schemaData={{
           '@context': 'https://schema.org',
           '@type': 'FAQPage',
-          mainEntity: INITIAL_FAQS.map((item) => ({
+          mainEntity: faqs.map((item) => ({
             '@type': 'Question',
             name: item.question,
             acceptedAnswer: {
               '@type': 'Answer',
-              text: item.answer,
+              text: stripHtmlToPlainText(item.answer),
             },
           })),
         }}
@@ -80,7 +112,7 @@ export function FaqPage() {
                     type="button"
                     aria-expanded={isOpen}
                     onClick={() => setOpenId(isOpen ? '' : item.id)}
-                    className="flex w-full items-center justify-between gap-4 px-6 py-4 text-right cursor-pointer"
+                    className="flex w-full cursor-pointer items-center justify-between gap-4 px-6 py-4 text-right"
                   >
                     <div>
                       <span className="text-xs font-semibold text-[#C59B27] dark:text-[#D4AF37]">
@@ -98,8 +130,8 @@ export function FaqPage() {
                     />
                   </button>
                   {isOpen && (
-                    <div className="border-t border-slate-100 px-6 py-4 text-sm leading-7 text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                      {item.answer}
+                    <div className="border-t border-slate-100 px-6 py-4 dark:border-slate-800">
+                      <SafeFormattedContent content={item.answer} />
                     </div>
                   )}
                 </div>

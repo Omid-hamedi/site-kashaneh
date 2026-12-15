@@ -50,7 +50,8 @@ class PropertyPrefixConfigSerializer(serializers.ModelSerializer):
 
     def get_usage_count(self, obj: PropertyPrefixConfig) -> int:
         return Property.objects.filter(
-            Q(prefix=obj.prefix) | Q(category__slug=obj.category_slug)
+            Q(prefix=obj.prefix) | Q(category__slug=obj.category_slug),
+            is_deleted=False,
         ).count()
 
 

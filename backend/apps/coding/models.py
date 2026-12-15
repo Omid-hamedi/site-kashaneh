@@ -58,6 +58,11 @@ class PropertyPrefixConfig(UUIDTimeStampedModel):
     description = models.TextField(blank=True, default="")
     template_id = models.UUIDField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "kashaneh_property_prefix_configs"

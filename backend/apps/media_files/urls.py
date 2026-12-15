@@ -13,6 +13,7 @@ from .views import (
     AdminMediaSetPrimaryView,
     AdminPropertyMediaCollectionView,
     AdminPropertyMediaReorderView,
+    AdminPropertyMediaZipDownloadView,
     ProtectedMediaDeliveryView,
 )
 
@@ -46,6 +47,11 @@ urlpatterns = [
         "admin/properties/<uuid:property_id>/media/reorder/",
         AdminPropertyMediaReorderView.as_view(),
         name="admin-property-media-reorder",
+    ),
+    path(
+        "admin/properties/<uuid:property_id>/media-zip/",
+        AdminPropertyMediaZipDownloadView.as_view(),
+        name="admin-property-media-zip",
     ),
     path(
         "admin/media/<uuid:media_id>/replace/",

@@ -14,9 +14,11 @@ import {
   RotateCcw,
   Save,
   Send,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { Button } from '../../components/ui/Button';
 import { Switch } from '../../components/ui/Dialog';
 import { Input, Select, Textarea } from '../../components/ui/FormControls';
@@ -25,6 +27,9 @@ import { formatDateTimeFa, formatNumberFa } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
+  ChatbotAdEmojiLevel,
+  ChatbotAdParagraphStyle,
+  ChatbotAdToneStyle,
   ChatbotAdminSettings,
   ChatbotLogsResponse,
   ChatbotProvider,
@@ -34,6 +39,18 @@ import type {
 
 const DEFAULT_KASHANEH_SYSTEM_PROMPT =
   'شما دستیار هوشمند رسمی «املاک کاشانه» هستید و به زبان فارسی محترمانه، دقیق و شفاف پاسخ می دهید. سلام و احوال پرسی و سوالات درباره املاک، خرید، فروش، رهن، اجاره، متراژ، محدوده، مدارک سند و فایل های موجود کاشانه را راهنمایی کنید. در صورت پرسش درباره موضوعات کاملا نامرتبط با املاک، مودبانه توضیح دهید که فقط در حوزه املاک کاشانه پاسخگو هستید.';
+
+const DEFAULT_AD_PROMPT_MASTER =
+  'متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن.';
+
+const DEFAULT_AD_PROMPT_STRUCTURE = [
+  'عنوان جذاب و معرفی کوتاه ملک',
+  'کد ملک، نوع معامله و محدوده جغرافیایی',
+  'متراژ، تعداد اتاق و مشخصات فنی',
+  'شرایط قیمت یا رهن و اجاره',
+  'امکانات و مزایای شاخص',
+  'فراخوان تماس با دفتر املاک کاشانه',
+];
 
 const PROVIDER_DEFAULTS: Record<ChatbotProvider, { baseUrl: string; model: string }> = {
   gemini: {
@@ -66,8 +83,10 @@ export function AdminChatbotSettingsPage() {
   const [busyQuestionId, setBusyQuestionId] = useState<string | null>(null);
 
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [newStructureItem, setNewStructureItem] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingAdPrompt, setSavingAdPrompt] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ChatbotTestResult | null>(null);
 
@@ -134,6 +153,11 @@ export function AdminChatbotSettingsPage() {
         rateLimitPerDay: settings.rateLimitPerDay,
         welcomeMessage: settings.welcomeMessage,
         systemPrompt: settings.systemPrompt,
+        adPromptMaster: settings.adPromptMaster,
+        adPromptEmojiLevel: settings.adPromptEmojiLevel,
+        adPromptParagraphStyle: settings.adPromptParagraphStyle,
+        adPromptToneStyle: settings.adPromptToneStyle,
+        adPromptStructure: settings.adPromptStructure,
       });
       setSettings(updated);
       setApiKeyInput('');
@@ -147,6 +171,57 @@ export function AdminChatbotSettingsPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveAdPrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSavingAdPrompt(true);
+    try {
+      const cleanedStructure = settings.adPromptStructure.map((s) => s.trim()).filter(Boolean);
+      const updated = await kashanehApi.updateAdminChatbotSettings({
+        adPromptMaster: settings.adPromptMaster,
+        adPromptEmojiLevel: settings.adPromptEmojiLevel,
+        adPromptParagraphStyle: settings.adPromptParagraphStyle,
+        adPromptToneStyle: settings.adPromptToneStyle,
+        adPromptStructure:
+          cleanedStructure.length > 0 ? cleanedStructure : DEFAULT_AD_PROMPT_STRUCTURE,
+      });
+      setSettings(updated);
+      showToast(
+        'پرامپت آماده سازی آگهی ذخیره شد',
+        'قواعد بهینه سازی متن آگهی برای چت بات و قالب های آگهی اعمال گردید.',
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در ذخیره پرامپت آگهی',
+        err instanceof Error ? err.message : 'ذخیره تنظیمات با خطا مواجه شد.',
+        'error'
+      );
+    } finally {
+      setSavingAdPrompt(false);
+    }
+  };
+
+  const handleMoveStructureItem = (idx: number, delta: -1 | 1) => {
+    if (!settings) return;
+    const target = idx + delta;
+    if (target < 0 || target >= settings.adPromptStructure.length) return;
+    const next = [...settings.adPromptStructure];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    setSettings({ ...settings, adPromptStructure: next });
+  };
+
+  const handleAddStructureItem = () => {
+    if (!settings) return;
+    const clean = newStructureItem.trim();
+    if (!clean) return;
+    setSettings({
+      ...settings,
+      adPromptStructure: [...settings.adPromptStructure, clean],
+    });
+    setNewStructureItem('');
   };
 
   const handleClearKey = async () => {
@@ -358,30 +433,26 @@ export function AdminChatbotSettingsPage() {
           </div>
 
           {/* Main Chatbot Provider & Prompt Form */}
-          <form
-            onSubmit={handleSave}
-            className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
-              <div>
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  پیکربندی سرویس دهنده هوش مصنوعی و کلید API
-                </h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  کلید API فقط در سمت سرور نگهداری می شود و از طریق محیط اجرایی (GEMINI_API_KEY یا
-                  تنظیمات امن سرور) به مدل واقعی متصل می گردد.
-                </p>
-              </div>
-              <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#0B1F3A] dark:border-slate-700 dark:bg-[#060F1D] dark:text-white">
-                <input
-                  type="checkbox"
-                  checked={settings.enabled}
-                  onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })}
-                  className="h-4 w-4 accent-[#C59B27]"
-                />
-                فعال سازی چت بات هوشمند در سایت
-              </label>
-            </div>
+          <form onSubmit={handleSave}>
+            <AdminSection
+              title="پیکربندی سرویس دهنده هوش مصنوعی و کلید API"
+              description="کلید API فقط در سمت سرور نگهداری می شود و از طریق محیط اجرایی (GEMINI_API_KEY یا تنظیمات امن سرور) به مدل واقعی متصل می گردد."
+              icon={<KeyRound className="h-4 w-4" />}
+              persistKey="chatbot_provider_config"
+              variant="default"
+              bodyClassName="space-y-6"
+              headerActions={
+                <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#0B1F3A] dark:border-slate-700 dark:bg-[#060F1D] dark:text-white">
+                  <input
+                    type="checkbox"
+                    checked={settings.enabled}
+                    onChange={(e) => setSettings({ ...settings, enabled: e.target.checked })}
+                    className="h-4 w-4 accent-[#C59B27]"
+                  />
+                  فعال سازی چت بات هوشمند در سایت
+                </label>
+              }
+            >
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <Select
@@ -571,26 +642,203 @@ export function AdminChatbotSettingsPage() {
                 پاسخ ها بر اساس آگهی های فعال واقعی سامانه تولید می شوند.
               </span>
             </div>
+            </AdminSection>
+          </form>
+
+          {/* Specialized Ad Preparation Prompt Drawer */}
+          <form onSubmit={handleSaveAdPrompt}>
+            <AdminSection
+              title="پرامپت تخصصی آماده سازی آگهی"
+              description="تنظیمات لحن، ایموجی، بندبندی و ساختار بخش ها برای دکمه «بهینه سازی با چت بات هوشمند» در قالب های آگهی."
+              icon={<Sparkles className="h-4 w-4" />}
+              persistKey="chatbot_ad_polish_prompt"
+              variant="gold"
+              bodyClassName="space-y-5"
+            >
+              <div className="space-y-2">
+                <Textarea
+                  label="پرامپت اصلی آماده سازی آگهی"
+                  rows={4}
+                  value={settings.adPromptMaster}
+                  onChange={(e) => setSettings({ ...settings, adPromptMaster: e.target.value })}
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({ ...settings, adPromptMaster: DEFAULT_AD_PROMPT_MASTER })
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#C59B27] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    بازگردانی پرامپت پیش فرض آگهی
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <Select
+                  label="سطح استفاده از ایموجی"
+                  value={settings.adPromptEmojiLevel}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      adPromptEmojiLevel: e.target.value as ChatbotAdEmojiLevel,
+                    })
+                  }
+                >
+                  <option value="none">بدون ایموجی</option>
+                  <option value="balanced">متعادل و حرفه ای</option>
+                  <option value="high">پرانرژی و جذاب</option>
+                </Select>
+
+                <Select
+                  label="فاصله گذاری پاراگراف ها"
+                  value={settings.adPromptParagraphStyle}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      adPromptParagraphStyle: e.target.value as ChatbotAdParagraphStyle,
+                    })
+                  }
+                >
+                  <option value="compact">فشرده (تک خطی)</option>
+                  <option value="balanced">متعادل و استاندارد</option>
+                  <option value="spacious">باز با خط خالی بین بخش ها</option>
+                </Select>
+
+                <Select
+                  label="لحن نگارش آگهی"
+                  value={settings.adPromptToneStyle}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      adPromptToneStyle: e.target.value as ChatbotAdToneStyle,
+                    })
+                  }
+                >
+                  <option value="formal">رسمی و کارشناسی</option>
+                  <option value="persuasive">فروش محور و ترغیبی</option>
+                  <option value="luxury">لوکس و ممتاز</option>
+                </Select>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#0B1F3A] dark:text-white">
+                    ساختار ترتیبی بخش های آگهی
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        adPromptStructure: [...DEFAULT_AD_PROMPT_STRUCTURE],
+                      })
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#C59B27] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    بازگردانی ساختار پیش فرض
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {settings.adPromptStructure.map((sec, idx) => (
+                    <div
+                      key={`${idx}-${sec.slice(0, 12)}`}
+                      className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-[#060F1D]"
+                    >
+                      <span className="w-6 text-center text-[11px] font-bold text-slate-400 tabular-nums">
+                        {formatNumberFa(idx + 1)}
+                      </span>
+                      <input
+                        type="text"
+                        value={sec}
+                        onChange={(e) => {
+                          const next = [...settings.adPromptStructure];
+                          next[idx] = e.target.value;
+                          setSettings({ ...settings, adPromptStructure: next });
+                        }}
+                        className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-[#0B172A] dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMoveStructureItem(idx, -1)}
+                        className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-[#11223D]"
+                        aria-label="بالا"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === settings.adPromptStructure.length - 1}
+                        onClick={() => handleMoveStructureItem(idx, 1)}
+                        className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:hover:bg-[#11223D]"
+                        aria-label="پایین"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={settings.adPromptStructure.length <= 1}
+                        onClick={() =>
+                          setSettings({
+                            ...settings,
+                            adPromptStructure: settings.adPromptStructure.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="cursor-pointer rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 disabled:opacity-30 dark:hover:bg-rose-950/40"
+                        aria-label="حذف بخش"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={newStructureItem}
+                    onChange={(e) => setNewStructureItem(e.target.value)}
+                    placeholder="عنوان بخش جدید در ساختار آگهی (مثال: شرایط دسترسی و حمل و نقل)..."
+                    className="h-10 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 focus:border-[#0B1F3A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-white"
+                  />
+                  <Button type="button" variant="outline" size="sm" onClick={handleAddStructureItem}>
+                    <Plus className="h-4 w-4" />
+                    افزودن بخش
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500">
+                  حفظ خودکار تمامی قیمت ها، متراژ، کد ملک و مشخصات فنی در بهینه سازی آگهی فعال است.
+                </span>
+                <Button type="submit" variant="gold" isLoading={savingAdPrompt}>
+                  <Save className="h-4 w-4" />
+                  ذخیره پرامپت تخصصی آگهی
+                </Button>
+              </div>
+            </AdminSection>
           </form>
 
           {/* Suggested Questions CRUD Management */}
-          <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <MessageSquareText className="h-4 w-4 text-[#C59B27]" />
-                <div>
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    مدیریت سؤالات پیشنهادی چت بات
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    این سؤالات در صفحه چت بات کاربران نمایش داده می شوند و با یک کلیک ارسال می شوند.
-                  </p>
-                </div>
-              </div>
-              <span className="rounded-lg bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 tabular-nums dark:bg-[#060F1D] dark:text-slate-300">
+          <AdminSection
+            title="مدیریت سؤالات پیشنهادی چت بات"
+            description="این سؤالات در صفحه چت بات کاربران نمایش داده می شوند و با یک کلیک ارسال می شوند."
+            icon={<MessageSquareText className="h-4 w-4" />}
+            badge={
+              <span className="rounded-lg bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 tabular-nums dark:bg-amber-900/40 dark:text-amber-300">
                 {formatNumberFa(suggestedQuestions.length)} مورد ثبت شده
               </span>
-            </div>
+            }
+            persistKey="chatbot_suggested_questions"
+            variant="gold"
+            bodyClassName="space-y-5"
+          >
 
             <form onSubmit={handleCreateQuestion} className="flex flex-col gap-2.5 sm:flex-row">
               <input
@@ -684,15 +932,26 @@ export function AdminChatbotSettingsPage() {
                 })}
               </div>
             )}
-          </div>
+          </AdminSection>
 
           {/* Usage & Connection Error Logs */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-              گزارش استفاده و خطاهای اتصال چت بات
-            </h3>
+          <AdminSection
+            title="گزارش استفاده و خطاهای اتصال چت بات"
+            description="تاریخچه آخرین درخواست های مدل هوش مصنوعی، زمان پاسخ و خطاهای احتمالی."
+            icon={<Activity className="h-4 w-4" />}
+            badge={
+              logsData ? (
+                <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-200">
+                  {formatNumberFa(logsData.results.length)} رویداد
+                </span>
+              ) : undefined
+            }
+            persistKey="chatbot_usage_logs"
+            variant="slate"
+            defaultOpen={false}
+          >
             {!logsData || logsData.results.length === 0 ? (
-              <p className="mt-4 text-xs text-slate-400">
+              <p className="text-xs text-slate-400">
                 هنوز رویدادی برای چت بات ثبت نشده است.
               </p>
             ) : (
@@ -745,7 +1004,7 @@ export function AdminChatbotSettingsPage() {
                 </table>
               </div>
             )}
-          </div>
+          </AdminSection>
         </div>
       )}
     </AdminLayout>

@@ -2,15 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Building2,
   CheckCircle2,
   ExternalLink,
   FilePlus2,
+  Image as ImageIcon,
   Lock,
   Phone,
+  ShieldCheck,
   User,
   XCircle,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
@@ -161,8 +165,19 @@ export function AdminCustomerRequestDetailPage() {
 
       {!loading && !error && req && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-6 lg:col-span-8">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
+          <div className="space-y-5 lg:col-span-8">
+            <AdminSection
+              title="خلاصه مشخصات ملک پیشنهادی"
+              description="موقعیت، متراژ، سال ساخت، شرایط مالی پیشنهادی و امکانات ارسالی مالک."
+              icon={<Building2 className="h-4 w-4" />}
+              badge={
+                <Badge variant={req.status === 'rejected' ? 'danger' : 'success'}>
+                  {customerRequestStatusLabel(req.status)}
+                </Badge>
+              }
+              persistKey="cust_req_detail_summary"
+              variant="default"
+            >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="gold">{categoryLabel(req.category)}</Badge>
@@ -171,9 +186,6 @@ export function AdminCustomerRequestDetailPage() {
                     {req.trackingCode}
                   </span>
                 </div>
-                <Badge variant={req.status === 'rejected' ? 'danger' : 'success'}>
-                  {customerRequestStatusLabel(req.status)}
-                </Badge>
               </div>
 
               <div className="mt-5 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
@@ -240,14 +252,17 @@ export function AdminCustomerRequestDetailPage() {
                   ))}
                 </div>
               )}
-            </div>
+            </AdminSection>
 
             {/* Confidential Address + Coordinates */}
-            <div className="space-y-4 rounded-2xl border border-amber-300 bg-amber-50/50 p-6 dark:border-amber-900/50 dark:bg-amber-950/20">
-              <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
-                <Lock className="h-4 w-4" />
-                <h2 className="text-base font-bold">نشانی محرمانه ثبت شده توسط مالک</h2>
-              </div>
+            <AdminSection
+              title="نشانی محرمانه ثبت شده توسط مالک"
+              description="مختصات و نشانی دقیق فقط در پنل مدیریت قابل مشاهده است."
+              icon={<Lock className="h-4 w-4" />}
+              persistKey="cust_req_detail_confidential"
+              variant="cream"
+              bodyClassName="space-y-4"
+            >
               <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
                 {req.exactAddress}
               </p>
@@ -261,15 +276,18 @@ export function AdminCustomerRequestDetailPage() {
                   coordinates={req.coordinates}
                 />
               )}
-            </div>
+            </AdminSection>
 
             {/* Media Preview */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                تصاویر و ویدیو ارسالی ({formatNumberFa(req.images.length)} تصویر)
-              </h2>
+            <AdminSection
+              title={`تصاویر و ویدیو ارسالی (${formatNumberFa(req.images.length)} تصویر)`}
+              description="رسانه های پیوست شده توسط متقاضی ثبت آگهی."
+              icon={<ImageIcon className="h-4 w-4" />}
+              persistKey="cust_req_detail_media"
+              variant="slate"
+            >
               {req.images.length === 0 ? (
-                <p className="mt-3 text-xs text-slate-500">تصویری توسط مشتری بارگذاری نشده است.</p>
+                <p className="text-xs text-slate-500">تصویری توسط مشتری بارگذاری نشده است.</p>
               ) : (
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {req.images.map((img) => (
@@ -287,16 +305,19 @@ export function AdminCustomerRequestDetailPage() {
                   فایل ویدیو پیوست: <strong>{req.video.name}</strong>
                 </p>
               )}
-            </div>
+            </AdminSection>
           </div>
 
-          <div className="space-y-6 lg:col-span-4">
+          <div className="space-y-5 lg:col-span-4">
             {/* Requester Info */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                مشخصات تماس درخواست دهنده
-              </h2>
-              <div className="mt-4 space-y-3 text-sm">
+            <AdminSection
+              title="مشخصات تماس درخواست دهنده"
+              description="اطلاعات تماس مستقیم متقاضی ثبت ملک."
+              icon={<User className="h-4 w-4" />}
+              persistKey="cust_req_detail_requester"
+              variant="sky"
+            >
+              <div className="space-y-3 text-sm">
                 <p className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
                   <User className="h-4 w-4 text-[#C59B27]" />
                   {req.requesterName}
@@ -309,13 +330,17 @@ export function AdminCustomerRequestDetailPage() {
                   زمان ثبت: {formatDateTimeFa(req.createdAt)}
                 </p>
               </div>
-            </div>
+            </AdminSection>
 
             {/* Review & Status Actions */}
-            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                بررسی، هماهنگی و تغییر وضعیت
-              </h2>
+            <AdminSection
+              title="بررسی، هماهنگی و تغییر وضعیت"
+              description="ثبت یادداشت برای متقاضی، تغییر وضعیت و تبدیل به آگهی رسمی."
+              icon={<ShieldCheck className="h-4 w-4" />}
+              persistKey="cust_req_detail_actions"
+              variant="gold"
+              bodyClassName="space-y-4"
+            >
 
               <Textarea
                 label="پیام وضعیت برای متقاضی (در صفحه درخواست های من نمایش داده می شود)"
@@ -398,7 +423,7 @@ export function AdminCustomerRequestDetailPage() {
                   </Button>
                 )}
               </div>
-            </div>
+            </AdminSection>
           </div>
         </div>
       )}

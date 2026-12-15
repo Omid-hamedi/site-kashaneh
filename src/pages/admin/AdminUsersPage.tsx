@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -94,6 +95,10 @@ const SUBSECTION_LABELS: Record<string, string> = {
   properties_seo: 'تنظیمات سئو اختصاصی ملک',
   messages_republish: 'بازانتشار اطلاعیه با نسخه جدید',
   ad_templates_edit: 'ویرایش ساختار قالب آگهی',
+  soft_delete: 'انتقال اطلاعات به سطل بازیافت',
+  restore: 'بازگرداندن اطلاعات از سطل بازیافت',
+  permanent_delete: 'پاک کردن دائمی اطلاعات',
+  audit_logs: 'مشاهده تاریخچه پاک سازی اطلاعات',
 };
 
 function buildEmptyCrudMap(): Record<string, CrudGrantMap> {
@@ -168,8 +173,16 @@ export function AdminUsersPage() {
     Record<string, Record<string, boolean>>
   >({});
   const [savingRole, setSavingRole] = useState(false);
+  const [quickRoleName, setQuickRoleName] = useState('');
+  const [quickRoleDesc, setQuickRoleDesc] = useState('');
+  const [quickCreatingRole, setQuickCreatingRole] = useState(false);
   const [deleteRoleTarget, setDeleteRoleTarget] = useState<CustomAdminRole | null>(null);
+  const [deleteRoleMode, setDeleteRoleMode] = useState<'unassign' | 'reassign'>('unassign');
+  const [reassignRoleId, setReassignRoleId] = useState('');
   const [deletingRole, setDeletingRole] = useState(false);
+
+  const systemRoles = useMemo(() => roles.filter((r) => r.isSystemDefault), [roles]);
+  const customRoles = useMemo(() => roles.filter((r) => !r.isSystemDefault), [roles]);
 
   const groupedPermissions = useMemo(() => {
     const groups = new Map<string, typeof ADMIN_PERMISSION_DEFINITIONS>();
@@ -378,6 +391,26 @@ export function AdminUsersPage() {
     }
   };
 
+  const handleCustomRoleQuickAssign = async (target: UserAccount, nextCustomRoleId: string) => {
+    if (!isPrimaryAdmin || target.isPrimaryAdmin || target.id === currentUser?.id) return;
+    try {
+      const matched = roles.find((r) => r.id === nextCustomRoleId);
+      const updated = await kashanehApi.updateUserAccess(target.id, {
+        customRoleId: nextCustomRoleId || null,
+        ...(matched ? { permissions: [...matched.permissions] } : {}),
+      });
+      setUsers((prev) => prev.map((u) => (u.id === target.id ? updated : u)));
+      await loadAll();
+      showToast(
+        matched ? 'نقش سفارشی به حساب اختصاص یافت' : 'اتصال نقش سفارشی برداشته شد',
+        matched ? `${updated.fullName}: ${matched.name}` : updated.fullName,
+        'success'
+      );
+    } catch (err) {
+      showToast('خطا', err instanceof Error ? err.message : 'تخصیص نقش ناموفق بود.', 'error');
+    }
+  };
+
   const handleStatusChange = async (target: UserAccount, nextActive: boolean) => {
     if (!isPrimaryAdmin || target.isPrimaryAdmin) return;
     try {
@@ -409,16 +442,48 @@ export function AdminUsersPage() {
   };
 
   // --------------- Custom Role Modal Handlers ---------------
-  const openCreateRoleModal = () => {
+  const openCreateRoleModal = (initialName = '', initialDesc = '') => {
     setEditingRole(null);
-    setRoleName('');
-    setRoleDescription('');
+    setRoleName(initialName);
+    setRoleDescription(initialDesc);
     setRoleIsActive(true);
     setRolePerms([]);
     setRoleCrud(buildEmptyCrudMap());
     setRoleActions(buildEmptyActionMap());
     setRoleSubsections({});
     setRoleModalOpen(true);
+  };
+
+  const handleQuickCreateRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = quickRoleName.trim().replace(/\s+/g, ' ');
+    if (clean.length < 2) {
+      showToast('نام نقش الزامی است', 'عنوان فارسی دلخواه نقش باید حداقل ۲ کاراکتر باشد.', 'error');
+      return;
+    }
+    setQuickCreatingRole(true);
+    try {
+      const created = await kashanehApi.saveAdminRole({
+        name: clean,
+        description: quickRoleDesc.trim(),
+        permissions: ['overview', 'panel_layout'],
+        crudPermissions: {
+          overview: defaultCrudForEnabled(true),
+          panel_layout: defaultCrudForEnabled(true),
+        },
+        actionPermissions: buildEmptyActionMap(),
+        subsectionPermissions: {},
+        isActive: true,
+      });
+      setQuickRoleName('');
+      setQuickRoleDesc('');
+      await loadAll();
+      showToast('نقش سفارشی ایجاد شد', `نقش «${created.name}» ثبت شد و آماده ویرایش مجوزها است.`, 'success');
+    } catch (err) {
+      showToast('خطا در ایجاد نقش', err instanceof Error ? err.message : 'ایجاد نقش ناموفق بود.', 'error');
+    } finally {
+      setQuickCreatingRole(false);
+    }
   };
 
   const openEditRoleModal = (r: CustomAdminRole) => {
@@ -486,11 +551,26 @@ export function AdminUsersPage() {
     }
   };
 
+  const openDeleteRoleDialog = (r: CustomAdminRole) => {
+    setDeleteRoleTarget(r);
+    setDeleteRoleMode('unassign');
+    const fallback = roles.find((other) => other.id !== r.id && other.isActive);
+    setReassignRoleId(fallback?.id ?? '');
+  };
+
   const handleDeleteRoleConfirm = async () => {
     if (!deleteRoleTarget) return;
+    const membersCount = deleteRoleTarget.membersCount ?? 0;
+    if (membersCount > 0 && deleteRoleMode === 'reassign' && !reassignRoleId) {
+      showToast('نقش جایگزین انتخاب نشده است', 'ابتدا نقش مقصد برای انتقال کاربران را انتخاب کنید.', 'error');
+      return;
+    }
     setDeletingRole(true);
     try {
-      await kashanehApi.deleteAdminRole(deleteRoleTarget.id);
+      await kashanehApi.deleteAdminRole(deleteRoleTarget.id, {
+        unassignUsers: membersCount > 0 && deleteRoleMode === 'unassign',
+        reassignRoleId: membersCount > 0 && deleteRoleMode === 'reassign' ? reassignRoleId : null,
+      });
       setDeleteRoleTarget(null);
       await loadAll();
       showToast('نقش سفارشی حذف شد', deleteRoleTarget.name, 'info');
@@ -518,7 +598,7 @@ export function AdminUsersPage() {
             </Button>
           </Link>
           {isPrimaryAdmin && activeTab === 'roles' && (
-            <Button size="sm" onClick={openCreateRoleModal}>
+            <Button size="sm" onClick={() => openCreateRoleModal()}>
               <Plus className="h-4 w-4" />
               افزودن نقش سفارشی
             </Button>
@@ -592,7 +672,15 @@ export function AdminUsersPage() {
 
         {/* TAB 1: ACCOUNTS */}
         {activeTab === 'accounts' && (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+          <AdminSection
+            title="فهرست حساب های مدیران و اپراتورها"
+            description="مدیریت مدیر اصلی، مدیران فرعی و وضعیت دسترسی هر حساب"
+            icon={<Users className="h-4 w-4" />}
+            badge={<Badge variant="gold">{formatNumberFa(users.length)} حساب</Badge>}
+            variant="default"
+            persistKey="users_accounts_table"
+            bodyClassName="p-0 sm:p-0"
+          >
             {loading && <TableSkeleton rows={5} />}
             {!loading && error && <ErrorState description={error} onRetry={loadAll} />}
 
@@ -655,9 +743,9 @@ export function AdminUsersPage() {
                                 مدیر ارشد (ثابت)
                               </span>
                             ) : (
-                              <div className="flex flex-col gap-1">
+                              <div className="flex flex-col gap-1.5">
                                 <select
-                                  aria-label={`نقش ${u.fullName}`}
+                                  aria-label={`نقش سیستمی ${u.fullName}`}
                                   disabled={!isPrimaryAdmin || isSelf}
                                   value={u.role === 'user' ? 'editor' : u.role}
                                   onChange={(e) => handleRoleChange(u, e.target.value as UserRole)}
@@ -669,8 +757,21 @@ export function AdminUsersPage() {
                                     </option>
                                   ))}
                                 </select>
-                                {u.customRoleName && (
-                                  <Badge variant="gold">{u.customRoleName}</Badge>
+                                {roles.length > 0 && (
+                                  <select
+                                    aria-label={`نقش سفارشی ${u.fullName}`}
+                                    disabled={!isPrimaryAdmin || isSelf}
+                                    value={u.customRoleId ?? ''}
+                                    onChange={(e) => handleCustomRoleQuickAssign(u, e.target.value)}
+                                    className="h-8 rounded-lg border border-amber-200 bg-amber-50/60 px-2 text-[11px] font-medium text-[#0B1F3A] disabled:opacity-60 dark:border-amber-800/40 dark:bg-amber-950/20 dark:text-amber-200"
+                                  >
+                                    <option value="">بدون نقش سفارشی (دستی)</option>
+                                    {roles.map((r) => (
+                                      <option key={r.id} value={r.id}>
+                                        {r.isSystemDefault ? `پایه: ${r.name}` : `سفارشی: ${r.name}`}
+                                      </option>
+                                    ))}
+                                  </select>
                                 )}
                               </div>
                             )}
@@ -731,83 +832,234 @@ export function AdminUsersPage() {
                 </table>
               </div>
             )}
-          </div>
+          </AdminSection>
         )}
 
-        {/* TAB 2: CUSTOM ROLES */}
+        {/* TAB 2: CUSTOM & BASE SYSTEM ROLES */}
         {activeTab === 'roles' && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {loading && <TableSkeleton rows={3} />}
-            {!loading &&
-              roles.map((r) => {
-                const enabledActionsCount = ADMIN_ACTION_KEYS.filter(
-                  (k) => r.actionPermissions?.[k]
-                ).length;
-                return (
-                  <div
-                    key={r.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                            {r.name}
-                          </h3>
-                          <p className="mt-0.5 font-mono text-[11px] text-slate-400" dir="ltr">
-                            {r.key}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {r.isSystemDefault && <Badge variant="gold">پیش فرض سامانه</Badge>}
-                          <Badge variant={r.isActive ? 'success' : 'neutral'}>
-                            {r.isActive ? 'فعال' : 'غیرفعال'}
-                          </Badge>
-                        </div>
-                      </div>
-                      <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">
-                        {r.description || 'بدون توضیح اضافه'}
-                      </p>
-                      <div className="mt-4 flex flex-wrap gap-1.5 text-[11px]">
-                        <Badge variant="navy">
-                          {formatNumberFa(r.permissions.length)} بخش مجاز
-                        </Badge>
-                        <Badge variant="neutral">
-                          {formatNumberFa(enabledActionsCount)} عملیات مستقل
-                        </Badge>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEditRoleModal(r)}
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        ویرایش مجوزها
-                      </Button>
-                      {!r.isSystemDefault && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteRoleTarget(r)}
-                          aria-label={`حذف نقش ${r.name}`}
-                          className="cursor-pointer rounded-xl p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
+          <div className="space-y-6">
+            {/* Free-form quick custom role creation */}
+            {isPrimaryAdmin && (
+              <AdminSection
+                title="ایجاد نقش سفارشی جدید با عنوان دلخواه"
+                description="هر نام فارسی دلخواه (مانند کارشناس شبانه، مسئول پیگیری، ناظر آگهی) را وارد کنید تا بدون محدودیت کلید سیستمی ساخته شود."
+                icon={<Plus className="h-4 w-4" />}
+                variant="gold"
+                persistKey="users_quick_create_role"
+              >
+                <form onSubmit={handleQuickCreateRole}>
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <div className="md:col-span-4">
+                    <Input
+                      label="نام فارسی دلخواه نقش"
+                      placeholder="مثال: مسئول پیگیری معاملات"
+                      value={quickRoleName}
+                      onChange={(e) => setQuickRoleName(e.target.value)}
+                    />
                   </div>
-                );
-              })}
+                  <div className="md:col-span-5">
+                    <Input
+                      label="توضیح کوتاه وظایف (اختیاری)"
+                      placeholder="شرح اختیارات این نقش"
+                      value={quickRoleDesc}
+                      onChange={(e) => setQuickRoleDesc(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-end gap-2 md:col-span-3">
+                    <Button type="submit" size="sm" isLoading={quickCreatingRole}>
+                      <Plus className="h-4 w-4" />
+                      ایجاد فوری نقش
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openCreateRoleModal(quickRoleName.trim(), quickRoleDesc.trim())}
+                    >
+                      تنظیم دسترسی و ایجاد
+                    </Button>
+                  </div>
+                </div>
+                </form>
+              </AdminSection>
+            )}
+
+            {loading && <TableSkeleton rows={3} />}
+
+            {!loading && (
+              <>
+                {/* Base System Roles (Immutable title, non-deletable) */}
+                <AdminSection
+                  title={`نقش های پایه سامانه (${formatNumberFa(systemRoles.length)})`}
+                  description="نقش های هسته سامانه غیرقابل حذف هستند و تنها ماتریس مجوز آن ها قابل تنظیم است."
+                  icon={<Lock className="h-4 w-4" />}
+                  variant="cream"
+                  persistKey="users_system_roles"
+                >
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {systemRoles.map((r) => {
+                      const enabledActionsCount = ADMIN_ACTION_KEYS.filter(
+                        (k) => r.actionPermissions?.[k]
+                      ).length;
+                      return (
+                        <div
+                          key={r.id}
+                          className="flex flex-col justify-between rounded-2xl border border-amber-200/80 bg-amber-50/35 p-5 dark:border-amber-900/40 dark:bg-[#0B172A]"
+                        >
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h4 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                                  {r.name}
+                                </h4>
+                                <p className="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                  نقش پایه سامانه (محافظت شده)
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant="gold">پایه</Badge>
+                                <Badge variant={r.isActive ? 'success' : 'neutral'}>
+                                  {r.isActive ? 'فعال' : 'غیرفعال'}
+                                </Badge>
+                              </div>
+                            </div>
+                            <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">
+                              {r.description || 'نقش استاندارد سامانه'}
+                            </p>
+                            <div className="mt-4 flex flex-wrap gap-1.5 text-[11px]">
+                              <Badge variant="navy">
+                                {formatNumberFa(r.permissions.length)} بخش مجاز
+                              </Badge>
+                              <Badge variant="neutral">
+                                {formatNumberFa(enabledActionsCount)} عملیات مستقل
+                              </Badge>
+                              <Badge variant="neutral">
+                                {formatNumberFa(r.membersCount ?? 0)} مدیر متصل
+                              </Badge>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex items-center justify-between gap-2 border-t border-amber-200/60 pt-3 dark:border-slate-800">
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                              <Lock className="h-3 w-3" />
+                              غیرقابل حذف
+                            </span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditRoleModal(r)}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              ویرایش مجوزها
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </AdminSection>
+
+                {/* Custom User-Created Roles */}
+                <AdminSection
+                  title={`نقش های سفارشی و دلخواه (${formatNumberFa(customRoles.length)})`}
+                  description="نقش های ساخته شده توسط مدیر اصلی با امکان ویرایش کامل یا حذف ایمن"
+                  icon={<KeyRound className="h-4 w-4" />}
+                  variant="jade"
+                  persistKey="users_custom_roles"
+                  headerActions={
+                    <Button type="button" size="sm" variant="outline" onClick={() => openCreateRoleModal()}>
+                      <Plus className="h-3.5 w-3.5" />
+                      افزودن با ماتریس کامل
+                    </Button>
+                  }
+                >
+                  {customRoles.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-[#0B172A]/60 dark:text-slate-400">
+                      هنوز نقش سفارشی اضافه نشده است. از کادر بالا نام فارسی دلخواه را وارد کرده و نقش جدید بسازید.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                      {customRoles.map((r) => {
+                        const enabledActionsCount = ADMIN_ACTION_KEYS.filter(
+                          (k) => r.actionPermissions?.[k]
+                        ).length;
+                        return (
+                          <div
+                            key={r.id}
+                            className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0B172A]"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <h4 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                                    {r.name}
+                                  </h4>
+                                  <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                                    نقش سفارشی ایجاد شده توسط مدیر
+                                  </p>
+                                </div>
+                                <Badge variant={r.isActive ? 'success' : 'neutral'}>
+                                  {r.isActive ? 'فعال' : 'غیرفعال'}
+                                </Badge>
+                              </div>
+                              <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">
+                                {r.description || 'بدون توضیح اضافه'}
+                              </p>
+                              <div className="mt-4 flex flex-wrap gap-1.5 text-[11px]">
+                                <Badge variant="navy">
+                                  {formatNumberFa(r.permissions.length)} بخش مجاز
+                                </Badge>
+                                <Badge variant="neutral">
+                                  {formatNumberFa(enabledActionsCount)} عملیات مستقل
+                                </Badge>
+                                <Badge variant="gold">
+                                  {formatNumberFa(r.membersCount ?? 0)} عضو
+                                </Badge>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 flex items-center justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openEditRoleModal(r)}
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                                ویرایش نام و مجوزها
+                              </Button>
+                              <button
+                                type="button"
+                                onClick={() => openDeleteRoleDialog(r)}
+                                aria-label={`حذف نقش ${r.name}`}
+                                title="حذف نقش سفارشی"
+                                className="cursor-pointer rounded-xl p-2 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </AdminSection>
+              </>
+            )}
           </div>
         )}
 
         {/* TAB 3: ROLE AUDIT LOGS */}
         {activeTab === 'audit' && (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+          <AdminSection
+            title="گزارش ممیزی تغییرات نقش ها و دسترسی ها"
+            description="ثبت کامل ایجاد، ویرایش، انتساب و حذف نقش ها"
+            icon={<History className="h-4 w-4" />}
+            variant="slate"
+            persistKey="users_role_audit"
+            bodyClassName="p-0 sm:p-0"
+          >
             {loading && <TableSkeleton rows={5} />}
             {!loading && auditLogs.length === 0 && (
               <p className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -846,7 +1098,7 @@ export function AdminUsersPage() {
                 </table>
               </div>
             )}
-          </div>
+          </AdminSection>
         )}
       </div>
 
@@ -1141,15 +1393,29 @@ export function AdminUsersPage() {
       <Dialog
         open={roleModalOpen}
         onClose={() => !savingRole && setRoleModalOpen(false)}
-        title={editingRole ? `ویرایش نقش سفارشی: ${editingRole.name}` : 'ایجاد نقش سفارشی جدید'}
+        title={
+          editingRole
+            ? editingRole.isSystemDefault
+              ? `ویرایش مجوزهای نقش پایه: ${editingRole.name}`
+              : `ویرایش نقش سفارشی: ${editingRole.name}`
+            : 'ایجاد نقش سفارشی جدید'
+        }
       >
         <form onSubmit={handleSaveRole} className="max-h-[75vh] space-y-4 overflow-y-auto pl-1">
-          <Input
-            label="نام فارسی نقش"
-            placeholder="مثال: کارشناس ثبت و سئو"
-            value={roleName}
-            onChange={(e) => setRoleName(e.target.value)}
-          />
+          <div>
+            <Input
+              label="نام فارسی نقش"
+              placeholder="مثال: کارشناس ثبت و سئو"
+              disabled={Boolean(editingRole?.isSystemDefault)}
+              value={roleName}
+              onChange={(e) => setRoleName(e.target.value)}
+            />
+            {editingRole?.isSystemDefault && (
+              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                نام نقش های پایه سامانه ثابت است؛ می توانید شرح وظایف و ماتریس دسترسی را ویرایش کنید.
+              </p>
+            )}
+          </div>
           <Input
             label="توضیح کاربرد نقش (اختیاری)"
             placeholder="شرح وظایف و حدود اختیارات این نقش"
@@ -1315,6 +1581,48 @@ export function AdminUsersPage() {
           <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
             آیا از حذف نقش <strong className="text-slate-900 dark:text-white">{deleteRoleTarget?.name}</strong> اطمینان دارید؟
           </p>
+          {(deleteRoleTarget?.membersCount ?? 0) > 0 && (
+            <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-100">
+              <p className="font-bold">
+                این نقش هم اکنون به {formatNumberFa(deleteRoleTarget?.membersCount ?? 0)} حساب مدیر متصل است.
+              </p>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="radio"
+                  name="deleteRoleMode"
+                  checked={deleteRoleMode === 'unassign'}
+                  onChange={() => setDeleteRoleMode('unassign')}
+                  className="accent-[#C59B27]"
+                />
+                <span>لغو اتصال نقش (حفظ حساب مدیران با دسترسی فعلی به صورت دستی)</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="radio"
+                  name="deleteRoleMode"
+                  checked={deleteRoleMode === 'reassign'}
+                  onChange={() => setDeleteRoleMode('reassign')}
+                  className="accent-[#C59B27]"
+                />
+                <span>انتقال حساب های متصل به یک نقش دیگر:</span>
+              </label>
+              {deleteRoleMode === 'reassign' && (
+                <Select
+                  label="نقش جایگزین"
+                  value={reassignRoleId}
+                  onChange={(e) => setReassignRoleId(e.target.value)}
+                >
+                  {roles
+                    .filter((other) => other.id !== deleteRoleTarget?.id && other.isActive)
+                    .map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {other.isSystemDefault ? `پایه: ${other.name}` : other.name}
+                      </option>
+                    ))}
+                </Select>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <Button
               type="button"

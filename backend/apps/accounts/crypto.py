@@ -71,7 +71,7 @@ def mask_ip_address(ip: str | None) -> str:
     return "***"
 
 
-def generate_numeric_otp(length: int = 6) -> str:
+def generate_numeric_otp(length: int = 5) -> str:
     return "".join(str(secrets.randbelow(10)) for _ in range(length))
 
 

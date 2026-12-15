@@ -123,27 +123,81 @@ def evaluate_bot_runtime_status(
     }
 
 
+def resolve_bot_runtime_token(
+    cfg: Any | None,
+    central_platform: BotPlatformConfig | TelethonPlatformConfig | None,
+) -> dict[str, Any]:
+    """
+    Resolve effective runtime token for any bot platform (`telegram`, `rubika`, `telegram_supplemental`).
+    Database-stored encrypted token from the Admin panel always overrides `.env` fallback.
+    """
+    from .proxy_manager import decrypt_proxy_password, mask_secret
+
+    platform = str(getattr(cfg, "platform", "") or "")
+    if platform == "telegram_supplemental":
+        from .telethon_service import resolve_telethon_runtime_secrets
+
+        telethon_cfg = getattr(cfg, "telethon_config", None) if cfg is not None else None
+        resolved = resolve_telethon_runtime_secrets(telethon_cfg, central_platform)  # type: ignore[arg-type]
+        raw_env_token = (
+            str(getattr(central_platform, "bot_token", "") or "").strip()
+            if central_platform
+            else ""
+        )
+        env_token = "" if is_placeholder_value(raw_env_token) else raw_env_token
+        effective_token = str(resolved.get("bot_token") or "")
+        return {
+            "token": effective_token,
+            "db_token": effective_token if resolved.get("credential_source") == "panel" else "",
+            "env_token": env_token,
+            "has_token": bool(resolved.get("credentials_ready")),
+            "token_masked": mask_secret(effective_token) if effective_token else "",
+            "credential_source": str(resolved.get("credential_source") or "none"),
+            "env_token_configured": bool(env_token),
+            "credentials_ready": bool(resolved.get("credentials_ready")),
+        }
+
+    raw_db_encrypted = str(getattr(cfg, "bot_token_encrypted", "") or "").strip() if cfg else ""
+    db_token = decrypt_proxy_password(raw_db_encrypted) if raw_db_encrypted else ""
+    if is_placeholder_value(db_token):
+        db_token = ""
+    raw_env_token = (
+        str(getattr(central_platform, "token_or_secret", "") or "").strip()
+        if central_platform
+        else ""
+    )
+    env_token = "" if is_placeholder_value(raw_env_token) else raw_env_token
+    effective_token = db_token or env_token
+    credential_source = "panel" if db_token else ("env" if env_token else "none")
+    return {
+        "token": effective_token,
+        "db_token": db_token,
+        "env_token": env_token,
+        "has_token": bool(effective_token),
+        "token_masked": mask_secret(effective_token) if effective_token else "",
+        "credential_source": credential_source,
+        "env_token_configured": bool(env_token),
+        "credentials_ready": bool(effective_token),
+    }
+
+
 def evaluate_config_model(
     cfg: Any,
     central_platform: BotPlatformConfig | TelethonPlatformConfig,
     heartbeat_ttl_seconds: int = 60,
 ) -> dict[str, Any]:
-    token_override: bool | None = None
-    missing_reason = ""
-    if getattr(cfg, "platform", "") == "telegram_supplemental":
-        from .telethon_service import resolve_telethon_runtime_secrets
+    token_info = resolve_bot_runtime_token(cfg, central_platform)
+    platform = str(getattr(cfg, "platform", "") or "")
+    missing_reason = (
+        "اطلاعات احراز هویت Telethon (API ID، API Hash و Bot Token یا StringSession) کامل نیست."
+        if platform == "telegram_supplemental"
+        else "توکن ربات در پنل مدیریت یا فایل env تنظیم نشده است."
+    )
 
-        telethon_cfg = getattr(cfg, "telethon_config", None)
-        resolved = resolve_telethon_runtime_secrets(telethon_cfg, central_platform)  # type: ignore[arg-type]
-        token_override = bool(resolved["credentials_ready"])
-        missing_reason = (
-            "اطلاعات احراز هویت Telethon (API ID، API Hash و Bot Token یا StringSession) کامل نیست."
-        )
-
-    return evaluate_bot_runtime_status(
+    result = evaluate_bot_runtime_status(
         enabled=bool(cfg.enabled),
         env_enabled=bool(central_platform.enabled),
-        token_or_secret=central_platform.token_or_secret,
+        token_or_secret=str(token_info["token"] or central_platform.token_or_secret),
         stored_connection_status=str(cfg.connection_status or "disconnected"),
         polling_active=bool(cfg.polling_active),
         last_heartbeat_at=cfg.last_heartbeat_at,
@@ -151,6 +205,15 @@ def evaluate_config_model(
         last_error_at=cfg.last_error_at,
         last_error_message=str(cfg.last_error_message or ""),
         heartbeat_ttl_seconds=heartbeat_ttl_seconds,
-        token_configured_override=token_override,
+        token_configured_override=bool(token_info["credentials_ready"]),
         missing_credentials_reason=missing_reason,
     )
+    result.update(
+        {
+            "has_token": bool(token_info["has_token"]),
+            "token_masked": str(token_info["token_masked"] or ""),
+            "credential_source": str(token_info["credential_source"] or "none"),
+            "env_token_configured": bool(token_info["env_token_configured"]),
+        }
+    )
+    return result

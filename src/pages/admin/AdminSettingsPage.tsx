@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Calculator,
+  Copy,
   Database,
+  Globe,
   KeyRound,
+  Link2,
   MapPin,
+  MessageSquare,
   Palette,
   Save,
   ShieldAlert,
@@ -12,6 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { BrandEmblem } from '../../components/layout/BrandEmblem';
 import { getSafeHttpUrl } from '../../components/layout/SocialBrandIcons';
 import { SeoHead } from '../../components/seo/SeoHead';
@@ -25,6 +31,7 @@ import { formatNumberFa } from '../../lib/formatters';
 import {
   PHONE_PLACEHOLDER_FA,
   sanitizePhoneInput,
+  validateAndNormalizePublicSiteUrlFa,
   validatePhoneErrorFa,
 } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
@@ -85,6 +92,8 @@ export function AdminSettingsPage() {
   const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingFavicon, setUploadingFavicon] = useState(false);
+  const [siteUrlError, setSiteUrlError] = useState<string | null>(null);
 
   const loadSettings = async () => {
     setLoading(true);
@@ -143,13 +152,24 @@ export function AdminSettingsPage() {
       }
     }
 
+    const siteUrlCheck = validateAndNormalizePublicSiteUrlFa(settings.publicSiteUrl || '');
+    if (!siteUrlCheck.ok) {
+      setSiteUrlError(siteUrlCheck.error);
+      showToast('آدرس اصلی سایت نامعتبر', siteUrlCheck.error, 'error');
+      return;
+    }
+    setSiteUrlError(null);
+
     setSaving(true);
     try {
-      const updated = await kashanehApi.updateSiteSettings(settings);
+      const updated = await kashanehApi.updateSiteSettings({
+        ...settings,
+        publicSiteUrl: siteUrlCheck.value,
+      });
       setSettings(updated);
       showToast(
         'تنظیمات سامانه ذخیره شد',
-        'تغییرات برند، تماس، شبکه های اجتماعی، نقشه، کمیسیون و محدودیت رسانه اعمال گردید.',
+        'تغییرات برند، آیکون و آدرس اصلی سایت (متصل به سئو)، تماس و محدودیت رسانه اعمال گردید.',
         'success'
       );
     } catch (err) {
@@ -212,6 +232,71 @@ export function AdminSettingsPage() {
       showToast('لوگوی اختصاصی حذف شد', 'نشان پیش فرض کاشانه بازگردانی شد.', 'info');
     } finally {
       setUploadingLogo(false);
+    }
+  };
+
+  const handleUploadFavicon = async (fileList: FileList | null) => {
+    const file = fileList?.[0];
+    if (!file || !settings || !isAdmin) return;
+    const ext = file.name.toLowerCase().split('.').pop() || '';
+    const allowedFavMime = ['image/png', 'image/webp', 'image/x-icon', 'image/vnd.microsoft.icon'];
+    if (!allowedFavMime.includes(file.type) && ext !== 'ico') {
+      showToast('فرمت آیکون نامعتبر است', 'فایل Favicon باید با فرمت ICO، PNG یا WebP باشد.', 'error');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('حجم آیکون زیاد است', 'حداکثر حجم مجاز برای آیکون سایت (Favicon) برابر ۲ مگابایت است.', 'error');
+      return;
+    }
+    setUploadingFavicon(true);
+    try {
+      const asset = await kashanehApi.uploadMediaFile(file, {
+        scope: 'favicon',
+        title: `${settings.brandName || 'کاشانه'} - Favicon`,
+        alt: settings.brandName || 'آیکون سایت',
+        dimensions: ext === 'ico' ? 'ICO Multi-Size' : 'Favicon',
+      });
+      const updated = await kashanehApi.updateSiteSettings({
+        ...settings,
+        faviconUrl: asset.url,
+      });
+      setSettings(updated);
+      showToast('آیکون سایت (Favicon) بروزرسانی شد', 'آیکون جدید بلافاصله در تب مرورگر اعمال گردید.', 'success');
+    } catch (err) {
+      showToast(
+        'خطا در بارگذاری آیکون سایت',
+        err instanceof Error ? err.message : 'دوباره تلاش کنید.',
+        'error'
+      );
+    } finally {
+      setUploadingFavicon(false);
+    }
+  };
+
+  const handleRemoveFavicon = async () => {
+    if (!settings || !isAdmin) return;
+    setUploadingFavicon(true);
+    try {
+      const updated = await kashanehApi.updateSiteSettings({
+        ...settings,
+        faviconUrl: '',
+      });
+      setSettings(updated);
+      showToast('آیکون اختصاصی سایت حذف شد', 'آیکون پیش فرض یا لوگوی برند به عنوان آیکون تب مرورگر نمایش داده می شود.', 'info');
+    } finally {
+      setUploadingFavicon(false);
+    }
+  };
+
+  const handleCopyPublicSiteUrl = async () => {
+    const raw = (settings?.publicSiteUrl || '').trim();
+    const target = raw || (typeof window !== 'undefined' ? window.location.origin : '');
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      showToast('نشانی سایت کپی شد', target, 'success');
+    } catch {
+      showToast('امکان کپی خودکار نبود', 'آدرس را به صورت دستی انتخاب و کپی کنید.', 'info');
     }
   };
 
@@ -310,15 +395,16 @@ export function AdminSettingsPage() {
             </div>
           )}
 
-          <form onSubmit={handleSave} className="space-y-6">
+          <form onSubmit={handleSave} className="space-y-5">
             {/* Brand Name & 512x512 Emblem Upload */}
-            <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2">
-                <Palette className="h-4 w-4 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  نام مجموعه و نشان تجاری (لوگو ۵۱۲×۵۱۲)
-                </h2>
-              </div>
+            <AdminSection
+              title="نام مجموعه و نشان تجاری (لوگو ۵۱۲×۵۱۲)"
+              description="مدیریت نام برند، شعار تجاری و بارگذاری لوگوی اصلی وب سایت."
+              icon={<Palette className="h-4 w-4" />}
+              persistKey="settings_brand"
+              variant="default"
+              bodyClassName="space-y-5"
+            >
 
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
                 <div className="flex items-center gap-4">
@@ -402,17 +488,142 @@ export function AdminSettingsPage() {
                   onChange={(e) => setSettings({ ...settings, tagline: e.target.value })}
                 />
               </div>
-            </div>
+            </AdminSection>
+
+            {/* Site Favicon & Central Website URL (Synced directly with SEO) */}
+            <AdminSection
+              title="آیکون اختصاصی سایت (Favicon) و آدرس اصلی اینترنتی (متصل به سئو)"
+              description="مدیریت آیکون تب مرورگر و دامنه مرکزی متصل به Canonical، Sitemap و ربات ها."
+              icon={<Globe className="h-4 w-4" />}
+              persistKey="settings_domain_favicon"
+              variant="gold"
+              bodyClassName="space-y-5"
+              headerActions={
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                  <Link2 className="h-3.5 w-3.5" />
+                  منبع واحد برای Canonical، Sitemap و robots.txt
+                </span>
+              }
+            >
+
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-2 shadow-xs dark:border-slate-700 dark:bg-[#0B172A]">
+                    {settings.faviconUrl ? (
+                      <img
+                        src={settings.faviconUrl}
+                        alt="Favicon"
+                        className="h-10 w-10 rounded-md object-contain"
+                      />
+                    ) : (
+                      <BrandEmblem
+                        logoUrl={settings.brandLogoUrl}
+                        brandName={settings.brandName}
+                        variant="light"
+                        sizeClassName="h-10 w-10"
+                      />
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] shadow-2xs dark:border-slate-700 dark:bg-[#0B172A]">
+                      {settings.faviconUrl ? (
+                        <img src={settings.faviconUrl} alt="" className="h-3.5 w-3.5 rounded-xs object-contain" />
+                      ) : (
+                        <Globe className="h-3.5 w-3.5 text-[#C59B27]" />
+                      )}
+                      <span className="max-w-[180px] truncate font-medium text-slate-700 dark:text-slate-200">
+                        {settings.brandName || 'املاک کاشانه'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      فرمت های مجاز Favicon: ICO، PNG یا WebP (حداکثر ۲ مگابایت، پیشنهاد ۳۲×۳۲ یا ۶۴×۶۴ پیکسل)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#13294B] dark:bg-[#C59B27] dark:text-[#060F1D] ${
+                      !isAdmin || uploadingFavicon ? 'pointer-events-none opacity-60' : ''
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>
+                      {uploadingFavicon
+                        ? 'در حال بارگذاری...'
+                        : settings.faviconUrl
+                          ? 'تغییر آیکون سایت'
+                          : 'بارگذاری آیکون سایت'}
+                    </span>
+                    <input
+                      type="file"
+                      disabled={!isAdmin || uploadingFavicon}
+                      accept=".ico,image/x-icon,image/vnd.microsoft.icon,image/png,image/webp"
+                      onChange={(e) => {
+                        void handleUploadFavicon(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {settings.faviconUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!isAdmin || uploadingFavicon}
+                      onClick={handleRemoveFavicon}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                      حذف آیکون
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-[260px] flex-1">
+                    <Input
+                      label="آدرس اصلی اینترنتی سایت (URL مرکزی)"
+                      dir="ltr"
+                      disabled={!isAdmin}
+                      placeholder="https://your-domain.ir"
+                      value={settings.publicSiteUrl || ''}
+                      error={siteUrlError || undefined}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSettings({ ...settings, publicSiteUrl: val });
+                        const check = validateAndNormalizePublicSiteUrlFa(val);
+                        setSiteUrlError(check.ok ? null : check.error);
+                      }}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleCopyPublicSiteUrl}
+                    className="h-10 shrink-0"
+                  >
+                    <Copy className="h-4 w-4" />
+                    کپی نشانی
+                  </Button>
+                </div>
+                <p className="text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                  این نشانی تنها مرجع دامنه در کل سامانه است و به صورت خودکار در Canonical URL صفحات، نقشه سایت (sitemap.xml)، فایل robots.txt، تگ های Open Graph و لینک آگهی ربات ها استفاده می شود. در صورت خالی ماندن، دامنه جاری سرور مبنا قرار می گیرد.
+                </p>
+              </div>
+            </AdminSection>
 
             {/* Phones, Address & Map */}
-            <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <MapPin className="h-4 w-4 text-[#C59B27]" />
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    اطلاعات تماس دفتر، شبکه ها و نقشه موقعیت
-                  </h2>
-                </div>
+            <AdminSection
+              title="اطلاعات تماس دفتر، شبکه ها و نقشه موقعیت"
+              description="تنظیم شماره های تماس، آدرس دفتر، لینک شبکه های اجتماعی و موقعیت نقشه."
+              icon={<MapPin className="h-4 w-4" />}
+              persistKey="settings_contact_map"
+              variant="jade"
+              bodyClassName="space-y-5"
+              headerActions={
                 <Switch
                   checked={settings.officeMapConfigured}
                   disabled={!isAdmin}
@@ -421,7 +632,8 @@ export function AdminSettingsPage() {
                   }
                   label="نمایش نقشه دفتر در تماس با ما"
                 />
-              </div>
+              }
+            >
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <Input
@@ -542,16 +754,17 @@ export function AdminSettingsPage() {
                   }
                 />
               </div>
-            </div>
+            </AdminSection>
 
             {/* Commission Rules */}
-            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2">
-                <Calculator className="h-4 w-4 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  تنظیمات ابزار محاسبه کمیسیون معاملات
-                </h2>
-              </div>
+            <AdminSection
+              title="تنظیمات ابزار محاسبه کمیسیون معاملات"
+              description="تعریف درصد کمیسیون فروش، ضریب رهن و اجاره و مالیات بر ارزش افزوده."
+              icon={<Calculator className="h-4 w-4" />}
+              persistKey="settings_commission"
+              variant="cream"
+              bodyClassName="space-y-4"
+            >
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <Input
@@ -621,16 +834,17 @@ export function AdminSettingsPage() {
                   })
                 }
               />
-            </div>
+            </AdminSection>
 
             {/* Storage, Media Limits & Backup */}
-            <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-              <div className="flex items-center gap-2">
-                <Database className="h-4 w-4 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  محدودیت های رسانه، فضای ذخیره سازی و پشتیبان گیری
-                </h2>
-              </div>
+            <AdminSection
+              title="محدودیت های رسانه، فضای ذخیره سازی و پشتیبان گیری"
+              description="تعداد فایل در صفحه، سقف تصویر هر آگهی، پشتیبان گیری و حالت تعمیر سایت."
+              icon={<Database className="h-4 w-4" />}
+              persistKey="settings_media_backup"
+              variant="slate"
+              bodyClassName="space-y-5"
+            >
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                 <Input
@@ -717,7 +931,7 @@ export function AdminSettingsPage() {
                   label="حالت تعمیر و نگهداری سایت"
                 />
               </div>
-            </div>
+            </AdminSection>
 
             <div className="flex justify-end">
               <Button type="submit" disabled={!isAdmin} isLoading={saving}>
@@ -729,69 +943,88 @@ export function AdminSettingsPage() {
 
           {/* Admin Password Change — Primary Admin Only */}
           {isPrimaryAdmin && (
-            <form
-              onSubmit={handlePasswordChange}
-              className="space-y-4 rounded-2xl border border-[#C59B27]/40 bg-white p-6 dark:bg-[#0B172A]"
-            >
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  تغییر رمز عبور مدیر اصلی سامانه
-                </h2>
-              </div>
+            <form onSubmit={handlePasswordChange}>
+              <AdminSection
+                title="تغییر رمز عبور مدیر اصلی سامانه"
+                description="بروزرسانی امن رمز عبور ورود مدیریت ارشد."
+                icon={<KeyRound className="h-4 w-4" />}
+                persistKey="settings_primary_password"
+                variant="gold"
+                defaultOpen={false}
+                bodyClassName="space-y-4"
+              >
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input
+                    label="رمز عبور جدید"
+                    type="password"
+                    dir="ltr"
+                    value={newAdminPassword}
+                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                    placeholder="حداقل ۸ کاراکتر"
+                  />
+                  <Input
+                    label="تکرار رمز عبور جدید"
+                    type="password"
+                    dir="ltr"
+                    value={confirmAdminPassword}
+                    onChange={(e) => setConfirmAdminPassword(e.target.value)}
+                    placeholder="تکرار رمز جدید"
+                  />
+                </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Input
-                  label="رمز عبور جدید"
-                  type="password"
-                  dir="ltr"
-                  value={newAdminPassword}
-                  onChange={(e) => setNewAdminPassword(e.target.value)}
-                  placeholder="حداقل ۸ کاراکتر"
-                />
-                <Input
-                  label="تکرار رمز عبور جدید"
-                  type="password"
-                  dir="ltr"
-                  value={confirmAdminPassword}
-                  onChange={(e) => setConfirmAdminPassword(e.target.value)}
-                  placeholder="تکرار رمز جدید"
-                />
-              </div>
-
-              <div className="flex justify-end">
-                <Button type="submit" variant="outline" isLoading={savingPassword}>
-                  بروزرسانی رمز عبور
-                </Button>
-              </div>
+                <div className="flex justify-end">
+                  <Button type="submit" variant="outline" isLoading={savingPassword}>
+                    بروزرسانی رمز عبور
+                  </Button>
+                </div>
+              </AdminSection>
             </form>
           )}
 
+          {/* SMS.ir Gateway Quick Access Card */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+            <div className="flex items-start gap-3">
+              <MessageSquare className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+              <div>
+                <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+                  تنظیمات درگاه پیامک اختصاصی SMS.ir و کد یکبار مصرف (OTP)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  مدیریت کلید وب سرویس X-API-KEY، محیط سندباکس/عملیاتی، قالب های تایید و گزارش تحویل در بخش ارتباطات خارجی قرار دارد.
+                </p>
+              </div>
+            </div>
+            <Link to="/admin/external-connections">
+              <Button size="sm" variant="outline">
+                باز کردن تنظیمات SMS.ir
+              </Button>
+            </Link>
+          </div>
+
           {/* Central Android App Download Configuration */}
           {androidConfig && (
-            <form
-              onSubmit={handleSaveAndroid}
-              className="space-y-5 rounded-2xl border border-[#C59B27]/45 bg-white p-6 dark:border-[#C59B27]/35 dark:bg-[#0B172A]"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Smartphone className="h-4 w-4 text-[#C59B27]" />
-                  <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                    تنظیمات مرکزی دانلود اپلیکیشن Android
-                  </h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
-                    باز شدن پنجره: {formatNumberFa(androidConfig.stats.modalOpenCount)}
-                  </span>
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
-                    کلیک APK مستقیم: {formatNumberFa(androidConfig.stats.directDownloadClicks)}
-                  </span>
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
-                    کلیک کافه بازار: {formatNumberFa(androidConfig.stats.bazaarRedirectClicks)}
-                  </span>
-                </div>
-              </div>
+            <form onSubmit={handleSaveAndroid}>
+              <AdminSection
+                title="تنظیمات مرکزی دانلود اپلیکیشن Android"
+                description="مدیریت نسخه فایل APK، لینک کافه بازار و آمار کلیک های دانلود."
+                icon={<Smartphone className="h-4 w-4" />}
+                persistKey="settings_android_app"
+                variant="sky"
+                bodyClassName="space-y-5"
+                headerActions={
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
+                      باز شدن پنجره: {formatNumberFa(androidConfig.stats.modalOpenCount)}
+                    </span>
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
+                      کلیک APK مستقیم: {formatNumberFa(androidConfig.stats.directDownloadClicks)}
+                    </span>
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
+                      کلیک کافه بازار: {formatNumberFa(androidConfig.stats.bazaarRedirectClicks)}
+                    </span>
+                  </div>
+                }
+              >
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <Input
@@ -926,6 +1159,7 @@ export function AdminSettingsPage() {
                   ذخیره تنظیمات اپلیکیشن Android
                 </Button>
               </div>
+              </AdminSection>
             </form>
           )}
         </div>

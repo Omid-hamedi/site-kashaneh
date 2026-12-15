@@ -11,6 +11,8 @@ class SiteSettings(UUIDTimeStampedModel):
     brand_name = models.CharField(max_length=120, default="املاک کاشانه")
     tagline = models.CharField(max_length=220, blank=True)
     brand_logo_url = models.CharField(max_length=500, blank=True)
+    favicon_url = models.CharField(max_length=500, blank=True, default="")
+    public_site_url = models.CharField(max_length=255, blank=True, default="")
     primary_color = models.CharField(max_length=16, default="#0B1F3A")
     secondary_color = models.CharField(max_length=16, default="#C59B27")
 
@@ -179,6 +181,19 @@ class ChatbotSettings(UUIDTimeStampedModel):
             "مشارکت، اسناد ملکی و راهنمای بخش های سایت کاشانه به زبان فارسی پاسخ می دهید. به احوالپرسی پاسخ کوتاه و مودبانه "
             "بدهید و سوالات خارج از حوزه املاک را مودبانه رد کرده و کاربر را به موضوعات ملکی هدایت کنید."
         )
+    )
+    ad_prompt_master = models.TextField(
+        default=(
+            "متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. "
+            "تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن."
+        )
+    )
+    ad_prompt_emoji_level = models.CharField(max_length=16, default="balanced")
+    ad_prompt_paragraph_style = models.CharField(max_length=16, default="balanced")
+    ad_prompt_tone_style = models.CharField(max_length=24, default="formal")
+    ad_prompt_structure = models.JSONField(
+        default=list,
+        blank=True,
     )
     last_connection_status = models.CharField(
         max_length=24, choices=ConnectionStatus.choices, default=ConnectionStatus.NOT_TESTED
@@ -403,6 +418,11 @@ class AnnouncementMessage(UUIDTimeStampedModel):
     dismiss_count = models.PositiveIntegerField(default=0)
     created_by_id = models.UUIDField(null=True, blank=True)
     created_by_label = models.CharField(max_length=120, blank=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "kashaneh_announcement_messages"
@@ -483,10 +503,19 @@ class AdTemplate(UUIDTimeStampedModel):
     include_contact_info = models.BooleanField(default=True)
     include_social_links = models.BooleanField(default=True)
     include_site_url = models.BooleanField(default=True)
+    include_media = models.BooleanField(default=True)
+    max_images = models.PositiveSmallIntegerField(default=5)
+    include_video = models.BooleanField(default=False)
+    media_order = models.CharField(max_length=24, default="primary_first")
     fields_config = models.JSONField(default=list, blank=True)
     sort_order = models.PositiveSmallIntegerField(default=100, db_index=True)
     created_by_label = models.CharField(max_length=120, blank=True)
     updated_by_label = models.CharField(max_length=120, blank=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by_username = models.CharField(max_length=64, blank=True, default="")
+    delete_reason = models.CharField(max_length=255, blank=True, default="")
+    previous_state_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = "kashaneh_ad_templates"
@@ -539,4 +568,38 @@ class ChatbotAdDraft(UUIDTimeStampedModel):
     class Meta:
         db_table = "kashaneh_chatbot_ad_drafts"
         ordering = ["-created_at"]
+
+
+class FaqItem(UUIDTimeStampedModel):
+    """Manageable public FAQ item controlled from Admin Site Content drawer."""
+
+    category = models.CharField(max_length=120, default="عمومی")
+    question = models.CharField(max_length=320)
+    answer = models.TextField()
+    is_active = models.BooleanField(default=True, db_index=True)
+    sort_order = models.PositiveSmallIntegerField(default=1, db_index=True)
+
+    class Meta:
+        db_table = "kashaneh_faq_items"
+        ordering = ["sort_order", "created_at"]
+
+
+class LegalContentItem(UUIDTimeStampedModel):
+    """Manageable sections for Privacy Policy and Terms & Conditions pages."""
+
+    class DocType(models.TextChoices):
+        PRIVACY = "privacy", "حریم خصوصی"
+        TERMS = "terms", "قوانین و مقررات"
+
+    doc_type = models.CharField(max_length=16, choices=DocType.choices, db_index=True)
+    title = models.CharField(max_length=220)
+    summary = models.CharField(max_length=360, blank=True, default="")
+    content = models.TextField()
+    is_active = models.BooleanField(default=True, db_index=True)
+    sort_order = models.PositiveSmallIntegerField(default=1, db_index=True)
+    version_label = models.CharField(max_length=80, blank=True, default="آذر ۱۴۰۴")
+
+    class Meta:
+        db_table = "kashaneh_legal_content_items"
+        ordering = ["doc_type", "sort_order", "created_at"]
 

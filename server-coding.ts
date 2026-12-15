@@ -16,6 +16,11 @@ export interface StoredPrefixConfig {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string;
+  deleteReason?: string;
+  previousStateSnapshot?: Record<string, unknown> | null;
 }
 
 export interface StoredCodingTemplate {
@@ -427,10 +432,11 @@ export function findExpressPrefixConfig(
 ): StoredPrefixConfig | undefined {
   const raw = decodeURIComponent(String(idOrPrefix || '')).trim();
   if (!raw) return undefined;
+  const activeConfigs = configs.filter((c) => !c.isDeleted);
   return (
-    configs.find((c) => c.id === raw) ||
-    configs.find((c) => c.prefix.toUpperCase() === raw.toUpperCase()) ||
-    configs.find((c) => c.category.toLowerCase() === raw.toLowerCase())
+    activeConfigs.find((c) => c.id === raw) ||
+    activeConfigs.find((c) => c.prefix.toUpperCase() === raw.toUpperCase()) ||
+    activeConfigs.find((c) => c.category.toLowerCase() === raw.toLowerCase())
   );
 }
 
@@ -617,9 +623,10 @@ export function previewNextExpressPropertyCode(
 ) {
   const qPrefix = (query.prefix || '').trim().toUpperCase();
   const qCat = (query.category || '').trim().toLowerCase();
+  const activeConfigs = configs.filter((c) => !c.isDeleted);
   const cfg =
-    (qPrefix ? configs.find((c) => c.prefix.toUpperCase() === qPrefix) : undefined) ||
-    (qCat ? configs.find((c) => c.category.toLowerCase() === qCat) : undefined);
+    (qPrefix ? activeConfigs.find((c) => c.prefix.toUpperCase() === qPrefix) : undefined) ||
+    (qCat ? activeConfigs.find((c) => c.category.toLowerCase() === qCat) : undefined);
 
   if (!cfg) {
     const fallbackPrefix = (qPrefix || 'PRO').slice(0, 12);
@@ -686,9 +693,10 @@ export function allocateExpressPropertyCode(
 ): { entry: StoredCodeHistoryEntry; updatedConfig?: StoredPrefixConfig } {
   const qPrefix = (input.prefix || '').trim().toUpperCase();
   const qCat = (input.category || '').trim().toLowerCase();
+  const activeConfigs = configs.filter((c) => !c.isDeleted);
   const cfg =
-    (qCat ? configs.find((c) => c.category.toLowerCase() === qCat) : undefined) ||
-    (qPrefix ? configs.find((c) => c.prefix.toUpperCase() === qPrefix) : undefined);
+    (qCat ? activeConfigs.find((c) => c.category.toLowerCase() === qCat) : undefined) ||
+    (qPrefix ? activeConfigs.find((c) => c.prefix.toUpperCase() === qPrefix) : undefined);
 
   let allocatedCode = (input.code || '').trim().toUpperCase();
   let seqNum = cfg?.nextSequence ?? 1001;

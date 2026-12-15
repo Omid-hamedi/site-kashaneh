@@ -152,11 +152,17 @@ CHATBOT_AD_TOOL_DECLARATIONS: list[dict[str, Any]] = [
                 "district": {"type": "STRING"},
                 "area": {"type": "NUMBER"},
                 "bedrooms": {"type": "NUMBER"},
+                "bathrooms": {"type": "NUMBER"},
+                "total_floors": {"type": "NUMBER"},
                 "year_built": {"type": "NUMBER"},
                 "has_elevator": {"type": "BOOLEAN"},
                 "has_parking": {"type": "BOOLEAN"},
                 "car_accessible_alley": {"type": "BOOLEAN"},
                 "habitable": {"type": "BOOLEAN"},
+                "has_villa": {"type": "BOOLEAN"},
+                "fruit_garden": {"type": "BOOLEAN"},
+                "plantable_land": {"type": "BOOLEAN"},
+                "water_channels_count": {"type": "NUMBER"},
                 "utilities": {"type": "STRING"},
                 "document_type": {"type": "STRING"},
                 "price": {"type": "NUMBER"},
@@ -310,7 +316,7 @@ def execute_django_chatbot_ad_tool(
             }, None
 
         ref = str(args.get("template_key_or_id") or "").strip()
-        obj = AdTemplate.objects.filter(key=ref).first() or AdTemplate.objects.filter(id=ref).first()
+        obj = AdTemplate.objects.filter(key=ref, is_deleted=False).first() or AdTemplate.objects.filter(id=ref, is_deleted=False).first()
         if not obj:
             return {"ok": False, "detail": "قالب مورد نظر یافت نشد."}, None
 
@@ -368,7 +374,7 @@ def execute_django_chatbot_ad_tool(
                 "detail": "شما مجوز حذف قالب آگهی را ندارید.",
             }, None
         ref = str(args.get("template_key_or_id") or "").strip()
-        obj = AdTemplate.objects.filter(key=ref).first() or AdTemplate.objects.filter(id=ref).first()
+        obj = AdTemplate.objects.filter(key=ref, is_deleted=False).first() or AdTemplate.objects.filter(id=ref, is_deleted=False).first()
         if not obj:
             return {"ok": False, "detail": "قالب مورد نظر یافت نشد."}, None
         try:
@@ -380,7 +386,7 @@ def execute_django_chatbot_ad_tool(
     if tool_name == "generate_property_ad_draft":
         code = str(args.get("property_code") or "").strip()
         prop_obj = (
-            Property.objects.filter(code__iexact=code)
+            Property.objects.filter(code__iexact=code, is_deleted=False)
             .select_related("category", "city", "city__province", "district")
             .prefetch_related("dynamic_values__field", "dynamic_values__selected_option")
             .first()
@@ -413,11 +419,17 @@ def execute_django_chatbot_ad_tool(
                 "district": str(args.get("district") or ""),
                 "area": args.get("area"),
                 "bedrooms": args.get("bedrooms"),
+                "bathrooms": args.get("bathrooms"),
+                "total_floors": args.get("total_floors"),
                 "year_built": args.get("year_built"),
                 "has_elevator": args.get("has_elevator"),
                 "has_parking": args.get("has_parking"),
                 "car_accessible_alley": args.get("car_accessible_alley"),
                 "habitable": args.get("habitable"),
+                "has_villa": args.get("has_villa"),
+                "fruit_garden": args.get("fruit_garden"),
+                "plantable_land": args.get("plantable_land"),
+                "water_channels_count": args.get("water_channels_count"),
                 "utilities": args.get("utilities"),
                 "document_type": args.get("document_type"),
                 "description": str(args.get("description") or ""),
@@ -438,7 +450,7 @@ def execute_django_chatbot_ad_tool(
         except (ValueError, ConfidentialLeakDetectedError) as exc:
             return {"ok": False, "detail": str(exc)}, None
 
-        tmpl_obj = AdTemplate.objects.filter(key=rendered.get("template_key")).first()
+        tmpl_obj = AdTemplate.objects.filter(key=rendered.get("template_key"), is_deleted=False).first()
         draft = ChatbotAdDraft.objects.create(
             conversation_id=conversation_id,
             user_scope=user_scope,
@@ -557,7 +569,7 @@ def execute_django_chatbot_ad_tool(
             }, None
 
         if draft.property_id:
-            prop = Property.objects.filter(id=draft.property_id).first()
+            prop = Property.objects.filter(id=draft.property_id, is_deleted=False).first()
             if prop:
                 PublicationJob.objects.create(
                     property=prop,

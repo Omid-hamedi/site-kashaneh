@@ -235,39 +235,78 @@ export function PropertyDetailPage() {
   if (property.landArea && property.landArea > 0) {
     specRows.push({ label: 'متراژ زمین', value: `${formatNumberFa(property.landArea)} متر مربع` });
   }
-  if (typeof property.bedrooms === 'number' && property.bedrooms > 0) {
-    specRows.push({ label: 'تعداد خواب', value: `${formatNumberFa(property.bedrooms)} خواب` });
-  }
-  if (typeof property.bathrooms === 'number' && property.bathrooms > 0) {
-    specRows.push({ label: 'سرویس بهداشتی', value: `${formatNumberFa(property.bathrooms)} عدد` });
-  }
-  if (typeof property.floor === 'number') {
-    specRows.push({
-      label: 'طبقه',
-      value:
-        property.floor > 0
-          ? property.totalFloors
-            ? `طبقه ${formatNumberFa(property.floor)} از ${formatNumberFa(property.totalFloors)}`
-            : `طبقه ${formatNumberFa(property.floor)}`
-          : 'همکف',
-    });
-  }
-  if (property.yearBuilt && property.yearBuilt > 0) {
-    specRows.push({ label: 'سال ساخت', value: toPersianDigits(property.yearBuilt) });
+  if (property.category === 'villa_garden') {
+    if (property.documentType) {
+      specRows.push({ label: 'نوع سند', value: property.documentType });
+    }
+    if (typeof property.hasVilla === 'boolean') {
+      specRows.push({ label: 'ویلا دارد', value: property.hasVilla ? 'بله' : 'خیر' });
+    }
+    if (property.hasVilla !== false) {
+      if (typeof property.totalFloors === 'number' && property.totalFloors > 0) {
+        specRows.push({ label: 'تعداد طبقات', value: `${formatNumberFa(property.totalFloors)} طبقه` });
+      }
+      if (typeof property.bedrooms === 'number' && property.bedrooms > 0) {
+        specRows.push({ label: 'تعداد اتاق خواب', value: `${formatNumberFa(property.bedrooms)} خواب` });
+      }
+      if (typeof property.bathrooms === 'number' && property.bathrooms > 0) {
+        specRows.push({ label: 'تعداد سرویس بهداشتی', value: `${formatNumberFa(property.bathrooms)} عدد` });
+      }
+      if (property.yearBuilt && property.yearBuilt > 0) {
+        specRows.push({ label: 'سال ساخت', value: toPersianDigits(property.yearBuilt) });
+      }
+    } else {
+      if (typeof property.fruitGarden === 'boolean') {
+        specRows.push({ label: 'باغ میوه', value: property.fruitGarden ? 'بله' : 'خیر' });
+      }
+      if (typeof property.plantableLand === 'boolean') {
+        specRows.push({
+          label: 'زمین خالی مناسب برای کاشت',
+          value: property.plantableLand ? 'بله' : 'خیر',
+        });
+      }
+    }
+  } else {
+    if (typeof property.bedrooms === 'number' && property.bedrooms > 0) {
+      specRows.push({ label: 'تعداد خواب', value: `${formatNumberFa(property.bedrooms)} خواب` });
+    }
+    if (typeof property.bathrooms === 'number' && property.bathrooms > 0) {
+      specRows.push({ label: 'سرویس بهداشتی', value: `${formatNumberFa(property.bathrooms)} عدد` });
+    }
+    if (typeof property.floor === 'number') {
+      specRows.push({
+        label: 'طبقه',
+        value:
+          property.floor > 0
+            ? property.totalFloors
+              ? `طبقه ${formatNumberFa(property.floor)} از ${formatNumberFa(property.totalFloors)}`
+              : `طبقه ${formatNumberFa(property.floor)}`
+            : 'همکف',
+      });
+    }
+    if (property.yearBuilt && property.yearBuilt > 0) {
+      specRows.push({ label: 'سال ساخت', value: toPersianDigits(property.yearBuilt) });
+    }
+    if (property.documentType) {
+      specRows.push({ label: 'نوع سند', value: property.documentType });
+    }
+    if (typeof property.habitable === 'boolean') {
+      specRows.push({ label: 'وضعیت سکونت', value: property.habitable ? 'قابل سکونت' : 'نیاز به بازسازی' });
+    }
+    if (typeof property.carAccessibleAlley === 'boolean') {
+      specRows.push({
+        label: 'دسترسی کوچه',
+        value: property.carAccessibleAlley ? 'کوچه ماشین رو' : 'پیاده رو / غیر ماشین رو',
+      });
+    }
   }
   if (property.direction) {
     specRows.push({ label: 'جهت ملک', value: property.direction });
   }
-  if (property.documentType) {
-    specRows.push({ label: 'نوع سند', value: property.documentType });
-  }
-  if (typeof property.habitable === 'boolean') {
-    specRows.push({ label: 'وضعیت سکونت', value: property.habitable ? 'قابل سکونت' : 'نیاز به بازسازی' });
-  }
-  if (typeof property.carAccessibleAlley === 'boolean') {
+  if (typeof property.waterChannelsCount === 'number') {
     specRows.push({
-      label: 'دسترسی کوچه',
-      value: property.carAccessibleAlley ? 'کوچه ماشین رو' : 'پیاده رو / غیر ماشین رو',
+      label: 'تعداد راه آب',
+      value: `${formatNumberFa(property.waterChannelsCount)} عدد`,
     });
   }
   if (property.utilities && property.utilities.length > 0) {
@@ -342,7 +381,7 @@ export function PropertyDetailPage() {
 
       {/* Short Sticky Scroll Summary Bar */}
       {showStickyBar && (
-        <div className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-md md:top-16 md:bottom-auto md:border-t-0 md:border-b dark:border-slate-800 dark:bg-[#0B172A]/95">
+        <div className="no-print fixed inset-x-0 bottom-14 z-30 border-t border-slate-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur-md md:top-16 md:bottom-auto md:border-t-0 md:border-b md:py-2.5 dark:border-slate-800 dark:bg-[#0B172A]/95">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-[#0B1F3A] sm:text-sm dark:text-white">
@@ -579,22 +618,59 @@ export function PropertyDetailPage() {
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-2 shrink-0">
-            <Button variant="outline" size="sm" onClick={handleFavorite}>
+            <Button variant="outline" size="sm" className="min-h-[44px] md:min-h-0" onClick={handleFavorite}>
               <Heart className={cn('h-4 w-4', isFav && 'fill-rose-600 text-rose-600')} />
               {isFav ? 'ذخیره شده' : 'ذخیره'}
             </Button>
-            <Button variant="outline" size="sm" onClick={handleCompare}>
+            <Button variant="outline" size="sm" className="min-h-[44px] md:min-h-0" onClick={handleCompare}>
               <GitCompareArrows className={cn('h-4 w-4', inCompare && 'text-[#C59B27]')} />
               {inCompare ? 'در مقایسه' : 'مقایسه'}
             </Button>
-            <Button variant="outline" size="sm" onClick={handleShare}>
+            <Button variant="outline" size="sm" className="min-h-[44px] md:min-h-0" onClick={handleShare}>
               <Share2 className="h-4 w-4" />
               اشتراک
             </Button>
-            <Button variant="outline" size="sm" onClick={handlePrint}>
+            <Button variant="outline" size="sm" className="min-h-[44px] md:min-h-0" onClick={handlePrint}>
               <Printer className="h-4 w-4" />
               چاپ
             </Button>
+          </div>
+        </div>
+
+        {/* Compact Mobile Quick Financial & Contact Card */}
+        <div className="mb-6 rounded-2xl border border-[#C59B27]/40 bg-white p-4 shadow-xs lg:hidden dark:border-[#C59B27]/30 dark:bg-[#0B172A]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                شرایط مالی {dealTypeLabel(property.dealType)}
+              </p>
+              {property.dealType === 'rent' ? (
+                <div className="mt-1 space-y-0.5 text-sm font-bold text-[#0B1F3A] tabular-nums dark:text-white">
+                  <p>رهن: {formatToman(property.deposit)}</p>
+                  <p className="text-[#B4881E] dark:text-[#D4AF37]">
+                    اجاره: {formatToman(property.monthlyRent)}
+                  </p>
+                </div>
+              ) : (
+                <p className="mt-1 text-xl font-extrabold text-[#0B1F3A] tabular-nums dark:text-white">
+                  {mainPriceParts.numberText}
+                  {mainPriceParts.unitText && (
+                    <span className="mr-1 text-xs font-normal text-slate-500 dark:text-slate-400">
+                      {mainPriceParts.unitText}
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
+
+            <Link to="/contact" className="shrink-0">
+              <Button size="sm" variant="gold" className="min-h-[44px]">
+                <Phone className="h-4 w-4" />
+                <span dir="ltr" className="tabular-nums">
+                  {settings?.officePhone || property.advisor.phone}
+                </span>
+              </Button>
+            </Link>
           </div>
         </div>
 

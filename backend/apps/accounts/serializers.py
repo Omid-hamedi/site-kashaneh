@@ -125,20 +125,20 @@ class AdminRoleSerializer(serializers.ModelSerializer):
 
 
 class AdminRoleWriteSerializer(serializers.Serializer):
-    slug = serializers.SlugField(max_length=64, required=False, allow_blank=True)
+    slug = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    key = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
     name = serializers.CharField(max_length=120, trim_whitespace=True)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     drawer_permissions = serializers.ListField(
         child=serializers.ChoiceField(choices=ADMIN_PERMISSION_KEYS),
         required=False,
-        default=list,
+    )
+    permissions = serializers.ListField(
+        child=serializers.ChoiceField(choices=ADMIN_PERMISSION_KEYS),
+        required=False,
     )
     crud_permissions = serializers.DictField(required=False, default=dict)
-    action_permissions = serializers.ListField(
-        child=serializers.CharField(max_length=64),
-        required=False,
-        default=list,
-    )
+    action_permissions = serializers.JSONField(required=False, default=list)
     subsection_permissions = serializers.DictField(required=False, default=dict)
 
 

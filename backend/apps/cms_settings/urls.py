@@ -7,6 +7,7 @@ from .ad_templates_views import (
     AdminAdTemplateDetailView,
     AdminAdTemplateHistoryView,
     AdminAdTemplateListCreateView,
+    AdminAdTemplatePolishWithAiView,
     AdminAdTemplatePreviewView,
     AdminAdTemplateSetDefaultView,
     ChatbotAdDraftDetailView,
@@ -55,7 +56,9 @@ from .settings_views import (
     PublicCommissionCalculateView,
     PublicCommissionConfigView,
     PublicRobotsTxtView,
+    PublicSiteSettingsView,
     PublicSitemapDataView,
+    PublicSitemapXmlView,
 )
 from .views import (
     AdminAboutAndContactView,
@@ -68,6 +71,15 @@ from .views import (
     PublicHomepageView,
     PublicTestimonialsListView,
 )
+from .site_content_views import (
+    AdminFaqDetailView,
+    AdminFaqListCreateView,
+    AdminFaqReorderView,
+    AdminLegalDetailView,
+    AdminLegalListCreateView,
+    AdminLegalReorderView,
+    PublicSiteContentView,
+)
 
 urlpatterns = [
     path("cms/homepage/", PublicHomepageView.as_view(), name="public-cms-homepage"),
@@ -79,8 +91,10 @@ urlpatterns = [
         PublicCommissionCalculateView.as_view(),
         name="public-commission-calculate",
     ),
+    path("settings/public/site/", PublicSiteSettingsView.as_view(), name="public-site-settings"),
     path("seo/robots.txt", PublicRobotsTxtView.as_view(), name="public-seo-robots"),
     path("seo/sitemap.json", PublicSitemapDataView.as_view(), name="public-seo-sitemap"),
+    path("seo/sitemap.xml", PublicSitemapXmlView.as_view(), name="public-seo-sitemap-xml"),
     path("admin/cms/homepage/", AdminHomepageView.as_view(), name="admin-cms-homepage"),
     path(
         "admin/cms/about-contact/",
@@ -231,6 +245,11 @@ urlpatterns = [
         name="admin-ad-templates-preview",
     ),
     path(
+        "admin/ad-templates/polish-with-ai/",
+        AdminAdTemplatePolishWithAiView.as_view(),
+        name="admin-ad-templates-polish-with-ai",
+    ),
+    path(
         "admin/ad-templates/history/",
         AdminAdTemplateHistoryView.as_view(),
         name="admin-ad-templates-history",
@@ -254,5 +273,32 @@ urlpatterns = [
         "chatbot/ad-drafts/<uuid:draft_id>/publish/",
         ChatbotAdDraftPublishView.as_view(),
         name="chatbot-ad-draft-publish",
+    ),
+    path("content/public/", PublicSiteContentView.as_view(), name="public-site-content"),
+    path("admin/site-content/faqs/", AdminFaqListCreateView.as_view(), name="admin-site-content-faqs"),
+    path(
+        "admin/site-content/faqs/reorder/",
+        AdminFaqReorderView.as_view(),
+        name="admin-site-content-faqs-reorder",
+    ),
+    path(
+        "admin/site-content/faqs/<uuid:faq_id>/",
+        AdminFaqDetailView.as_view(),
+        name="admin-site-content-faq-detail",
+    ),
+    path(
+        "admin/site-content/legal/",
+        AdminLegalListCreateView.as_view(),
+        name="admin-site-content-legal",
+    ),
+    path(
+        "admin/site-content/legal/reorder/",
+        AdminLegalReorderView.as_view(),
+        name="admin-site-content-legal-reorder",
+    ),
+    path(
+        "admin/site-content/legal/<uuid:item_id>/",
+        AdminLegalDetailView.as_view(),
+        name="admin-site-content-legal-detail",
     ),
 ]

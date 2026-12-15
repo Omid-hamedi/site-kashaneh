@@ -40,6 +40,11 @@ export interface StoredAnnouncementMessage {
   createdByLabel: string;
   createdAt: string;
   updatedAt: string;
+  isDeleted?: boolean;
+  deletedAt?: string | null;
+  deletedBy?: string;
+  deleteReason?: string;
+  previousStateSnapshot?: Record<string, unknown> | null;
 }
 
 export interface StoredAnnouncementUserState {
@@ -1126,6 +1131,7 @@ export function filterActiveMessagesForViewer(
   }
 
   const matched = messages.filter((msg) => {
+    if (msg.isDeleted) return false;
     if (computeAnnouncementStatus(msg, nowMs) !== 'active') return false;
     if (!isPageMatched(msg.targetPages, opts.pageKey)) return false;
     if (!isAudienceMatched(msg.audience, { isCustomer: opts.isCustomer, isAdmin: opts.isAdmin })) {

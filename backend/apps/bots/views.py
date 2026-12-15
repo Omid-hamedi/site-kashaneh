@@ -155,6 +155,9 @@ class AdminBotConfigDetailView(APIView):
             cfg.refresh_from_db()
 
         updated = serializer.save()
+        token_flag = getattr(updated, "_token_audit_flag", "")
+        if token_flag:
+            updated_secret_flags.append(str(token_flag))
         if hasattr(updated, "_evaluated_runtime_status"):
             delattr(updated, "_evaluated_runtime_status")
         AuditLog.objects.create(
@@ -165,7 +168,7 @@ class AdminBotConfigDetailView(APIView):
             action=f"تغییر تنظیمات ربات {platform}",
             details=(
                 f"enabled={updated.enabled}; destination={updated.destination}; "
-                f"telethon_updated_fields={','.join(updated_secret_flags) or 'none'}"
+                f"credentials_updated={','.join(updated_secret_flags) or 'none'}"
             ),
         )
         return Response(BotChannelConfigSerializer(updated).data)
@@ -197,6 +200,8 @@ class AdminBotPreviewView(APIView):
         serializer.is_valid(raise_exception=True)
         prop = get_object_or_404(Property, id=serializer.validated_data["property_id"])
         raw = request.data if isinstance(request.data, dict) else {}
+        raw_media_ids = serializer.validated_data.get("media_ids")
+        media_ids = [str(x) for x in raw_media_ids] if raw_media_ids is not None else None
         return Response(
             preview_property_for_platform(
                 prop=prop,
@@ -204,6 +209,7 @@ class AdminBotPreviewView(APIView):
                 include_price=serializer.validated_data["include_price"],
                 template_id=str(raw.get("template_id") or "").strip() or None,
                 template_key=str(raw.get("template_key") or "").strip() or None,
+                media_ids=media_ids,
             )
         )
 
@@ -217,6 +223,8 @@ class AdminBotPublishView(APIView):
         serializer.is_valid(raise_exception=True)
         prop = get_object_or_404(Property, id=serializer.validated_data["property_id"])
         raw = request.data if isinstance(request.data, dict) else {}
+        raw_media_ids = serializer.validated_data.get("media_ids")
+        media_ids = [str(x) for x in raw_media_ids] if raw_media_ids is not None else None
         job = publish_property_to_platform(
             prop=prop,
             platform=platform,
@@ -225,6 +233,7 @@ class AdminBotPublishView(APIView):
             template_id=str(raw.get("template_id") or "").strip() or None,
             template_key=str(raw.get("template_key") or "").strip() or None,
             caption_override=str(raw.get("caption_override") or "").strip() or None,
+            media_ids=media_ids,
         )
         return Response(PublicationJobSerializer(job).data)
 

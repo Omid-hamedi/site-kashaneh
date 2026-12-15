@@ -28,12 +28,12 @@ def _find_prefix_config(id_or_prefix: str) -> PropertyPrefixConfig | None:
         return None
     try:
         uid = uuid.UUID(raw)
-        found = PropertyPrefixConfig.objects.filter(id=uid).first()
+        found = PropertyPrefixConfig.objects.filter(id=uid, is_deleted=False).first()
         if found:
             return found
     except (ValueError, TypeError):
         pass
-    return PropertyPrefixConfig.objects.filter(prefix=raw.upper()).first()
+    return PropertyPrefixConfig.objects.filter(prefix=raw.upper(), is_deleted=False).first()
 
 
 def ensure_default_coding_templates() -> None:
@@ -57,7 +57,7 @@ def allocate_next_property_code(
     with transaction.atomic():
         prefix_cfg = (
             PropertyPrefixConfig.objects.select_for_update()
-            .filter(category_slug=category_slug, is_active=True)
+            .filter(category_slug=category_slug, is_active=True, is_deleted=False)
             .first()
         )
         if not prefix_cfg:
@@ -103,9 +103,9 @@ def allocate_next_property_code(
 def preview_next_property_code(*, category_slug: str = "", prefix: str = "") -> dict[str, object]:
     cfg: PropertyPrefixConfig | None = None
     if prefix.strip():
-        cfg = PropertyPrefixConfig.objects.filter(prefix=prefix.strip().upper()).first()
+        cfg = PropertyPrefixConfig.objects.filter(prefix=prefix.strip().upper(), is_deleted=False).first()
     if not cfg and category_slug.strip():
-        cfg = PropertyPrefixConfig.objects.filter(category_slug=category_slug.strip().lower()).first()
+        cfg = PropertyPrefixConfig.objects.filter(category_slug=category_slug.strip().lower(), is_deleted=False).first()
     if not cfg:
         fallback_prefix = (prefix.strip().upper() or "PRO")[:12]
         return {
@@ -159,16 +159,18 @@ def get_prefix_dependencies(id_or_prefix: str) -> dict[str, object]:
     from apps.properties.models import Property
 
     linked_props = list(
-        Property.objects.filter(Q(prefix=cfg.prefix) | Q(category__slug=cfg.category_slug))
+        Property.objects.filter(Q(prefix=cfg.prefix) | Q(category__slug=cfg.category_slug), is_deleted=False)
         .select_related("category")
         .order_by("-created_at")[:50]
     )
     total_properties_count = Property.objects.filter(
-        Q(prefix=cfg.prefix) | Q(category__slug=cfg.category_slug)
+        Q(prefix=cfg.prefix) | Q(category__slug=cfg.category_slug),
+        is_deleted=False,
     ).count()
     active_properties_count = Property.objects.filter(
         Q(prefix=cfg.prefix) | Q(category__slug=cfg.category_slug),
         status=Property.Status.ACTIVE,
+        is_deleted=False,
     ).count()
     registry_count = PropertyCodeRegistry.objects.filter(
         Q(prefix_config=cfg) | Q(prefix=cfg.prefix)

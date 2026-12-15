@@ -26,6 +26,7 @@ class BotChannelConfig(UUIDTimeStampedModel):
     connection_status = models.CharField(
         max_length=24, choices=ConnectionStatus.choices, default=ConnectionStatus.DISCONNECTED
     )
+    bot_token_encrypted = models.TextField(blank=True)
     destination = models.CharField(max_length=160, blank=True)
     secondary_destination = models.CharField(max_length=160, blank=True)
     auto_share_featured = models.BooleanField(default=False)

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Building2,
+  Copy,
+  Globe,
   MapPin,
   Phone,
   Plus,
@@ -11,6 +14,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminSection } from '../../components/admin/AdminSection';
 import { getSafeHttpUrl } from '../../components/layout/SocialBrandIcons';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
 import { SeoHead } from '../../components/seo/SeoHead';
@@ -20,6 +24,7 @@ import { Input, Select, Textarea } from '../../components/ui/FormControls';
 import { SafeImage } from '../../components/ui/SafeImage';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useAuth } from '../../contexts/AuthContext';
+import { useSiteExperience } from '../../contexts/SiteExperienceContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   PHONE_PLACEHOLDER_FA,
@@ -41,6 +46,7 @@ const CARD_ICON_OPTIONS = [
 
 export function AdminAboutContactSettingsPage() {
   const { hasPermission, user } = useAuth();
+  const { publicSiteUrl } = useSiteExperience();
   const isAdmin = hasPermission('content');
   const { showToast } = useToast();
 
@@ -287,7 +293,7 @@ export function AdminAboutContactSettingsPage() {
       {!loading && error && <ErrorState description={error} onRetry={loadConfig} />}
 
       {!loading && !error && config && (
-        <form onSubmit={handleSave} className="mx-auto max-w-5xl space-y-6">
+        <form onSubmit={handleSave} className="mx-auto max-w-5xl space-y-5">
           {!isAdmin && (
             <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
@@ -296,19 +302,20 @@ export function AdminAboutContactSettingsPage() {
           )}
 
           {/* Section 1: About Us Texts & Images */}
-          <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  ۱. محتوا، تصاویر و معرفی صفحه «درباره ما»
-                </h2>
-              </div>
+          <AdminSection
+            title="۱. محتوا، تصاویر و معرفی صفحه «درباره ما»"
+            description="تیتر، پاراگراف های تاریخچه و تصویر دفتر مرکزی در صفحه درباره ما."
+            icon={<Building2 className="h-4 w-4" />}
+            persistKey="about_hero_story"
+            variant="default"
+            bodyClassName="space-y-5"
+            headerActions={
               <Button type="submit" size="sm" isLoading={saving} disabled={!isAdmin}>
                 <Save className="h-4 w-4" />
                 ذخیره همه تغییرات
               </Button>
-            </div>
+            }
+          >
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
@@ -449,16 +456,17 @@ export function AdminAboutContactSettingsPage() {
                 </div>
               </div>
             </div>
-          </div>
+          </AdminSection>
 
           {/* Section 2: Management & Owner Portrait */}
-          <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex items-center gap-2">
-              <UserCheck className="h-5 w-5 text-[#C59B27]" />
-              <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                ۲. بخش مدیریت و موسس مجموعه
-              </h2>
-            </div>
+          <AdminSection
+            title="۲. بخش مدیریت و موسس مجموعه"
+            description="تصویر مدیر، پیام مدیریت و کارت های معرفی مزیت های مجموعه."
+            icon={<UserCheck className="h-4 w-4" />}
+            persistKey="about_management"
+            variant="gold"
+            bodyClassName="space-y-5"
+          >
 
             <div className="grid grid-cols-1 gap-5 rounded-xl border border-slate-200 bg-slate-50 p-4 lg:grid-cols-12 dark:border-slate-800 dark:bg-[#060F1D]">
               <div className="lg:col-span-4">
@@ -611,23 +619,66 @@ export function AdminAboutContactSettingsPage() {
                 ))}
               </div>
             </div>
-          </div>
+          </AdminSection>
 
           {/* Section 3: Contact Us Page Settings */}
-          <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0B172A]">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Phone className="h-5 w-5 text-[#C59B27]" />
-                <h2 className="text-base font-bold text-[#0B1F3A] dark:text-white">
-                  ۳. تنظیمات صفحه «تماس با ما» و موقعیت دفتر
-                </h2>
-              </div>
+          <AdminSection
+            title="۳. تنظیمات صفحه «تماس با ما» و موقعیت دفتر"
+            description="شماره های تماس، ساعات کاری، لینک شبکه ها و انتخاب موقعیت دقیق روی نقشه نشان."
+            icon={<Phone className="h-4 w-4" />}
+            persistKey="contact_office_map"
+            variant="jade"
+            bodyClassName="space-y-5"
+            headerActions={
               <Switch
                 checked={config.officeMapConfigured}
                 disabled={!isAdmin}
                 onChange={(officeMapConfigured) => setConfig({ ...config, officeMapConfigured })}
                 label="نمایش نقشه دفتر در تماس با ما"
               />
+            }
+          >
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs dark:border-slate-800 dark:bg-[#060F1D]">
+              <div className="flex items-center gap-2 min-w-0">
+                <Globe className="h-4 w-4 shrink-0 text-[#C59B27]" />
+                <div className="min-w-0">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    آدرس اصلی اینترنتی سایت (متصل به تنظیمات عمومی و سئو):
+                  </span>
+                  <span dir="ltr" className="mr-2 font-mono text-slate-600 dark:text-slate-300">
+                    {publicSiteUrl ||
+                      (typeof window !== 'undefined' ? window.location.origin : 'دامنه جاری سرور')}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const target =
+                      publicSiteUrl ||
+                      (typeof window !== 'undefined' ? window.location.origin : '');
+                    if (!target) return;
+                    try {
+                      await navigator.clipboard.writeText(target);
+                      showToast('نشانی سایت کپی شد', target, 'success');
+                    } catch {
+                      showToast('کپی دستی', 'نشانی را به صورت دستی کپی کنید.', 'info');
+                    }
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  کپی آدرس
+                </Button>
+                <Link to="/admin/settings">
+                  <Button type="button" size="sm" variant="ghost">
+                    ویرایش در تنظیمات عمومی
+                  </Button>
+                </Link>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -836,7 +887,7 @@ export function AdminAboutContactSettingsPage() {
                 />
               </div>
             </div>
-          </div>
+          </AdminSection>
 
           <div className="flex justify-end">
             <Button type="submit" isLoading={saving} disabled={!isAdmin}>
