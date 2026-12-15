@@ -47,7 +47,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateTimeFa, roleLabel } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
-import { kashanehApi } from '../../services/kashanehApi';
+import { getCachedAdminPanelBg, kashanehApi } from '../../services/kashanehApi';
 import type { AdminPanelPreferences, AdminPermissionKey, SystemLog } from '../../types/kashaneh';
 import { BrandEmblem, useSiteBrand } from '../layout/BrandEmblem';
 
@@ -260,6 +260,8 @@ export function AdminLayout({
   const [notifOpen, setNotifOpen] = useState(false);
   const [recentLogs, setRecentLogs] = useState<SystemLog[]>([]);
   const [panelPrefs, setPanelPrefs] = useState<AdminPanelPreferences>(DEFAULT_PREFERENCES);
+  const [panelPrefsLoaded, setPanelPrefsLoaded] = useState(false);
+  const [panelBgPreview, setPanelBgPreview] = useState<string | null>(null);
   const [updatingPin, setUpdatingPin] = useState<string | null>(null);
 
   const canViewLogs = hasPermission('settings');
@@ -282,22 +284,46 @@ export function AdminLayout({
     void kashanehApi
       .getPanelPreferences()
       .then((prefs) => {
-        if (active) setPanelPrefs(prefs);
+        if (active) {
+          setPanelPrefs(prefs);
+          setPanelPrefsLoaded(true);
+        }
       })
       .catch(() => {
-        if (active) setPanelPrefs(DEFAULT_PREFERENCES);
+        if (active) {
+          setPanelPrefs(DEFAULT_PREFERENCES);
+          setPanelPrefsLoaded(true);
+        }
       });
 
     const handlePrefsUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent<AdminPanelPreferences>).detail;
-      if (detail) setPanelPrefs(detail);
+      if (detail) {
+        setPanelPrefs(detail);
+        setPanelPrefsLoaded(true);
+        setPanelBgPreview(null);
+      }
+    };
+    const handleBgPreview = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ color: string | null }>).detail;
+      if (detail && 'color' in detail) {
+        setPanelBgPreview(detail.color);
+      }
     };
     window.addEventListener('kashaneh:panel-preferences-updated', handlePrefsUpdate);
+    window.addEventListener('kashaneh:panel-bg-preview', handleBgPreview);
     return () => {
       active = false;
       window.removeEventListener('kashaneh:panel-preferences-updated', handlePrefsUpdate);
+      window.removeEventListener('kashaneh:panel-bg-preview', handleBgPreview);
     };
   }, [canAccessAdmin, user?.id]);
+
+  const effectivePanelBg = useMemo(() => {
+    if (panelBgPreview !== null) return panelBgPreview;
+    if (panelPrefsLoaded) return panelPrefs.layoutConfig.panelBackgroundColor ?? '';
+    return getCachedAdminPanelBg(user?.id);
+  }, [panelBgPreview, panelPrefsLoaded, panelPrefs.layoutConfig.panelBackgroundColor, user?.id]);
 
   // Step 1: Strict RBAC filtering BEFORE applying any personal ordering, pinning, or grouping
   const permittedNavItems = useMemo(
@@ -937,7 +963,10 @@ export function AdminLayout({
 
         <AnnouncementHost pageKey="admin_all" slot="top_bar" />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        <main
+          className="flex-1 p-4 sm:p-6 lg:p-8 transition-colors duration-200"
+          style={effectivePanelBg ? { backgroundColor: effectivePanelBg } : undefined}
+        >
           <AnnouncementHost pageKey="admin_all" slot="inline" containerClassName="mb-5" />
           <AnnouncementHost pageKey="admin_all" slot="modal" />
           {hasCurrentRouteAccess ? (

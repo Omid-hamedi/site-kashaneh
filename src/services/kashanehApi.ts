@@ -2698,10 +2698,15 @@ export const kashanehApi = {
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint)
       : await sameOriginFetch<Record<string, unknown>>(endpoint);
-    return normalizePanelPreferences(raw);
+    const normalized = normalizePanelPreferences(raw);
+    syncCachedAdminPanelBg(normalized.adminId, normalized.layoutConfig.panelBackgroundColor ?? '');
+    return normalized;
   },
 
-  async updatePanelPreferences(patch: Partial<AdminPanelPreferences>): Promise<AdminPanelPreferences> {
+  async updatePanelPreferences(patch: {
+    pinnedDrawers?: string[];
+    layoutConfig?: Partial<AdminPanelPreferences['layoutConfig']>;
+  }): Promise<AdminPanelPreferences> {
     const endpoint = '/api/v1/admin/panel-preferences/';
     const body = {
       pinned_drawers: patch.pinnedDrawers,
@@ -2719,6 +2724,7 @@ export const kashanehApi = {
           body: JSON.stringify(body),
         });
     const normalized = normalizePanelPreferences(raw);
+    syncCachedAdminPanelBg(normalized.adminId, normalized.layoutConfig.panelBackgroundColor ?? '');
     window.dispatchEvent(new CustomEvent('kashaneh:panel-preferences-updated', { detail: normalized }));
     return normalized;
   },
@@ -2729,6 +2735,7 @@ export const kashanehApi = {
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST' })
       : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST' });
     const normalized = normalizePanelPreferences(raw);
+    syncCachedAdminPanelBg(normalized.adminId, '');
     window.dispatchEvent(new CustomEvent('kashaneh:panel-preferences-updated', { detail: normalized }));
     return normalized;
   },
@@ -6040,8 +6047,39 @@ function normalizeCustomRole(raw: Record<string, unknown>): CustomAdminRole {
   };
 }
 
+function syncCachedAdminPanelBg(adminId: string | undefined, color: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const key = adminId ? `kashaneh_admin_panel_bg_${adminId}` : 'kashaneh_admin_panel_bg_v1';
+    if (color) {
+      localStorage.setItem(key, color);
+      localStorage.setItem('kashaneh_admin_panel_bg_v1', color);
+    } else {
+      localStorage.removeItem(key);
+      localStorage.removeItem('kashaneh_admin_panel_bg_v1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getCachedAdminPanelBg(adminId?: string): string {
+  try {
+    if (typeof window === 'undefined') return '';
+    const raw =
+      (adminId ? localStorage.getItem(`kashaneh_admin_panel_bg_${adminId}`) : null) ||
+      localStorage.getItem('kashaneh_admin_panel_bg_v1') ||
+      '';
+    return /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim().toUpperCase() : '';
+  } catch {
+    return '';
+  }
+}
+
 function normalizePanelPreferences(raw: Record<string, unknown>): AdminPanelPreferences {
   const layoutRaw = (raw.layoutConfig ?? raw.layout_config ?? {}) as Record<string, unknown>;
+  const rawBg = String(layoutRaw.panelBackgroundColor ?? layoutRaw.panel_background_color ?? '').trim();
+  const normalizedBg = /^#[0-9a-fA-F]{6}$/.test(rawBg) ? rawBg.toUpperCase() : '';
   return {
     adminId: raw.adminId ? String(raw.adminId) : raw.admin_id ? String(raw.admin_id) : undefined,
     pinnedDrawers: Array.isArray(raw.pinnedDrawers ?? raw.pinned_drawers)
@@ -6060,6 +6098,7 @@ function normalizePanelPreferences(raw: Record<string, unknown>): AdminPanelPref
           }))
         : [],
       drawerGroups: ((layoutRaw.drawerGroups ?? layoutRaw.drawer_groups ?? {}) as Record<string, string>) || {},
+      panelBackgroundColor: normalizedBg,
     },
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : raw.updated_at ? String(raw.updated_at) : undefined,
   };

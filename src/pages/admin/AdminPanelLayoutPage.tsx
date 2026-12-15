@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ADMIN_NAV, AdminLayout, type AdminNavItem } from '../../components/admin/AdminLayout';
 import { AdminSection } from '../../components/admin/AdminSection';
+import { PanelBackgroundColorCard } from '../../components/admin/PanelBackgroundColorCard';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -58,6 +59,7 @@ export function AdminPanelLayoutPage() {
   const [hiddenSections, setHiddenSections] = useState<string[]>([]);
   const [groups, setGroups] = useState<PanelLayoutGroup[]>([]);
   const [drawerGroups, setDrawerGroups] = useState<Record<string, string>>({});
+  const [panelBackgroundColor, setPanelBackgroundColor] = useState<string>('');
   const [newGroupTitle, setNewGroupTitle] = useState('');
   const [draggedTo, setDraggedTo] = useState<string | null>(null);
 
@@ -73,6 +75,7 @@ export function AdminPanelLayoutPage() {
     );
     setGroups(prefs.layoutConfig.groups ?? []);
     setDrawerGroups(prefs.layoutConfig.drawerGroups ?? {});
+    setPanelBackgroundColor(prefs.layoutConfig.panelBackgroundColor ?? '');
   };
 
   const loadPrefs = async () => {
@@ -216,6 +219,7 @@ export function AdminPanelLayoutPage() {
           hiddenSections: hiddenSections.filter((s) => s !== '/admin/panel-layout'),
           groups: cleanGroups,
           drawerGroups: cleanDrawerGroups,
+          panelBackgroundColor,
         },
       });
       hydrateFromPrefs(updated);
@@ -284,7 +288,10 @@ export function AdminPanelLayoutPage() {
       {!loading && error && <ErrorState description={error} onRetry={loadPrefs} />}
 
       {!loading && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6">
+          <PanelBackgroundColorCard persistKey="panel_layout_background_color" />
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Custom Groups Manager */}
           <div className="space-y-4 lg:col-span-4">
             <AdminSection
@@ -516,6 +523,7 @@ export function AdminPanelLayoutPage() {
               </div>
             </AdminSection>
           </div>
+        </div>
         </div>
       )}
     </AdminLayout>

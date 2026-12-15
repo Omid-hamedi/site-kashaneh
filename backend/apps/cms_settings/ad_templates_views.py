@@ -165,9 +165,9 @@ class AdminAdTemplatePreviewView(APIView):
         if prop_obj is not None:
             sample_deal = str(data.get("sample_deal_type") or "").strip()
             if sample_deal:
-                from apps.bots.templates import _serialize_property_for_template
+                from .ad_templates_services import _property_model_to_ad_dict
 
-                raw_prop = _serialize_property_for_template(prop_obj)
+                raw_prop = _property_model_to_ad_dict(prop_obj)
                 raw_prop["deal_type"] = sample_deal
                 target = raw_prop
             else:

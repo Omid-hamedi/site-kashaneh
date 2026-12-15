@@ -300,38 +300,42 @@ if DJANGO_AVAILABLE:
             from django.conf import settings
 
             from apps.accounts.models import AdminUser
-            from apps.coding.models import PropertyCategory
             from apps.locations.models import City, Province
             from apps.media_files.models import PropertyMedia
-            from apps.properties.models import Property
+            from apps.properties.models import Property, PropertyCategory
 
             admin = AdminUser.objects.create(
                 username="zip_admin",
-                full_name="مدیر تست",
+                first_name="مدیر",
+                last_name="تست",
                 role=AdminUser.Role.SUPER_ADMIN,
                 is_active=True,
             )
             prov = Province.objects.create(name="آذربایجان شرقی", slug="east-azerbaijan")
             city = City.objects.create(province=prov, name="تبریز", slug="tabriz")
-            cat = PropertyCategory.objects.create(name="آپارتمان", slug="apartment", code_prefix="APT")
+            cat = PropertyCategory.objects.create(title_fa="آپارتمان", slug="apartment")
 
             prop_a = Property.objects.create(
                 code="APT-9001",
+                prefix="APT",
                 slug="apt-9001",
                 title="ملک اول",
                 category=cat,
                 deal_type="sale",
                 city=city,
+                public_location_label="تبریز - ولیعصر",
                 price=5000000000,
                 area=120,
             )
             prop_b = Property.objects.create(
                 code="APT-9002",
+                prefix="APT",
                 slug="apt-9002",
                 title="ملک دوم",
                 category=cat,
                 deal_type="sale",
                 city=city,
+                public_location_label="تبریز - آبرسان",
                 price=6000000000,
                 area=130,
             )

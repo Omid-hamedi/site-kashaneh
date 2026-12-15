@@ -62,6 +62,7 @@ export interface StoredAdminPanelPreference {
     hiddenSections: string[];
     groups: StoredPanelLayoutGroup[];
     drawerGroups: Record<string, string>;
+    panelBackgroundColor: string;
   };
   updatedAt: string;
 }
@@ -423,6 +424,29 @@ export function resolveExpressAdminRbac(
   };
 }
 
+export function normalizePanelBackgroundColor(
+  raw: unknown,
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: '' };
+  const val = String(raw).trim();
+  if (!val) return { ok: true, value: '' };
+  const match = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/.exec(val);
+  if (!match) {
+    return {
+      ok: false,
+      error: 'کد رنگ پس زمینه پنل نامعتبر است. لطفا کد HEX معتبر مثل #F3F5F7 وارد کنید.',
+    };
+  }
+  const body =
+    match[1].length === 3
+      ? match[1]
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : match[1];
+  return { ok: true, value: `#${body.toUpperCase()}` };
+}
+
 export function createDefaultPanelPreference(adminId: string, now: string): StoredAdminPanelPreference {
   return {
     adminId,
@@ -432,6 +456,7 @@ export function createDefaultPanelPreference(adminId: string, now: string): Stor
       hiddenSections: [],
       groups: [],
       drawerGroups: {},
+      panelBackgroundColor: '',
     },
     updatedAt: now,
   };
@@ -442,6 +467,7 @@ export function sanitizePanelPreferencePatch(
   body: Record<string, unknown>,
   now: string,
 ): StoredAdminPanelPreference {
+  const existingColorCheck = normalizePanelBackgroundColor(current.layoutConfig?.panelBackgroundColor);
   const next: StoredAdminPanelPreference = {
     adminId: current.adminId,
     pinnedDrawers: [...current.pinnedDrawers],
@@ -450,6 +476,7 @@ export function sanitizePanelPreferencePatch(
       hiddenSections: [...current.layoutConfig.hiddenSections],
       groups: current.layoutConfig.groups.map((g) => ({ ...g })),
       drawerGroups: { ...current.layoutConfig.drawerGroups },
+      panelBackgroundColor: existingColorCheck.ok ? existingColorCheck.value : '',
     },
     updatedAt: now,
   };
@@ -524,6 +551,16 @@ export function sanitizePanelPreferencePatch(
         }
       }
       next.layoutConfig.drawerGroups = cleanMap;
+    }
+    if ('panelBackgroundColor' in rawLayout || 'panel_background_color' in rawLayout) {
+      const rawColor =
+        'panelBackgroundColor' in rawLayout
+          ? rawLayout.panelBackgroundColor
+          : rawLayout.panel_background_color;
+      const checked = normalizePanelBackgroundColor(rawColor);
+      if (checked.ok) {
+        next.layoutConfig.panelBackgroundColor = checked.value;
+      }
     }
   }
 

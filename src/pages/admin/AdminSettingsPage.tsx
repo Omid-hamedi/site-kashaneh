@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { AdminSection } from '../../components/admin/AdminSection';
+import { PanelBackgroundColorCard } from '../../components/admin/PanelBackgroundColorCard';
 import { BrandEmblem } from '../../components/layout/BrandEmblem';
 import { getSafeHttpUrl } from '../../components/layout/SocialBrandIcons';
 import { SeoHead } from '../../components/seo/SeoHead';
@@ -394,6 +395,8 @@ export function AdminSettingsPage() {
               </span>
             </div>
           )}
+
+          <PanelBackgroundColorCard persistKey="settings_panel_background_color" />
 
           <form onSubmit={handleSave} className="space-y-5">
             {/* Brand Name & 512x512 Emblem Upload */}

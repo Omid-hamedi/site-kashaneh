@@ -89,7 +89,7 @@ DATABASES = {
 # Redis cache
 CACHES = {
     "default": {
-        "BACKEND": "django_redis.cache.DjangoRedisCache",
+        "BACKEND": "django_redis.cache.RedisCache",
         "LOCATION": env_str("REDIS_URL", "redis://redis:6379/0"),
         "OPTIONS": {
             "CLIENT_CLASS": "django_redis.client.DefaultClient",

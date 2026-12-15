@@ -496,6 +496,7 @@ export interface AdminPanelPreferences {
     hiddenSections: string[];
     groups: PanelLayoutGroup[];
     drawerGroups: Record<string, string>;
+    panelBackgroundColor?: string;
   };
   updatedAt?: string;
 }

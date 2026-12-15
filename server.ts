@@ -131,6 +131,7 @@ import {
   createDefaultPanelPreference,
   createDefaultSeoSettings,
   ensureDefaultAdminRoles,
+  normalizePanelBackgroundColor,
   normalizeRoleNameForCompare,
   resolveExpressAdminRbac,
   sanitizeActionPermissions,
@@ -2676,14 +2677,24 @@ async function startServer() {
   const updatePanelPreferencesHandler = (req: Request, res: Response) => {
     const auth = authorizeExpressAdmin(req, res);
     if (!auth) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawLayout = (body.layoutConfig ?? body.layout_config) as Record<string, unknown> | undefined;
+    if (rawLayout && typeof rawLayout === 'object') {
+      if ('panelBackgroundColor' in rawLayout || 'panel_background_color' in rawLayout) {
+        const rawColor =
+          'panelBackgroundColor' in rawLayout
+            ? rawLayout.panelBackgroundColor
+            : rawLayout.panel_background_color;
+        const checked = normalizePanelBackgroundColor(rawColor);
+        if (!checked.ok) {
+          return res.status(400).json({ detail: checked.error });
+        }
+      }
+    }
     const current =
       store.adminPanelPreferences[auth.account.id] ||
       createDefaultPanelPreference(auth.account.id, nowIso());
-    const updated = sanitizePanelPreferencePatch(
-      current,
-      (req.body || {}) as Record<string, unknown>,
-      nowIso(),
-    );
+    const updated = sanitizePanelPreferencePatch(current, body, nowIso());
     store.adminPanelPreferences[auth.account.id] = updated;
     saveStore();
     return res.json(updated);

@@ -303,11 +303,13 @@ class HasAdminPermission(BasePermission):
         enforce_http_crud: bool = True,
         **_legacy_contract,
     ):
+        resolved_enforce_http_crud = bool(enforce_http_crud)
+
         class _ScopedAdminPermission(cls):
             required_permissions = perm_keys
             required_crud_action = action
             required_admin_action = admin_action
-            enforce_http_crud = enforce_http_crud
+            enforce_http_crud = resolved_enforce_http_crud
 
         _ScopedAdminPermission.__name__ = f"HasAdminPermission_{'_'.join(perm_keys)}"
         return _ScopedAdminPermission

@@ -573,7 +573,15 @@ class AdminPanelPreferenceView(APIView):
         return Response(AdminPanelPreferenceSerializer(pref).data)
 
     def put(self, request):
-        serializer = AdminPanelPreferenceWriteSerializer(data=request.data, partial=True)
+        body = dict(request.data) if isinstance(request.data, dict) else {}
+        if "pinned_sections" not in body:
+            if "pinnedDrawers" in body and body["pinnedDrawers"] is not None:
+                body["pinned_sections"] = body["pinnedDrawers"]
+            elif "pinned_drawers" in body and body["pinned_drawers"] is not None:
+                body["pinned_sections"] = body["pinned_drawers"]
+        if "layout_config" not in body and "layoutConfig" in body and body["layoutConfig"] is not None:
+            body["layout_config"] = body["layoutConfig"]
+        serializer = AdminPanelPreferenceWriteSerializer(data=body, partial=True)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
         pref = update_panel_preferences(

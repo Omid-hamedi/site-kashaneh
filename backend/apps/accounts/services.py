@@ -1173,67 +1173,139 @@ def delete_admin_account(*, actor: AdminUser, target_id: str) -> None:
     )
 
 
+_HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
+
+
+def normalize_panel_background_color(raw: Any, *, strict: bool = False) -> str:
+    if raw is None:
+        return ""
+    val = str(raw).strip()
+    if not val:
+        return ""
+    match = _HEX_COLOR_RE.match(val)
+    if not match:
+        if strict:
+            raise ValidationError(
+                {"panelBackgroundColor": "کد رنگ پس زمینه پنل نامعتبر است. لطفا کد HEX معتبر مثل #F3F5F7 وارد کنید."}
+            )
+        return ""
+    hex_body = match.group(1)
+    if len(hex_body) == 3:
+        hex_body = "".join(ch * 2 for ch in hex_body)
+    return f"#{hex_body.upper()}"
+
+
 def _default_layout_config() -> dict[str, Any]:
     return {
         "order": [],
         "hiddenSections": [],
         "groups": [],
+        "drawerGroups": {},
+        "panelBackgroundColor": "",
     }
 
 
-def _sanitize_layout_config(raw: Any) -> dict[str, Any]:
+def _sanitize_layout_config(
+    raw: Any,
+    existing: dict[str, Any] | None = None,
+    *,
+    strict_color: bool = False,
+) -> dict[str, Any]:
+    base = existing if isinstance(existing, dict) else _default_layout_config()
     if not isinstance(raw, dict):
         return _default_layout_config()
     allowed = set(ADMIN_PERMISSION_KEYS)
-    order: list[str] = []
-    seen_order: set[str] = set()
-    for item in (raw.get("order") or []):
-        k = str(item).strip()
-        if k in allowed and k not in seen_order:
-            seen_order.add(k)
-            order.append(k)
+
+    if "order" in raw:
+        order: list[str] = []
+        seen_order: set[str] = set()
+        for item in (raw.get("order") or []):
+            k = str(item).strip()
+            if (k in allowed or k.startswith("/admin")) and k not in seen_order:
+                seen_order.add(k)
+                order.append(k)
+    else:
+        order = list(base.get("order") or [])
 
     # Guardrail: never allow hiding "panel_layout" so admin never locks out layout settings
-    hidden: list[str] = []
-    seen_hidden: set[str] = set()
-    for item in (raw.get("hiddenSections") or raw.get("hidden_sections") or []):
-        k = str(item).strip()
-        if k in allowed and k != "panel_layout" and k not in seen_hidden:
-            seen_hidden.add(k)
-            hidden.append(k)
+    if "hiddenSections" in raw or "hidden_sections" in raw:
+        hidden: list[str] = []
+        seen_hidden: set[str] = set()
+        for item in (raw.get("hiddenSections") or raw.get("hidden_sections") or []):
+            k = str(item).strip()
+            if (
+                (k in allowed or k.startswith("/admin"))
+                and k not in {"panel_layout", "/admin/panel-layout"}
+                and k not in seen_hidden
+            ):
+                seen_hidden.add(k)
+                hidden.append(k)
+    else:
+        hidden = list(base.get("hiddenSections") or [])
 
-    groups: list[dict[str, Any]] = []
-    seen_group_ids: set[str] = set()
-    for idx, g in enumerate(raw.get("groups") or []):
-        if not isinstance(g, dict):
-            continue
-        title = str(g.get("title") or "").strip()[:80]
-        if not title:
-            continue
-        gid = str(g.get("id") or f"grp-{idx + 1}").strip()[:40]
-        if gid in seen_group_ids:
-            continue
-        seen_group_ids.add(gid)
-        section_keys: list[str] = []
-        seen_sk: set[str] = set()
-        for sk in (g.get("sectionKeys") or g.get("section_keys") or []):
-            s = str(sk).strip()
-            if s in allowed and s not in seen_sk:
-                seen_sk.add(s)
-                section_keys.append(s)
-        groups.append(
-            {
-                "id": gid,
-                "title": title,
-                "sectionKeys": section_keys,
-                "collapsed": bool(g.get("collapsed", False)),
-            }
+    if "groups" in raw:
+        groups: list[dict[str, Any]] = []
+        seen_group_ids: set[str] = set()
+        for idx, g in enumerate(raw.get("groups") or []):
+            if not isinstance(g, dict):
+                continue
+            title = str(g.get("title") or "").strip()[:80]
+            if not title:
+                continue
+            gid = str(g.get("id") or f"grp-{idx + 1}").strip()[:40]
+            if gid in seen_group_ids:
+                continue
+            seen_group_ids.add(gid)
+            section_keys: list[str] = []
+            seen_sk: set[str] = set()
+            for sk in (g.get("sectionKeys") or g.get("section_keys") or []):
+                s = str(sk).strip()
+                if (s in allowed or s.startswith("/admin")) and s not in seen_sk:
+                    seen_sk.add(s)
+                    section_keys.append(s)
+            groups.append(
+                {
+                    "id": gid,
+                    "title": title,
+                    "sectionKeys": section_keys,
+                    "collapsed": bool(g.get("collapsed", False)),
+                }
+            )
+    else:
+        groups = list(base.get("groups") or [])
+
+    if "drawerGroups" in raw or "drawer_groups" in raw:
+        raw_dg = raw.get("drawerGroups") if "drawerGroups" in raw else raw.get("drawer_groups")
+        valid_group_ids = {str(g.get("id") or "") for g in groups if isinstance(g, dict)}
+        drawer_groups: dict[str, str] = {}
+        if isinstance(raw_dg, dict):
+            for k, v in raw_dg.items():
+                key_str = str(k).strip()
+                gid_str = str(v or "").strip()
+                if key_str and gid_str in valid_group_ids:
+                    drawer_groups[key_str] = gid_str
+    else:
+        drawer_groups = dict(base.get("drawerGroups") or {})
+
+    if "panelBackgroundColor" in raw or "panel_background_color" in raw:
+        raw_color = (
+            raw.get("panelBackgroundColor")
+            if "panelBackgroundColor" in raw
+            else raw.get("panel_background_color")
+        )
+        panel_bg_color = normalize_panel_background_color(raw_color, strict=strict_color)
+    else:
+        panel_bg_color = normalize_panel_background_color(
+            base.get("panelBackgroundColor") or base.get("panel_background_color"),
+            strict=False,
         )
 
     return {
         "order": order,
         "hiddenSections": hidden,
         "groups": groups,
+        "drawerGroups": drawer_groups,
+        "panelBackgroundColor": panel_bg_color,
     }
 
 
@@ -1261,12 +1333,16 @@ def update_panel_preferences(
         seen: set[str] = set()
         for item in pinned_sections:
             k = str(item).strip()
-            if k in allowed and k not in seen:
+            if (k in allowed or k.startswith("/admin")) and k not in seen:
                 seen.add(k)
                 cleaned_pins.append(k)
         pref.pinned_sections = cleaned_pins[:24]
     if layout_config is not None:
-        pref.layout_config = _sanitize_layout_config(layout_config)
+        pref.layout_config = _sanitize_layout_config(
+            layout_config,
+            existing=pref.layout_config,
+            strict_color=True,
+        )
     pref.save()
     return pref
 
