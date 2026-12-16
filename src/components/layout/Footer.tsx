@@ -138,7 +138,7 @@ export function Footer() {
                 {isVisibleAnyDevice('nav_chatbot') && isVisibleAnyDevice('feature_chatbot') && (
                   <li className={getResponsiveVisibilityClass('feature_chatbot')}>
                     <Link to="/chatbot" className="hover:text-white">
-                      چت بات هوشمند
+                      مشاور هوشمند کاشانه
                     </Link>
                   </li>
                 )}

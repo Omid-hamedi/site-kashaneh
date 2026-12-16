@@ -345,14 +345,55 @@ class AdminPropertyMediaZipDownloadView(APIView):
 
     def get(self, request, property_id):
         prop = get_object_or_404(Property, id=property_id, is_deleted=False)
-        items = list(
+        all_items = list(
             PropertyMedia.objects.filter(property_id=prop.id, is_deleted=False).order_by(
                 "-is_primary", "sort_order", "created_at"
             )
         )
-        if not items:
+        if not all_items:
             return Response(
                 {"detail": "هیچ فایل رسانه ای برای این ملک در آرشیو سرور ثبت نشده است."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        raw_media_ids = request.query_params.getlist("media_ids") or request.query_params.getlist("mediaIds")
+        requested_ids: list[str] = []
+        for entry in raw_media_ids:
+            for part in str(entry).split(","):
+                cleaned = part.strip()
+                if cleaned and cleaned not in requested_ids:
+                    requested_ids.append(cleaned)
+
+        if requested_ids:
+            by_id = {str(item.id): item for item in all_items}
+            missing_ids = [mid for mid in requested_ids if mid not in by_id]
+            if missing_ids:
+                return Response(
+                    {"detail": "شناسه رسانه انتخاب شده به این ملک تعلق ندارد."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            items = [by_id[mid] for mid in requested_ids]
+        else:
+            items = all_items
+
+        resolved_entries: list[tuple[PropertyMedia, Any]] = []
+        missing_files: list[str] = []
+        for item in items:
+            key = item.storage_key
+            file_path = resolve_private_media_path(key)
+            if (not file_path.exists() or not file_path.is_file()) and item.optimized_key:
+                file_path = resolve_private_media_path(item.optimized_key)
+            if not file_path.exists() or not file_path.is_file():
+                missing_files.append(item.title or str(item.id))
+                continue
+            resolved_entries.append((item, file_path))
+
+        if missing_files:
+            return Response(
+                {
+                    "detail": "برخی فایل های رسانه این ملک روی دیسک سرور یافت نشدند یا ناقص هستند.",
+                    "missing_files": missing_files,
+                },
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -360,14 +401,7 @@ class AdminPropertyMediaZipDownloadView(APIView):
         added_count = 0
         used_names: set[str] = set()
         with zipfile.ZipFile(buf, mode="w") as zf:
-            for idx, item in enumerate(items, start=1):
-                key = item.storage_key
-                file_path = resolve_private_media_path(key)
-                if not file_path.exists() and item.optimized_key:
-                    file_path = resolve_private_media_path(item.optimized_key)
-                if not file_path.exists() or not file_path.is_file():
-                    continue
-
+            for idx, (item, file_path) in enumerate(resolved_entries, start=1):
                 ext = file_path.suffix.lower() or (".mp4" if item.media_type == "video" else ".jpg")
                 base_raw = re.sub(r"[^a-zA-Z0-9._-]+", "-", (item.title or item.media_type or "media")).strip("-")
                 if not base_raw:
@@ -394,8 +428,11 @@ class AdminPropertyMediaZipDownloadView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        payload = buf.getvalue()
         safe_code = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(prop.code or prop.id)).strip("-") or "property"
-        response = HttpResponse(buf.getvalue(), content_type="application/zip")
+        response = HttpResponse(payload, content_type="application/zip")
         response["Content-Disposition"] = f'attachment; filename="property-{safe_code}-media.zip"'
+        response["Content-Length"] = str(len(payload))
+        response["X-Media-Count"] = str(added_count)
         response["X-Content-Type-Options"] = "nosniff"
         return response

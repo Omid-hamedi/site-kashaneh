@@ -138,7 +138,7 @@ export function ChatbotPage() {
         setMessages([]);
       }
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'خطا در بارگذاری اطلاعات چت بات');
+      setApiError(err instanceof Error ? err.message : 'خطا در بارگذاری اطلاعات مشاور هوشمند کاشانه');
     } finally {
       setLoadingInit(false);
     }
@@ -243,7 +243,7 @@ export function ChatbotPage() {
       if (!overrideText) setInputText(clean);
       setLastFailedMessage(clean);
       const msg =
-        err instanceof Error ? err.message : 'خطا در دریافت پاسخ از سرویس چت بات هوشمند.';
+        err instanceof Error ? err.message : 'خطا در دریافت پاسخ از سرویس مشاور هوشمند کاشانه.';
       setApiError(msg);
     } finally {
       setSending(false);
@@ -397,8 +397,8 @@ export function ChatbotPage() {
   return (
     <PublicLayout hideFooter lockViewport>
       <SeoHead
-        title="چت بات هوشمند | املاک کاشانه"
-        description="دستیار هوشمند املاک کاشانه ویژه کاربران عضو جهت پرسش و پاسخ واقعی درباره املاک، خرید، فروش، رهن و اجاره."
+        title="مشاور هوشمند کاشانه | املاک کاشانه"
+        description="مشاور هوشمند کاشانه ویژه کاربران عضو جهت پرسش و پاسخ واقعی درباره املاک، خرید، فروش، رهن و اجاره."
       />
 
       <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6 sm:py-4 lg:px-8">
@@ -409,7 +409,7 @@ export function ChatbotPage() {
             </div>
             <div>
               <h1 className="text-xl font-extrabold text-[#0B1F3A] sm:text-2xl dark:text-white">
-                دستیار هوشمند املاک کاشانه
+                مشاور هوشمند کاشانه
               </h1>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 پاسخگویی واقعی بر اساس آگهی های فعال کاشانه و راهنمای تخصصی معاملات ملکی
@@ -456,10 +456,10 @@ export function ChatbotPage() {
                 <Lock className="h-8 w-8" />
               </div>
               <h2 className="mt-5 text-xl font-bold text-[#0B1F3A] dark:text-white">
-                چت بات ویژه کاربران واردشده به سایت است
+                مشاور هوشمند کاشانه ویژه کاربران واردشده به سایت است
               </h2>
               <p className="mt-3 text-sm leading-7 text-slate-600 dark:text-slate-300">
-                برای حفظ تاریخچه گفتگوهای شما و استفاده از دستیار هوشمند کاشانه، وارد حساب کاربری خود
+                برای حفظ تاریخچه گفتگوهای شما و استفاده از مشاور هوشمند کاشانه، وارد حساب کاربری خود
                 شوید یا ثبت نام نمایید.
               </p>
               <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
@@ -518,7 +518,7 @@ export function ChatbotPage() {
                 {!loadingInit && config && !config.available && (
                   <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                     {!config.enabled
-                      ? 'چت بات هوشمند در حال حاضر از سوی مدیریت غیرفعال شده است.'
+                      ? 'مشاور هوشمند کاشانه در حال حاضر از سوی مدیریت غیرفعال شده است.'
                       : 'کلید اتصال سرویس هوش مصنوعی هنوز در سرور یا پنل مدیریت ثبت نشده است.'}
                   </div>
                 )}
@@ -802,7 +802,7 @@ export function ChatbotPage() {
                         <Bot className="h-4 w-4 animate-pulse" />
                       </div>
                       <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-400">
-                        در حال پردازش و دریافت پاسخ از دستیار کاشانه...
+                        در حال پردازش و دریافت پاسخ از مشاور هوشمند کاشانه...
                       </div>
                     </div>
                   )}

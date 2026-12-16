@@ -871,15 +871,21 @@ export function AdminAdTemplatesPage() {
       showToast('ملک مبنا انتخاب نشده است', 'ابتدا یک ملک مبنا را برای دانلود رسانه ها انتخاب کنید.', 'error');
       return;
     }
+    if (previewMediaIds !== null && previewMediaIds.length === 0) {
+      showToast('رسانه ای انتخاب نشده است', 'حداقل یک تصویر یا ویدئو را برای دانلود انتخاب کنید.', 'error');
+      return;
+    }
     setDownloadingZip(true);
     try {
-      await kashanehApi.downloadPropertyMediaZip(
+      const res = await kashanehApi.downloadPropertyMediaZip(
         targetId,
-        selectedPreviewProperty?.code || previewResult?.propertyCode || targetId
+        selectedPreviewProperty?.code || previewResult?.propertyCode || targetId,
+        previewMediaIds ?? undefined,
       );
+      const countText = res.fileCount ? ` (${toPersianDigits(res.fileCount)} فایل)` : '';
       showToast(
         'فایل ZIP آماده دانلود شد',
-        `رسانه های ملک ${selectedPreviewProperty?.code || previewResult?.propertyCode || ''} با موفقیت دریافت شد.`,
+        `رسانه های ملک ${selectedPreviewProperty?.code || previewResult?.propertyCode || ''}${countText} با موفقیت دریافت شد.`,
         'success'
       );
     } catch (err) {
@@ -1279,7 +1285,7 @@ export function AdminAdTemplatesPage() {
                           onClick={() => void handleDownloadMediaZip()}
                         >
                           <Download className="h-3.5 w-3.5 text-[#C59B27]" />
-                          دانلود همه رسانه ها (ZIP)
+                          {previewMediaIds !== null ? 'دانلود رسانه های انتخاب شده (ZIP)' : 'دانلود همه رسانه ها (ZIP)'}
                         </Button>
                       )}
                       {previewMediaIds !== null && (

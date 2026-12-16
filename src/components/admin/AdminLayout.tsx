@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -216,6 +216,76 @@ const DEFAULT_PREFERENCES: AdminPanelPreferences = {
   },
 };
 
+const ADMIN_SIDEBAR_STORAGE_KEY = 'kashaneh_admin_sidebar_state_v1';
+
+interface AdminSidebarPersistedState {
+  scrollTop: number;
+  collapsed: boolean;
+  hiddenDrawerOpen: boolean;
+  toolsDrawerOpen?: boolean;
+  openToolCategories: Record<string, boolean>;
+  collapsedGroups: Record<string, boolean>;
+}
+
+const DEFAULT_SIDEBAR_STATE: AdminSidebarPersistedState = {
+  scrollTop: 0,
+  collapsed: false,
+  hiddenDrawerOpen: false,
+  openToolCategories: {
+    content_seo: true,
+    system_security: true,
+    personalization: false,
+  },
+  collapsedGroups: {},
+};
+
+let adminSidebarMemoryState: AdminSidebarPersistedState | null = null;
+
+function readSavedAdminSidebarState(): AdminSidebarPersistedState {
+  if (adminSidebarMemoryState) return adminSidebarMemoryState;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_SIDEBAR_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AdminSidebarPersistedState>;
+      const hydrated: AdminSidebarPersistedState = {
+        scrollTop: typeof parsed.scrollTop === 'number' && parsed.scrollTop >= 0 ? parsed.scrollTop : 0,
+        collapsed: Boolean(parsed.collapsed),
+        hiddenDrawerOpen: Boolean(parsed.hiddenDrawerOpen),
+        toolsDrawerOpen:
+          typeof parsed.toolsDrawerOpen === 'boolean' ? parsed.toolsDrawerOpen : undefined,
+        openToolCategories: {
+          ...DEFAULT_SIDEBAR_STATE.openToolCategories,
+          ...(parsed.openToolCategories ?? {}),
+        },
+        collapsedGroups: { ...(parsed.collapsedGroups ?? {}) },
+      };
+      adminSidebarMemoryState = hydrated;
+      return hydrated;
+    }
+  } catch {
+    // ignore storage read failures
+  }
+  adminSidebarMemoryState = {
+    ...DEFAULT_SIDEBAR_STATE,
+    openToolCategories: { ...DEFAULT_SIDEBAR_STATE.openToolCategories },
+    collapsedGroups: {},
+  };
+  return adminSidebarMemoryState;
+}
+
+function writeSavedAdminSidebarState(next: Partial<AdminSidebarPersistedState>) {
+  const merged: AdminSidebarPersistedState = {
+    ...readSavedAdminSidebarState(),
+    ...next,
+  };
+  adminSidebarMemoryState = merged;
+  try {
+    window.sessionStorage.setItem(ADMIN_SIDEBAR_STORAGE_KEY, JSON.stringify(merged));
+  } catch {
+    // ignore storage write failures
+  }
+}
+
 export function AdminLayout({
   title,
   breadcrumb,
@@ -243,26 +313,68 @@ export function AdminLayout({
   const location = useLocation();
   const navigate = useNavigate();
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(false);
-  const [toolsDrawerOpen, setToolsDrawerOpen] = useState(() =>
-    ['/admin/seo', '/admin/media', '/admin/logs', '/admin/security', '/admin/data-purge'].some((p) =>
-      location.pathname.startsWith(p)
-    )
+  const initialSidebarState = useMemo(() => readSavedAdminSidebarState(), []);
+  const isToolRoute = ['/admin/seo', '/admin/media', '/admin/logs', '/admin/security', '/admin/data-purge'].some(
+    (p) => location.pathname.startsWith(p)
   );
-  const [openToolCategories, setOpenToolCategories] = useState<Record<string, boolean>>({
-    content_seo: true,
-    system_security: true,
-    personalization: false,
-  });
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(initialSidebarState.collapsed);
+  const [hiddenDrawerOpen, setHiddenDrawerOpen] = useState(initialSidebarState.hiddenDrawerOpen);
+  const [toolsDrawerOpen, setToolsDrawerOpen] = useState<boolean>(
+    () => initialSidebarState.toolsDrawerOpen ?? isToolRoute
+  );
+  const [openToolCategories, setOpenToolCategories] = useState<Record<string, boolean>>(
+    () => initialSidebarState.openToolCategories
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
+    () => initialSidebarState.collapsedGroups
+  );
+  const desktopSidebarRef = useRef<HTMLDivElement | null>(null);
+  const mobileSidebarRef = useRef<HTMLElement | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [recentLogs, setRecentLogs] = useState<SystemLog[]>([]);
   const [panelPrefs, setPanelPrefs] = useState<AdminPanelPreferences>(DEFAULT_PREFERENCES);
   const [panelPrefsLoaded, setPanelPrefsLoaded] = useState(false);
   const [panelBgPreview, setPanelBgPreview] = useState<string | null>(null);
   const [updatingPin, setUpdatingPin] = useState<string | null>(null);
+
+  useEffect(() => {
+    writeSavedAdminSidebarState({
+      collapsed,
+      hiddenDrawerOpen,
+      toolsDrawerOpen,
+      openToolCategories,
+      collapsedGroups,
+    });
+  }, [collapsed, hiddenDrawerOpen, toolsDrawerOpen, openToolCategories, collapsedGroups]);
+
+  const handleSidebarScroll = useCallback((scrollTop: number) => {
+    writeSavedAdminSidebarState({ scrollTop });
+  }, []);
+
+  useLayoutEffect(() => {
+    const savedScrollTop = readSavedAdminSidebarState().scrollTop;
+    if (desktopSidebarRef.current && Math.abs(desktopSidebarRef.current.scrollTop - savedScrollTop) > 1) {
+      desktopSidebarRef.current.scrollTop = savedScrollTop;
+    }
+    if (
+      sidebarOpen &&
+      mobileSidebarRef.current &&
+      Math.abs(mobileSidebarRef.current.scrollTop - savedScrollTop) > 1
+    ) {
+      mobileSidebarRef.current.scrollTop = savedScrollTop;
+    }
+  }, [
+    location.pathname,
+    panelPrefsLoaded,
+    collapsed,
+    hiddenDrawerOpen,
+    toolsDrawerOpen,
+    openToolCategories,
+    collapsedGroups,
+    sidebarOpen,
+  ]);
 
   const canViewLogs = hasPermission('settings');
 
@@ -858,7 +970,11 @@ export function AdminLayout({
           collapsed ? 'w-[74px]' : 'w-68'
         )}
       >
-        <div className="sticky top-0 h-dvh overflow-y-auto bg-[#0B1F3A]">
+        <div
+          ref={desktopSidebarRef}
+          onScroll={(e) => handleSidebarScroll(e.currentTarget.scrollTop)}
+          className="sticky top-0 h-dvh overflow-y-auto bg-[#0B1F3A]"
+        >
           {renderSidebarContent(collapsed)}
         </div>
       </aside>
@@ -867,7 +983,11 @@ export function AdminLayout({
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="fixed inset-0 bg-slate-950/60" onClick={() => setSidebarOpen(false)} />
-          <aside className="relative z-10 h-dvh w-72 max-w-full overflow-y-auto bg-[#0B1F3A] text-white">
+          <aside
+            ref={mobileSidebarRef}
+            onScroll={(e) => handleSidebarScroll(e.currentTarget.scrollTop)}
+            className="relative z-10 h-dvh w-72 max-w-full overflow-y-auto bg-[#0B1F3A] text-white"
+          >
             {renderSidebarContent(false)}
           </aside>
         </div>

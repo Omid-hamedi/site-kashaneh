@@ -39,6 +39,27 @@ def _confidential_map_for_property(prop: Property) -> dict | None:
     }
 
 
+def _public_values_for_property(prop: Property | None) -> list[str]:
+    from .ad_templates_services import get_dynamic_contact_context
+
+    ctx = get_dynamic_contact_context()
+    values = [
+        str(ctx.get("office_address") or ""),
+        str(ctx.get("main_phone") or ""),
+        str(ctx.get("support_phone") or ""),
+    ]
+    if prop is not None:
+        values.extend(
+            [
+                str(prop.city.name if getattr(prop, "city", None) else ""),
+                str(prop.district.name if getattr(prop, "district", None) else ""),
+                str(getattr(prop, "public_location_label", "") or ""),
+                str(getattr(prop, "title", "") or ""),
+            ]
+        )
+    return [v for v in values if v]
+
+
 class AdminAdTemplateListCreateView(APIView):
     authentication_classes = [AdminJWTAuthentication]
     permission_classes = [HasAdminPermission.for_keys("ad_templates", "bots")]
@@ -246,8 +267,13 @@ class ChatbotAdDraftDetailView(APIView):
             prop = Property.objects.filter(id=draft.property_id).first()
             if prop:
                 conf = _confidential_map_for_property(prop)
+        pub_vals = _public_values_for_property(prop)
         try:
-            assert_no_confidential_leak(rendered_text=edited_text, confidential_values=conf)
+            assert_no_confidential_leak(
+                rendered_text=edited_text,
+                confidential_values=conf,
+                public_values=pub_vals,
+            )
         except ConfidentialLeakDetectedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -309,8 +335,13 @@ class ChatbotAdDraftPublishView(APIView):
 
         prop = Property.objects.filter(id=draft.property_id).first() if draft.property_id else None
         conf = _confidential_map_for_property(prop) if prop else None
+        pub_vals = _public_values_for_property(prop)
         try:
-            assert_no_confidential_leak(rendered_text=caption, confidential_values=conf)
+            assert_no_confidential_leak(
+                rendered_text=caption,
+                confidential_values=conf,
+                public_values=pub_vals,
+            )
         except ConfidentialLeakDetectedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -374,12 +405,17 @@ class AdminAdTemplatePolishWithAiView(APIView):
 
         prop = None
         if property_id:
-            prop = Property.objects.filter(id=property_id).first()
+            prop = Property.objects.filter(id=property_id).select_related("city", "district").first()
         elif property_code:
-            prop = Property.objects.filter(code=property_code).first()
+            prop = Property.objects.filter(code=property_code).select_related("city", "district").first()
         conf = _confidential_map_for_property(prop) if prop else None
+        pub_vals = _public_values_for_property(prop)
         try:
-            assert_no_confidential_leak(rendered_text=raw_text, confidential_values=conf)
+            assert_no_confidential_leak(
+                rendered_text=raw_text,
+                confidential_values=conf,
+                public_values=pub_vals,
+            )
         except ConfidentialLeakDetectedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -392,6 +428,7 @@ class AdminAdTemplatePolishWithAiView(APIView):
             assert_no_confidential_leak(
                 rendered_text=str(result.get("polished_text") or ""),
                 confidential_values=conf,
+                public_values=pub_vals,
             )
         except ConfidentialLeakDetectedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

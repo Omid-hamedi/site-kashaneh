@@ -682,6 +682,40 @@ def _structured_polish_ad_fallback(raw_text: str, cfg: ChatbotSettings) -> str:
     return sep.join(out)
 
 
+def _looks_like_ai_privacy_refusal(reply_text: str, raw_input: str) -> bool:
+    clean = (reply_text or "").strip().lower()
+    if not clean:
+        return True
+    refusal_phrases = (
+        "اطلاعات خصوصی",
+        "حریم خصوصی",
+        "اطلاعات شخصی",
+        "اطلاعات محرمانه",
+        "به دلیل حفظ",
+        "نمی توانم",
+        "قادر به",
+        "معذورم",
+        "امکان تولید",
+        "امکان بازنویسی",
+        "i'm sorry",
+        "im sorry",
+        "i cannot",
+        "i can't",
+        "cannot fulfill",
+        "privacy",
+        "personal information",
+        "sensitive information",
+        "confidential",
+    )
+    if any(p in clean for p in refusal_phrases):
+        orig_nums = _extract_numeric_tokens_fa_en(raw_input)
+        reply_nums = _extract_numeric_tokens_fa_en(reply_text)
+        # If key listing numbers are missing or reply is much shorter, it's a refusal rather than a formatted ad
+        if (orig_nums and any(n not in reply_nums for n in orig_nums)) or len(clean) < max(40, int(len(raw_input) * 0.55)):
+            return True
+    return False
+
+
 def polish_ad_text_with_chatbot(
     *,
     raw_text: str,
@@ -718,9 +752,11 @@ def polish_ad_text_with_chatbot(
         f"- فاصله گذاری پاراگراف: {para_map.get(cfg.ad_prompt_paragraph_style, para_map['balanced'])}\n"
         f"- لحن نگارش: {tone_map.get(cfg.ad_prompt_tone_style, tone_map['formal'])}\n"
         f"- ساختار پیشنهادی بخش ها: {' -> '.join(str(s) for s in structure)}\n\n"
+        "زمینه مجاز داده ها:\n"
+        "تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک (آپارتمان، حیاط، باغ و ویلا، زمین، مغازه، سوله)، طبقه، متراژ، کد ملک، محله، قیمت و اطلاعات تماس دفتر املاک، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n\n"
         "قوانین حیاتی و غیرقابل نقض:\n"
         "1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n"
-        "2. هیچ اطلاعات محرمانه یا نام مالک اضافه نکن.\n"
+        "2. هیچ اطلاعات محرمانه اضافی خارج از متن خام (مانند نام یا تلفن شخصی مالک) اضافه نکن.\n"
         "3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان."
     )
 
@@ -747,6 +783,14 @@ def polish_ad_text_with_chatbot(
             timeout_seconds=timeout_s,
         )
         polished = reply.replace("\u200c", " ").strip()
+        if _looks_like_ai_privacy_refusal(polished, clean_input):
+            fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
+            return {
+                "polished_text": fallback_text,
+                "used_ai_model": False,
+                "mode": "structured_fallback",
+                "notice": "برای جلوگیری از محدودیت های اشتباه مدل، متن آگهی بدون تغییر اعداد و به صورت ساختارمند بهینه سازی شد.",
+            }
         orig_nums = _extract_numeric_tokens_fa_en(clean_input)
         new_nums = _extract_numeric_tokens_fa_en(polished)
         missing_nums = [n for n in orig_nums if n not in new_nums]

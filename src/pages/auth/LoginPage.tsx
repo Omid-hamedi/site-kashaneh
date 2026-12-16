@@ -270,11 +270,6 @@ export function LoginPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-400">
-            حساب آزمایشی کاربر نمونه: <span dir="ltr" className="font-mono font-bold">09140000099</span> · رمز:{' '}
-            <span dir="ltr" className="font-mono font-bold">User@1404</span>
-          </div>
-
           <Button type="submit" size="lg" className="w-full" isLoading={loading}>
             ورود به حساب
           </Button>
@@ -348,7 +343,7 @@ export function LoginPage() {
         </form>
       )}
 
-      <div className="mt-6 space-y-3 border-t border-slate-100 pt-5 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
+      <div className="mt-6 border-t border-slate-100 pt-5 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
         <div>
           حساب کاربری ندارید؟{' '}
           <Link
@@ -360,14 +355,6 @@ export function LoginPage() {
             className="font-semibold text-[#0B1F3A] hover:underline dark:text-[#D4AF37]"
           >
             ثبت نام در کاشانه
-          </Link>
-        </div>
-        <div className="pt-1">
-          <Link
-            to="/admin/login"
-            className="text-xs font-semibold text-[#C59B27] hover:underline dark:text-[#D4AF37]"
-          >
-            مدیریت
           </Link>
         </div>
       </div>

@@ -1003,7 +1003,7 @@ export function AdminPropertyFormPage() {
         next.yearBuilt = 'سال ساخت معتبر وارد کنید.';
       }
     }
-    if (waterChannelsCount.trim()) {
+    if (categoryIsVillaGarden(category) && waterChannelsCount.trim()) {
       const wcNum = Number(waterChannelsCount);
       if (!Number.isFinite(wcNum) || wcNum < 0 || !Number.isInteger(wcNum)) {
         next.waterChannelsCount = 'تعداد راه آب باید یک عدد صحیح غیرمنفی باشد.';
@@ -1172,7 +1172,9 @@ export function AdminPropertyFormPage() {
           fruitGarden: categoryIsVillaGarden(category) && !hasVilla ? fruitGarden : undefined,
           plantableLand: categoryIsVillaGarden(category) && !hasVilla ? plantableLand : undefined,
           waterChannelsCount:
-            waterChannelsCount.trim() !== '' && Number.isFinite(Number(waterChannelsCount))
+            categoryIsVillaGarden(category) &&
+            waterChannelsCount.trim() !== '' &&
+            Number.isFinite(Number(waterChannelsCount))
               ? Math.max(0, Math.floor(Number(waterChannelsCount)))
               : undefined,
           utilities: utilitiesText
@@ -1210,9 +1212,9 @@ export function AdminPropertyFormPage() {
             email: user?.email ?? 'office@kashaneh.example',
           },
           confidential: {
-            ownerName: ownerName.trim() || 'ثبت نشده',
-            ownerPhone: ownerPhone.trim() || 'ثبت نشده',
-            exactAddress: exactAddress.trim() || 'ثبت نشده',
+            ownerName: ownerName.trim(),
+            ownerPhone: ownerPhone.trim(),
+            exactAddress: exactAddress.trim(),
             internalNotes: internalNotes.trim(),
             negotiationHistory: [],
           },
@@ -2027,23 +2029,30 @@ export function AdminPropertyFormPage() {
               </>
             )}
 
-            {/* فیلدهای عمومی قابل استفاده برای تمام انواع ملک */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div data-field="waterChannelsCount">
-                <Input
-                  label="تعداد راه آب"
-                  type="number"
-                  min={0}
-                  dir="ltr"
-                  placeholder="مثال: 1"
-                  value={waterChannelsCount}
-                  onChange={(e) => {
-                    setWaterChannelsCount(e.target.value);
-                    clearFieldError('waterChannelsCount');
-                  }}
-                  error={errors.waterChannelsCount}
-                />
+            {/* فیلد اختصاصی باغ و ویلا: آب راه تازه (تعداد راه آب) */}
+            {categoryIsVillaGarden(category) && (
+              <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#C59B27]/30 bg-white/80 p-4 sm:grid-cols-2 dark:border-[#C59B27]/25 dark:bg-[#0B172A]/80">
+                <div data-field="waterChannelsCount">
+                  <Input
+                    label="تعداد راه آب"
+                    type="number"
+                    min={0}
+                    dir="ltr"
+                    placeholder="آب راه تازه (مثال: 1)"
+                    hint="فقط مختص دسته باغ و ویلا"
+                    value={waterChannelsCount}
+                    onChange={(e) => {
+                      setWaterChannelsCount(e.target.value);
+                      clearFieldError('waterChannelsCount');
+                    }}
+                    error={errors.waterChannelsCount}
+                  />
+                </div>
               </div>
+            )}
+
+            {/* فیلدهای عمومی قابل استفاده برای تمام انواع ملک */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
                 label="انشعابات (با ویرگول جدا کنید)"
                 value={utilitiesText}

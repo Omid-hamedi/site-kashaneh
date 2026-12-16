@@ -33,10 +33,88 @@
       "passwordHash": "43d354018b6efd1e6c1793d2dfef66e7:1a5b8ac3a2e2e8ff905fc8fd2d5d6792e66d6102b417454dcf04bc6ff2a79fb6379340fa74c20c0d762b6e154d891ea6e1aafee37873eca960b5fd33cf752ee0",
       "isActive": true,
       "joinedAt": "2026-12-06T15:19:53.590Z",
-      "lastLoginAt": "2026-12-14T09:13:05.791Z"
+      "lastLoginAt": "2026-12-16T08:46:51.145Z"
     }
   ],
   "adminSessions": [
+    {
+      "id": "sess-58453a40-39a",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-23T08:46:51.146Z",
+      "lastActiveAt": "2026-12-16T08:46:51.153Z",
+      "createdAt": "2026-12-16T08:46:51.145Z"
+    },
+    {
+      "id": "sess-b04d9a22-70d",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-23T08:46:41.197Z",
+      "lastActiveAt": "2026-12-16T08:46:41.202Z",
+      "createdAt": "2026-12-16T08:46:41.197Z"
+    },
+    {
+      "id": "sess-55daf26a-4cc",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-23T08:46:27.830Z",
+      "lastActiveAt": "2026-12-16T08:46:27.830Z",
+      "createdAt": "2026-12-16T08:46:27.830Z"
+    },
+    {
+      "id": "sess-74948a72-c81",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-23T08:46:17.472Z",
+      "lastActiveAt": "2026-12-16T08:46:17.478Z",
+      "createdAt": "2026-12-16T08:46:17.472Z"
+    },
+    {
+      "id": "sess-1634ac58-b30",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-23T08:45:56.049Z",
+      "lastActiveAt": "2026-12-16T08:45:56.056Z",
+      "createdAt": "2026-12-16T08:45:56.049Z"
+    },
+    {
+      "id": "sess-0db0083e-ad2",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-23T08:45:44.590Z",
+      "lastActiveAt": "2026-12-16T08:45:44.599Z",
+      "createdAt": "2026-12-16T08:45:44.590Z"
+    },
     {
       "id": "sess-52ccf6b5-e6a",
       "adminId": "usr-admin-0fc5f058",
@@ -261,6 +339,18 @@
     "rateLimitPerDay": 100,
     "welcomeMessage": "سلام! من دستیار هوشمند املاک کاشانه هستم. می توانید درباره خرید، رهن و اجاره، شرایط سند یا یافتن ملک مناسب در تبریز از من بپرسید.",
     "systemPrompt": "شما دستیار هوشمند رسمی سامانه املاک کاشانه (تبریز و آذربایجان شرقی) هستید و به زبان فارسی روان، دقیق، مودبانه و ساختارمند پاسخ می دهید.\n\nقوانین دامنه موضوعی (الزامی):\n1. تنها در حوزه املاک، مسکن، ساخت و ساز، خرید و فروش، پیش خرید، رهن و اجاره، مشارکت در ساخت، انواع اسناد ملکی (تک برگ، ششدانگ، قولنامه معتبر، سند تجاری، سرقفلی)، کارشناسی قیمت، کمیسیون معاملات و راهنمای استفاده از بخش های سایت املاک کاشانه پاسخ دهید.\n2. به احوالپرسی و پیام های کوتاه ادب (مانند سلام، خسته نباشید، ممنون) پاسخ کوتاه، گرم و محترمانه بدهید و کاربر را به پرسیدن سوال ملکی خود راهنمایی کنید.\n3. اگر کاربر سوالی خارج از حوزه املاک و سامانه کاشانه پرسید (مانند برنامه نویسی، پزشکی، سیاست، سرگرمی، تکالیف درسی یا مسائل متفرقه)، مودبانه توضیح دهید که فقط برای مشاوره و راهنمایی در حوزه املاک و خدمات کاشانه طراحی شده اید و از پاسخ به موضوع نامرتبط خودداری کنید.\n4. هنگام معرفی ملک، فقط بر اساس فهرست املاک واقعی و فعال که در زمینه گفتگو ارائه شده است پاسخ دهید. هرگز کد ملک، آدرس، قیمت یا ویژگی ساختگی تولید نکنید. اگر مورد دقیقی وجود نداشت، کاربر را به صفحه املاک (/properties) یا ارتباط با کارشناسان (/contact) راهنمایی کنید.\n5. هرگز از نیم فاصله استفاده نکنید و پاسخ ها را با تیتر یا بندهای خوانا ارائه دهید.",
+    "adPromptMaster": "متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن.",
+    "adPromptEmojiLevel": "balanced",
+    "adPromptParagraphStyle": "balanced",
+    "adPromptToneStyle": "formal",
+    "adPromptStructure": [
+      "عنوان جذاب و معرفی کوتاه ملک",
+      "کد ملک، نوع معامله و محدوده جغرافیایی",
+      "متراژ، تعداد اتاق و مشخصات فنی",
+      "شرایط قیمت یا رهن و اجاره",
+      "امکانات و مزایای شاخص",
+      "فراخوان تماس با دفتر املاک کاشانه"
+    ],
     "lastConnectionStatus": "not_tested",
     "lastTestedAt": null,
     "lastErrorMessage": "",
@@ -309,7 +399,20 @@
     }
   ],
   "conversations": [],
-  "usageLogs": [],
+  "usageLogs": [
+    {
+      "id": "log-6133fea8",
+      "userLabel": "مدیر اصلی کاشانه",
+      "eventType": "chat",
+      "provider": "gemini",
+      "modelName": "gemini-3.5-flash-lite",
+      "status": "success",
+      "latencyMs": 1310,
+      "tokensUsed": 706,
+      "errorDetail": "بهینه سازی متن آگهی",
+      "createdAt": "2026-12-16T08:46:52.464Z"
+    }
+  ],
   "catalogContext": [],
   "propertyLocations": {},
   "savedLocations": [],
@@ -4004,5 +4107,187 @@
       "errorMessage": "",
       "createdAt": "2026-12-14T09:13:05.843Z"
     }
-  ]
+  ],
+  "smsIrState": {
+    "config": {
+      "enabled": true,
+      "environment": "sandbox",
+      "sandboxApiKeyEncrypted": "",
+      "productionApiKeyEncrypted": "",
+      "sandboxTemplateId": 123456,
+      "productionTemplateId": null,
+      "parameterName": "Code",
+      "selectedLineNumber": "",
+      "otpLength": 5,
+      "otpExpirySeconds": 120,
+      "otpResendCooldownSeconds": 60,
+      "otpMaxAttempts": 5,
+      "otpMaxResendsPerWindow": 5,
+      "lastTestedAt": null,
+      "lastTestStatus": "not_tested",
+      "lastErrorMessage": "",
+      "updatedAt": "2026-12-16T08:45:05.752Z"
+    },
+    "sandboxTemplates": [
+      {
+        "templateId": 123456,
+        "name": "قالب پیش فرض تایید سندباکس SMS.ir",
+        "content": "کد تایید شما در سامانه املاک کاشانه: #Code#",
+        "parameterName": "Code",
+        "templateType": 1,
+        "status": 2,
+        "isActive": true,
+        "createdAt": "2026-12-16T08:45:05.752Z",
+        "updatedAt": "2026-12-16T08:45:05.752Z"
+      }
+    ],
+    "logs": [],
+    "otpChallenges": [],
+    "customers": [
+      {
+        "id": "usr-user-1",
+        "firstName": "کاربر",
+        "lastName": "نمونه تبریز",
+        "fullName": "کاربر نمونه تبریز",
+        "phone": "09140000099",
+        "passwordHash": "39fe018f220ea7432858b17571f4e3c0:7babe4cf9c5c809269a93d183eb23f21ee904093d726d219bbaba8e023ce2d2f165d13dc70dd3eb92e41946363fd16011746be80396ce7f44b0cea39afef3ab0",
+        "isPhoneVerified": true,
+        "isActive": true,
+        "joinedAt": "2026-12-16T08:45:05.752Z"
+      }
+    ],
+    "customerSessions": []
+  },
+  "siteContent": {
+    "faqs": [
+      {
+        "id": "faq-1",
+        "category": "ساختار و دسته بندی",
+        "question": "دسته بندی املاک در سامانه کاشانه چگونه است؟",
+        "answer": "املاک کاشانه از ۶ دسته اصلی تشکیل شده است: آپارتمان، حیاط، مغازه، باغ و ویلا، زمین و کلنگی، و سوله و کارخانه. نوع معامله پیش خرید تنها برای دسته آپارتمان نمایش داده می شود.",
+        "isActive": true,
+        "sortOrder": 1,
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "faq-2",
+        "category": "ثبت آگهی توسط کاربر",
+        "question": "آیا پس از ثبت درخواست آگهی توسط کاربر، ملک فورا در سایت منتشر می شود؟",
+        "answer": "خیر. ارسال فرم ثبت آگهی به معنای ثبت درخواست بررسی است. کارشناسان و مدیران سامانه پس از بررسی مدارک و هماهنگی با متقاضی، نسبت به تایید و تبدیل درخواست به آگهی عمومی اقدام می کنند.",
+        "isActive": true,
+        "sortOrder": 2,
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "faq-3",
+        "category": "حریم خصوصی مالکان",
+        "question": "چرا آدرس دقیق و شماره مالک در صفحه عمومی ملک نمایش داده نمی شود؟",
+        "answer": "به منظور حفظ حریم خصوصی مالکان و امنیت معاملات، آدرس دقیق، شماره تماس شخصی مالک و یادداشت های مذاکرات فقط در بخش اطلاعات محرمانه پنل مدیریت نگهداری می شوند و در صفحات عمومی صرفا محدوده تقریبی نمایش داده می شود.",
+        "isActive": true,
+        "sortOrder": 3,
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      }
+    ],
+    "legal": [
+      {
+        "id": "privacy-1",
+        "docType": "privacy",
+        "title": "۱. اطلاعات گردآوری شده",
+        "summary": "داده های ضروری ثبت نام، جستجو و ارتباط با مشاوران",
+        "content": "<p>کاشانه تنها اطلاعات ضروری برای ارائه خدمات جستجو، احراز هویت و ارتباط با مشاوران شامل نام، شماره تماس، ایمیل و فهرست املاک نشان شده را ذخیره می کند.</p>",
+        "isActive": true,
+        "sortOrder": 1,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "privacy-2",
+        "docType": "privacy",
+        "title": "۲. امنیت و نگهداری داده ها",
+        "summary": "مدیریت رمزنگاری شده نشست ها و منع واگذاری به غیر",
+        "content": "<p>نشست های کاربری با توکن های رمزنگاری شده مدیریت می شوند و اطلاعات شخصی کاربران به هیچ عنوان به اشخاص ثالث یا شرکت های تبلیغاتی واگذار یا فروخته نمی شود.</p>",
+        "isActive": true,
+        "sortOrder": 2,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "privacy-3",
+        "docType": "privacy",
+        "title": "۳. حریم خصوصی مالکان",
+        "summary": "تفکیک اطلاعات محرمانه ملک از صفحه عمومی",
+        "content": "<p>نشانی دقیق پلاک ثبتی و شماره تماس شخصی مالکان در صفحات عمومی منتشر نمی شود و بازدید حضوری صرفا با هماهنگی مشاور مسئول فایل صورت می پذیرد.</p>",
+        "isActive": true,
+        "sortOrder": 3,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "privacy-4",
+        "docType": "privacy",
+        "title": "۴. درخواست حذف اطلاعات",
+        "summary": "حق کاربر برای ویرایش یا حذف حساب کاربری",
+        "content": "<p>کاربران می توانند در هر زمان از طریق پشتیبانی رسمی کاشانه درخواست بروزرسانی یا حذف کامل اطلاعات حساب کاربری خود را ارسال کنند.</p>",
+        "isActive": true,
+        "sortOrder": 4,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "terms-1",
+        "docType": "terms",
+        "title": "۱. پذیرش قوانین",
+        "summary": "شرایط استفاده از خدمات وب سایت و سامانه کاشانه",
+        "content": "<p>استفاده از خدمات وب سایت کاشانه، ثبت نام در سامانه یا برقراری ارتباط با مشاوران به معنای مطالعه و پذیرش کامل قوانین مندرج در این صفحه است.</p>",
+        "isActive": true,
+        "sortOrder": 1,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "terms-2",
+        "docType": "terms",
+        "title": "۲. صحت اطلاعات املاک",
+        "summary": "بررسی کارشناسی و استعلام نهایی پیش از عقد قرارداد",
+        "content": "<p>تمامی فایل های منتشر شده توسط کارشناسان کاشانه بررسی می شوند؛ با این حال قیمت ها و وضعیت موجودی ملک تا لحظه امضای قرارداد قطعی امکان تغییر دارد و استعلام نهایی پیش از عقد قرارداد الزامی است.</p>",
+        "isActive": true,
+        "sortOrder": 2,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "terms-3",
+        "docType": "terms",
+        "title": "۳. حقوق مالکیت معنوی",
+        "summary": "حفاظت از محتوا، تصاویر اختصاصی و ساختار نرم افزاری",
+        "content": "<p>تمامی تصاویر اختصاصی، متون تخصصی، کدهای نرم افزاری و طراحی رابط کاربری متعلق به مجموعه کاشانه است و هرگونه کپی برداری تجاری بدون مجوز کتبی ممنوع خواهد بود.</p>",
+        "isActive": true,
+        "sortOrder": 3,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      },
+      {
+        "id": "terms-4",
+        "docType": "terms",
+        "title": "۴. مسئولیت حساب کاربری",
+        "summary": "محرمانگی رمز عبور و گزارش دسترسی غیرمجاز",
+        "content": "<p>حفظ محرمانگی رمز عبور و اطلاعات دسترسی حساب کاربری بر عهده کاربر است و در صورت مشاهده دسترسی غیرمجاز باید بلافاصله مراتب به پشتیبانی کاشانه اطلاع داده شود.</p>",
+        "isActive": true,
+        "sortOrder": 4,
+        "versionLabel": "آذر ۱۴۰۴",
+        "createdAt": "2026-12-16T08:45:05.801Z",
+        "updatedAt": "2026-12-16T08:45:05.801Z"
+      }
+    ]
+  }
 }

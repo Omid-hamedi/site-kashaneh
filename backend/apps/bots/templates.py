@@ -28,12 +28,43 @@ CONFIDENTIAL_FORBIDDEN_KEYS: tuple[str, ...] = (
 )
 
 
+CONFIDENTIAL_PLACEHOLDER_SENTINELS: frozenset[str] = frozenset(
+    {
+        "ثبت نشده",
+        "تنظیم نشده",
+        "نامشخص",
+        "ندارد",
+        "خالی",
+        "none",
+        "null",
+        "n/a",
+        "-",
+        "—",
+    }
+)
+
+_FA_AR_DIGIT_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _normalize_guard_text(value: Any) -> str:
+    raw = str(value or "").translate(_FA_AR_DIGIT_TRANS)
+    return " ".join(raw.split()).strip().lower()
+
+
+def _digits_only(value: Any) -> str:
+    raw = str(value or "").translate(_FA_AR_DIGIT_TRANS)
+    return "".join(ch for ch in raw if ch.isdigit())
+
+
 class ConfidentialLeakDetectedError(RuntimeError):
     """Raised if an outgoing bot payload accidentally references confidential values."""
 
 
 def assert_no_confidential_leak(
-    *, rendered_text: str, confidential_values: dict[str, Any] | None = None
+    *,
+    rendered_text: str,
+    confidential_values: dict[str, Any] | None = None,
+    public_values: list[str] | tuple[str, ...] | None = None,
 ) -> None:
     lowered = rendered_text.lower()
     for key in CONFIDENTIAL_FORBIDDEN_KEYS:
@@ -41,9 +72,36 @@ def assert_no_confidential_leak(
             raise ConfidentialLeakDetectedError("افشای کلید محرمانه در خروجی ربات شناسایی شد.")
 
     if confidential_values:
+        normalized_rendered = _normalize_guard_text(rendered_text)
+        rendered_digits = _digits_only(rendered_text)
+        normalized_public = [
+            _normalize_guard_text(v) for v in (public_values or ()) if len(_normalize_guard_text(v)) >= 4
+        ]
+        public_digit_tokens = {
+            _digits_only(v) for v in (public_values or ()) if len(_digits_only(v)) >= 7
+        }
+
         for k in ("owner_name", "owner_phone", "exact_address", "alley_plaque"):
-            val = str(confidential_values.get(k) or "").strip()
-            if len(val) >= 4 and val in rendered_text:
+            raw_val = str(confidential_values.get(k) or "").strip()
+            norm_val = _normalize_guard_text(raw_val)
+            if not norm_val or norm_val in CONFIDENTIAL_PLACEHOLDER_SENTINELS:
+                continue
+
+            if k == "owner_phone":
+                phone_digits = _digits_only(raw_val)
+                if len(phone_digits) < 7 or phone_digits in public_digit_tokens:
+                    continue
+                if phone_digits in rendered_digits:
+                    raise ConfidentialLeakDetectedError(
+                        "اطلاعات محرمانه مالک یا آدرس دقیق نباید در ربات منتشر شود."
+                    )
+                continue
+
+            if len(norm_val) < 4:
+                continue
+            if any(norm_val in pub for pub in normalized_public):
+                continue
+            if norm_val in normalized_rendered:
                 raise ConfidentialLeakDetectedError(
                     "اطلاعات محرمانه مالک یا آدرس دقیق نباید در ربات منتشر شود."
                 )
@@ -71,7 +129,17 @@ def format_property_caption(
         confidential_values=confidential_values,
     )
     body = str(result.get("rendered_text") or "").strip()
-    assert_no_confidential_leak(rendered_text=body, confidential_values=confidential_values)
+    public_values = [
+        str(property_data.get("city") or ""),
+        str(property_data.get("district") or ""),
+        str(property_data.get("public_location_label") or property_data.get("publicLocationLabel") or ""),
+        str(property_data.get("title") or ""),
+    ]
+    assert_no_confidential_leak(
+        rendered_text=body,
+        confidential_values=confidential_values,
+        public_values=public_values,
+    )
     return body
 
 

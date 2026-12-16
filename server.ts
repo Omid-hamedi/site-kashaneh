@@ -1580,6 +1580,43 @@ async function runAdPolishWithAi(params: {
     };
   }
 
+  const looksLikeAiPrivacyRefusal = (replyText: string, rawInputText: string): boolean => {
+    const clean = replyText.trim().toLowerCase();
+    if (!clean) return true;
+    const refusalPhrases = [
+      'اطلاعات خصوصی',
+      'حریم خصوصی',
+      'اطلاعات شخصی',
+      'اطلاعات محرمانه',
+      'به دلیل حفظ',
+      'نمی توانم',
+      'قادر به',
+      'معذورم',
+      'امکان تولید',
+      'امکان بازنویسی',
+      "i'm sorry",
+      'im sorry',
+      'i cannot',
+      "i can't",
+      'cannot fulfill',
+      'privacy',
+      'personal information',
+      'sensitive information',
+      'confidential',
+    ];
+    if (refusalPhrases.some((phrase) => clean.includes(phrase))) {
+      const origNums = extractNumericTokensFaEn(rawInputText);
+      const replyNums = extractNumericTokensFaEn(replyText);
+      if (
+        (origNums.length > 0 && origNums.some((tok) => !replyNums.includes(tok))) ||
+        clean.length < Math.max(40, Math.floor(rawInputText.length * 0.55))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const systemInstruction =
     `${(s.adPromptMaster || DEFAULT_AD_PROMPT_MASTER).trim()}\n\n` +
     `تنظیمات سبک خروجی:\n` +
@@ -1587,9 +1624,11 @@ async function runAdPolishWithAi(params: {
     `- فاصله گذاری پاراگراف: ${paraMap[paragraphStyle] || paraMap.balanced}\n` +
     `- لحن نگارش: ${toneMap[toneStyle] || toneMap.formal}\n` +
     `- ساختار پیشنهادی بخش ها: ${structure.join(' -> ')}\n\n` +
+    'زمینه مجاز داده ها:\n' +
+    'تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک (آپارتمان، حیاط، باغ و ویلا، زمین، مغازه، سوله)، طبقه، متراژ، کد ملک، محله، قیمت و اطلاعات تماس دفتر املاک، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n\n' +
     'قوانین حیاتی و غیرقابل نقض:\n' +
     '1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n' +
-    '2. هیچ اطلاعات محرمانه یا نام مالک اضافه نکن.\n' +
+    '2. هیچ اطلاعات محرمانه اضافی خارج از متن خام (مانند نام یا تلفن شخصی مالک) اضافه نکن.\n' +
     '3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان.';
 
   const startedAt = Date.now();
@@ -1646,6 +1685,16 @@ async function runAdPolishWithAi(params: {
     const polished = rawReply.replace(/\u200c/g, ' ').trim();
     if (!polished) {
       throw new Error('پاسخی از سرویس مدل دریافت نشد.');
+    }
+
+    if (looksLikeAiPrivacyRefusal(polished, cleanInput)) {
+      const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
+      return {
+        polished_text: fallbackText,
+        used_ai_model: false,
+        mode: 'structured_fallback',
+        notice: 'برای جلوگیری از محدودیت های اشتباه مدل، متن آگهی بدون تغییر اعداد و به صورت ساختارمند بهینه سازی شد.',
+      };
     }
 
     const origNums = extractNumericTokensFaEn(cleanInput);
@@ -4934,15 +4983,28 @@ async function startServer() {
     if (!prop) {
       return res.status(404).json({ detail: 'ملک مورد نظر در آرشیو سامانه یافت نشد.' });
     }
+    const rawMediaParam = req.query.media_ids ?? req.query.mediaIds;
+    const selectedMediaIds: string[] = [];
+    const paramList = Array.isArray(rawMediaParam) ? rawMediaParam : rawMediaParam !== undefined ? [rawMediaParam] : [];
+    for (const entry of paramList) {
+      for (const part of String(entry || '').split(',')) {
+        const cleaned = part.trim();
+        if (cleaned && !selectedMediaIds.includes(cleaned)) selectedMediaIds.push(cleaned);
+      }
+    }
+
     const zipResult = buildPropertyMediaZipBuffer({
       propertyEntry: prop,
       archiveMedia: store.media,
       uploadsDir: UPLOADS_DIR,
       publicDir: path.resolve(process.cwd(), 'public'),
+      projectRoot: process.cwd(),
+      selectedMediaIds: selectedMediaIds.length > 0 ? selectedMediaIds : undefined,
     });
-    if (!zipResult) {
-      return res.status(404).json({
-        detail: 'هیچ فایل رسانه ای قابل دانلود برای این ملک روی سرور یافت نشد.',
+    if (!zipResult.ok) {
+      return res.status(zipResult.status).json({
+        detail: zipResult.detail,
+        missing_files: zipResult.missingFiles,
       });
     }
     const safeCode =
@@ -4951,6 +5013,8 @@ async function startServer() {
         .replace(/^-+|-+$/g, '') || 'property';
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="property-${safeCode}-media.zip"`);
+    res.setHeader('Content-Length', String(zipResult.zipBuffer.length));
+    res.setHeader('X-Media-Count', String(zipResult.fileCount));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.send(zipResult.zipBuffer);
   });
@@ -7510,8 +7574,19 @@ async function startServer() {
         }
       : null;
 
+    const contactCtx = getExpressAdContactContext();
+    const publicValues = [
+      matchedProp?.city ?? '',
+      matchedProp?.district ?? '',
+      matchedProp?.publicLocationLabel ?? '',
+      matchedProp?.title ?? '',
+      contactCtx.officeAddress,
+      contactCtx.mainPhone,
+      contactCtx.supportPhone,
+    ].filter(Boolean);
+
     try {
-      assertNoConfidentialLeak(rawText, confidentialValues);
+      assertNoConfidentialLeak(rawText, confidentialValues, publicValues);
     } catch (err) {
       return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
     }
@@ -7524,7 +7599,7 @@ async function startServer() {
     });
 
     try {
-      assertNoConfidentialLeak(result.polished_text, confidentialValues);
+      assertNoConfidentialLeak(result.polished_text, confidentialValues, publicValues);
     } catch (err) {
       return res.status(400).json({ detail: err instanceof Error ? err.message : String(err) });
     }

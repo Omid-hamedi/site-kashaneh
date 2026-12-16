@@ -61,17 +61,24 @@ export function AdminLoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col justify-between bg-slate-50 px-4 py-8 text-slate-900 dark:bg-[#050B16] dark:text-slate-100">
+    <div
+      className="relative flex min-h-screen flex-col justify-between bg-[#1b2028] bg-cover bg-center bg-no-repeat px-4 py-8 text-slate-100"
+      style={{ backgroundImage: "url('/assets/aistudio/M10119800-00_85c7492b.jpg')" }}
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060F1D]/75 via-[#060F1D]/55 to-[#060F1D]/85"
+      />
       <SeoHead
         title="ورود مدیر سیستم | املاک کاشانه"
         description="ورود امن به پنل مدیریت املاک کاشانه با نام کاربری و رمز عبور مدیریتی."
         canonicalPath="/admin/login"
       />
 
-      <div className="mx-auto flex w-full max-w-5xl items-center justify-between">
+      <div className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between">
         <Link
           to="/"
-          className="flex items-center gap-2.5 text-lg font-extrabold text-[#0B1F3A] dark:text-white"
+          className="flex items-center gap-2.5 text-lg font-extrabold text-white"
         >
           <svg viewBox="0 0 32 32" className="h-7 w-7 shrink-0" aria-hidden="true">
             <rect width="32" height="32" rx="8" className="fill-[#0B1F3A] dark:fill-[#13294B]" />
@@ -85,7 +92,7 @@ export function AdminLoginPage() {
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'حالت روشن' : 'حالت تاریک'}
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-[#11223D]"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md hover:bg-white/20"
           >
             {theme === 'dark' ? (
               <Sun className="h-4 w-4 text-[#D4AF37]" />
@@ -95,7 +102,7 @@ export function AdminLoginPage() {
           </button>
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-[#11223D]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white backdrop-blur-md hover:bg-white/20"
           >
             <ArrowRight className="h-3.5 w-3.5" />
             بازگشت به وب سایت
@@ -103,7 +110,7 @@ export function AdminLoginPage() {
         </div>
       </div>
 
-      <div className="mx-auto my-10 w-full max-w-md">
+      <div className="relative z-10 mx-auto my-10 w-full max-w-md">
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-[#0B172A]">
           <div className="bg-gradient-to-l from-[#0B1F3A] to-[#13294B] p-6 text-white">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#C59B27]/20 text-[#D4AF37]">
@@ -202,7 +209,7 @@ export function AdminLoginPage() {
         </div>
       </div>
 
-      <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+      <p className="relative z-10 text-center text-xs text-slate-200">
         تمامی فعالیت های مدیریتی در سامانه املاک کاشانه ثبت می شوند.
       </p>
     </div>

@@ -4604,7 +4604,11 @@ export const kashanehApi = {
     };
   },
 
-  async downloadPropertyMediaZip(propertyId: string, filenameHint?: string): Promise<void> {
+  async downloadPropertyMediaZip(
+    propertyId: string,
+    filenameHint?: string,
+    mediaIds?: string[],
+  ): Promise<{ fileCount: number | null }> {
     const cleanId = propertyId.trim();
     if (!cleanId) {
       throw new ApiRequestError('ابتدا یک ملک مبنا را انتخاب کنید.', 400);
@@ -4616,8 +4620,15 @@ export const kashanehApi = {
     if (token) headers.set('Authorization', `Bearer ${token}`);
     if (scopeUser) headers.set('X-Kashaneh-User', scopeUser);
 
+    const query = new URLSearchParams();
+    const cleanedIds = (mediaIds ?? []).map((id) => id.trim()).filter(Boolean);
+    if (cleanedIds.length > 0) {
+      query.set('media_ids', cleanedIds.join(','));
+    }
+    const qs = query.toString();
+
     const response = await fetch(
-      `${baseUrl}/api/v1/admin/properties/${encodeURIComponent(cleanId)}/media-zip/`,
+      `${baseUrl}/api/v1/admin/properties/${encodeURIComponent(cleanId)}/media-zip/${qs ? `?${qs}` : ''}`,
       {
         method: 'GET',
         headers,
@@ -4627,16 +4638,35 @@ export const kashanehApi = {
     if (!response.ok) {
       let detail = 'امکان دریافت فایل فشرده رسانه های این ملک وجود ندارد.';
       try {
-        const errPayload = (await response.json()) as { detail?: string };
-        if (errPayload?.detail) detail = errPayload.detail;
+        const errPayload = (await response.json()) as { detail?: string; missing_files?: string[] };
+        if (errPayload?.detail) {
+          detail = errPayload.missing_files?.length
+            ? `${errPayload.detail} (${errPayload.missing_files.join('، ')})`
+            : errPayload.detail;
+        }
       } catch {
         // non-JSON response fallback
       }
       throw new ApiRequestError(detail, response.status);
     }
 
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json') || contentType.includes('text/html')) {
+      throw new ApiRequestError('پاسخ دریافتی از سرور فایل ZIP معتبر نیست.', 502);
+    }
+
     const blob = await response.blob();
-    const safeHint = (filenameHint || cleanId).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'property';
+    if (!blob || blob.size <= 22) {
+      throw new ApiRequestError('فایل فشرده رسانه ها خالی یا ناقص است.', 500);
+    }
+
+    const countHeader = response.headers.get('X-Media-Count');
+    const fileCount =
+      countHeader && Number.isFinite(Number(countHeader)) ? Number(countHeader) : null;
+
+    const safeHint =
+      (filenameHint || cleanId).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
+      'property';
     const downloadName = `property-${safeHint}-media.zip`;
     const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -4646,6 +4676,7 @@ export const kashanehApi = {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    return { fileCount };
   },
 
   async listAdTemplateHistory(filters?: {

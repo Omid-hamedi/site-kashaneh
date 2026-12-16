@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   Calendar,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
@@ -15,6 +16,7 @@ import {
   MapPin,
   RotateCcw,
   Send,
+  Sparkles,
   User,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
@@ -72,6 +74,11 @@ export function AdminPropertyDetailPage() {
   const [selectedBotMediaIds, setSelectedBotMediaIds] = useState<string[] | null>(null);
   const [botPreviewMeta, setBotPreviewMeta] = useState<BotPreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [polishingBot, setPolishingBot] = useState(false);
+  const [prePolishBotCaption, setPrePolishBotCaption] = useState('');
+  const [polishBotNotice, setPolishBotNotice] = useState('');
+  const [polishBotMode, setPolishBotMode] = useState<'llm' | 'structured_fallback' | null>(null);
+  const [downloadingBotZip, setDownloadingBotZip] = useState(false);
   const [publishingBot, setPublishingBot] = useState(false);
 
   useEffect(() => {
@@ -144,6 +151,9 @@ export function AdminPropertyDetailPage() {
       });
       setBotPreviewMeta(res);
       setBotCaption(res.caption);
+      setPrePolishBotCaption('');
+      setPolishBotNotice('');
+      setPolishBotMode(null);
       setBotDestination((prev) => prev || res.destination);
       if (mediaIdsOverride === undefined || mediaIdsOverride === null) {
         setSelectedBotMediaIds((res.mediaItems ?? []).map((m) => m.id));
@@ -183,6 +193,9 @@ export function AdminPropertyDetailPage() {
     setBotModalOpen(true);
     setBotDestination('');
     setSelectedBotMediaIds(null);
+    setPrePolishBotCaption('');
+    setPolishBotNotice('');
+    setPolishBotMode(null);
     if (adTemplates.length === 0) {
       try {
         const res = await kashanehApi.listAdTemplates({ activeOnly: true });
@@ -192,6 +205,76 @@ export function AdminPropertyDetailPage() {
       }
     }
     await loadBotPreview(property.id, botPlatform, selectedTemplateId, null);
+  };
+
+  const handlePolishBotCaption = async () => {
+    if (!property || !botCaption.trim()) return;
+    setPolishingBot(true);
+    setPolishBotNotice('');
+    try {
+      const res = await kashanehApi.polishAdWithChatbot({
+        renderedText: botCaption,
+        propertyId: property.id,
+        propertyCode: property.code,
+      });
+      setPrePolishBotCaption(botCaption);
+      setBotCaption(res.polishedText);
+      setPolishBotMode(res.mode);
+      setPolishBotNotice(res.notice);
+      showToast(
+        'متن آگهی بهینه سازی شد',
+        res.mode === 'llm'
+          ? 'نسخه بهینه شده آماده بازبینی و انتشار در ربات است.'
+          : 'بهینه سازی ساختاری بدون تغییر اعداد اعمال شد.',
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در بهینه سازی متن آگهی',
+        err instanceof Error ? err.message : 'امکان بهینه سازی متن آگهی وجود ندارد.',
+        'error'
+      );
+    } finally {
+      setPolishingBot(false);
+    }
+  };
+
+  const handleRevertBotCaption = () => {
+    if (!prePolishBotCaption) return;
+    setBotCaption(prePolishBotCaption);
+    setPrePolishBotCaption('');
+    setPolishBotMode(null);
+    setPolishBotNotice('');
+  };
+
+  const handleDownloadBotMediaZip = async () => {
+    if (!property) return;
+    if (selectedBotMediaIds !== null && selectedBotMediaIds.length === 0) {
+      showToast('رسانه ای انتخاب نشده است', 'حداقل یک تصویر یا ویدئو را برای دانلود انتخاب کنید.', 'error');
+      return;
+    }
+    setDownloadingBotZip(true);
+    try {
+      const res = await kashanehApi.downloadPropertyMediaZip(
+        property.id,
+        property.code,
+        selectedBotMediaIds ?? undefined
+      );
+      const countText = res.fileCount ? ` (${toPersianDigits(res.fileCount)} فایل)` : '';
+      showToast(
+        'فایل ZIP آماده دانلود شد',
+        `رسانه های ملک ${property.code}${countText} با موفقیت دریافت شد.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در دانلود فایل ZIP',
+        err instanceof Error ? err.message : 'دریافت آرشیو رسانه ها ناموفق بود.',
+        'error'
+      );
+    } finally {
+      setDownloadingBotZip(false);
+    }
   };
 
   const handlePublishToBot = async () => {
@@ -726,24 +809,60 @@ export function AdminPropertyDetailPage() {
                 onChange={(e) => setBotDestination(e.target.value)}
                 placeholder={botPreviewMeta?.destination || '@channel_or_chat_id'}
               />
-              <div className="flex items-end">
+              <div className="flex flex-wrap items-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   isLoading={loadingPreview}
+                  disabled={polishingBot}
                   onClick={() => void loadBotPreview(property.id, botPlatform, selectedTemplateId, null)}
                 >
                   <Eye className="h-4 w-4" />
                   تولید مجدد از قالب
                 </Button>
+                <Button
+                  type="button"
+                  variant="gold"
+                  size="sm"
+                  isLoading={polishingBot}
+                  disabled={loadingPreview || !botCaption.trim()}
+                  onClick={() => void handlePolishBotCaption()}
+                >
+                  <Sparkles className="h-4 w-4" />
+                  بهینه سازی متن با چت بات
+                </Button>
+                {prePolishBotCaption && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRevertBotCaption}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    بازگشت به متن قبلی
+                  </Button>
+                )}
               </div>
             </div>
 
             {botPreviewMeta?.templateName && (
-              <p className="text-xs text-slate-500">
-                قالب اعمال شده: <strong>{botPreviewMeta.templateName}</strong>
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500">
+                  قالب اعمال شده: <strong>{botPreviewMeta.templateName}</strong>
+                </p>
+                {polishBotMode && (
+                  <Badge variant={polishBotMode === 'llm' ? 'success' : 'gold'}>
+                    {polishBotMode === 'llm' ? 'بهینه شده با هوش مصنوعی' : 'بهینه سازی ساختاری'}
+                  </Badge>
+                )}
+              </div>
+            )}
+
+            {polishBotNotice && (
+              <div className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/40 dark:bg-amber-950/30 dark:text-amber-200">
+                {polishBotNotice}
+              </div>
             )}
 
             <Textarea
@@ -755,7 +874,7 @@ export function AdminPropertyDetailPage() {
 
             {botPreviewMeta && (botPreviewMeta.availableMedia?.length ?? 0) > 0 && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
-                <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
                   <span className="inline-flex items-center gap-1.5">
                     <ImageIcon className="h-4 w-4 text-[#C59B27]" />
                     رسانه های پیوست از آرشیو ملک (
@@ -764,6 +883,17 @@ export function AdminPropertyDetailPage() {
                     )}{' '}
                     از {toPersianDigits(botPreviewMeta.availableMedia?.length ?? 0)})
                   </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    isLoading={downloadingBotZip}
+                    disabled={downloadingBotZip}
+                    onClick={() => void handleDownloadBotMediaZip()}
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#C59B27]" />
+                    دانلود رسانه ها (ZIP)
+                  </Button>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {(botPreviewMeta.availableMedia ?? []).map((media) => {

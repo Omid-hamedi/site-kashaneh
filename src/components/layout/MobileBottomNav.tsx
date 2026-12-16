@@ -56,7 +56,7 @@ export function MobileBottomNav() {
     items.push({
       key: 'chatbot',
       to: '/chatbot',
-      label: 'چت بات',
+      label: 'مشاور هوشمند کاشانه',
       icon: Bot,
       isActive: pathname.startsWith('/chatbot'),
     });
@@ -128,7 +128,7 @@ export function MobileBottomNav() {
               key={item.key}
               to={item.to}
               className={cn(
-                'flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold transition-colors',
+                'flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[9px] sm:text-[10px] font-semibold transition-colors',
                 item.isActive
                   ? 'text-[#0B1F3A] dark:text-[#D4AF37]'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -136,11 +136,11 @@ export function MobileBottomNav() {
             >
               <Icon
                 className={cn(
-                  'h-[18px] w-[18px]',
+                  'h-[18px] w-[18px] shrink-0',
                   item.isActive && 'text-[#C59B27] dark:text-[#D4AF37]'
                 )}
               />
-              <span className="leading-tight">{item.label}</span>
+              <span className="max-w-full truncate text-center leading-tight">{item.label}</span>
             </Link>
           );
         })}

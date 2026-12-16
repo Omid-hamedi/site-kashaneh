@@ -1344,7 +1344,20 @@ def render_ad_with_template(
         lines.append(footer)
 
     rendered = "\n".join(line for line in lines if line.strip()).strip()
-    assert_no_confidential_leak(rendered_text=rendered, confidential_values=confidential_values)
+    public_values = [
+        str(property_data.get("city") or ""),
+        str(property_data.get("district") or ""),
+        str(property_data.get("public_location_label") or property_data.get("publicLocationLabel") or ""),
+        str(property_data.get("title") or ""),
+        str(ctx.get("office_address") or ""),
+        str(ctx.get("main_phone") or ""),
+        str(ctx.get("support_phone") or ""),
+    ]
+    assert_no_confidential_leak(
+        rendered_text=rendered,
+        confidential_values=confidential_values,
+        public_values=[v for v in public_values if v],
+    )
     return {
         "rendered_text": rendered,
         "template_id": str(template_dict.get("id") or ""),

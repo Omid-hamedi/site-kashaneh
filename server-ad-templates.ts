@@ -182,9 +182,40 @@ export class ConfidentialLeakDetectedError extends Error {
   }
 }
 
+const CONFIDENTIAL_PLACEHOLDER_SENTINELS = new Set([
+  'ثبت نشده',
+  'تنظیم نشده',
+  'نامشخص',
+  'ندارد',
+  'خالی',
+  'none',
+  'null',
+  'n/a',
+  '-',
+  '—',
+]);
+
+function toAsciiDigits(value: string): string {
+  return value
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+function normalizeGuardText(value: unknown): string {
+  return toAsciiDigits(String(value ?? ''))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function digitsOnly(value: unknown): string {
+  return toAsciiDigits(String(value ?? '')).replace(/\D+/g, '');
+}
+
 export function assertNoConfidentialLeak(
   renderedText: string,
   confidentialValues?: Record<string, unknown> | null,
+  publicValues?: string[] | null,
 ): void {
   const lowered = renderedText.toLowerCase();
   for (const key of CONFIDENTIAL_FORBIDDEN_KEYS) {
@@ -193,9 +224,34 @@ export function assertNoConfidentialLeak(
     }
   }
   if (confidentialValues) {
+    const normalizedRendered = normalizeGuardText(renderedText);
+    const renderedDigits = digitsOnly(renderedText);
+    const normalizedPublic = (publicValues ?? [])
+      .map((v) => normalizeGuardText(v))
+      .filter((v) => v.length >= 4);
+    const publicDigitTokens = new Set(
+      (publicValues ?? []).map((v) => digitsOnly(v)).filter((d) => d.length >= 7),
+    );
+
     for (const k of ['owner_name', 'owner_phone', 'exact_address', 'alley_plaque']) {
-      const val = String(confidentialValues[k] ?? '').trim();
-      if (val.length >= 4 && renderedText.includes(val)) {
+      const rawVal = String(confidentialValues[k] ?? '').trim();
+      const normVal = normalizeGuardText(rawVal);
+      if (!normVal || CONFIDENTIAL_PLACEHOLDER_SENTINELS.has(normVal)) continue;
+
+      if (k === 'owner_phone') {
+        const phoneDigits = digitsOnly(rawVal);
+        if (phoneDigits.length < 7 || publicDigitTokens.has(phoneDigits)) continue;
+        if (renderedDigits.includes(phoneDigits)) {
+          throw new ConfidentialLeakDetectedError(
+            'اطلاعات محرمانه مالک یا آدرس دقیق نباید در خروجی آگهی منتشر شود.',
+          );
+        }
+        continue;
+      }
+
+      if (normVal.length < 4) continue;
+      if (normalizedPublic.some((pub) => pub.includes(normVal))) continue;
+      if (normalizedRendered.includes(normVal)) {
         throw new ConfidentialLeakDetectedError(
           'اطلاعات محرمانه مالک یا آدرس دقیق نباید در خروجی آگهی منتشر شود.',
         );
@@ -1331,7 +1387,16 @@ export function renderAdWithTemplate(opts: {
   }
 
   const renderedText = lines.filter((l) => l.trim().length > 0).join('\n').trim();
-  assertNoConfidentialLeak(renderedText, confidentialValues);
+  const publicValues = [
+    String(propertyData.city ?? ''),
+    String(propertyData.district ?? ''),
+    String(propertyData.public_location_label ?? propertyData.publicLocationLabel ?? ''),
+    String(propertyData.title ?? ''),
+    contactCtx.officeAddress,
+    contactCtx.mainPhone,
+    contactCtx.supportPhone,
+  ].filter(Boolean);
+  assertNoConfidentialLeak(renderedText, confidentialValues, publicValues);
   return {
     renderedText,
     templateId: template.id,

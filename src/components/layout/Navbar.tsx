@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bot,
   ChevronDown,
@@ -35,6 +35,15 @@ interface CategoryDropdownProps {
   mode: 'all' | 'special';
   onNavigate?: () => void;
 }
+
+const MOBILE_TOPIC_DROPDOWN_LINKS = [
+  { to: '/properties', label: 'ملک ها' },
+  { to: '/properties/special', label: 'ملک های ویژه' },
+  { to: '/submit-ad', label: 'ثبت آگهی' },
+  { to: '/chatbot', label: 'مشاور هوشمند کاشانه' },
+  { to: '/contact', label: 'تماس با ما' },
+  { to: '/about', label: 'درباره ما' },
+] as const;
 
 function CategoryDropdownPanel({
   mode,
@@ -143,12 +152,39 @@ export function Navbar() {
   const { showToast } = useToast();
   const { brandName, brandLogoUrl } = useSiteBrand();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [topicMenuOpen, setTopicMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<'all' | 'special' | null>(null);
   const [mobileExpandedMenu, setMobileExpandedMenu] = useState<'all' | 'special' | null>(null);
   const [mobileExpandedCat, setMobileExpandedCat] = useState<PropertyCategorySlug | null>('apartment');
+  const topicMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setTopicMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!topicMenuOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (topicMenuRef.current && !topicMenuRef.current.contains(event.target as Node)) {
+        setTopicMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTopicMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [topicMenuOpen]);
 
   const showDeskSubmenuCat = isVisibleOnDesktop('submenu_properties_categories');
   const showDeskSubmenuDeals = isVisibleOnDesktop('submenu_properties_deals');
@@ -165,20 +201,78 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-[#060F1D]/95">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        {/* Brand Logo & Wordmark */}
-        <Link
-          to="/"
-          className="flex items-center gap-2 text-base font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap shrink-0 sm:text-lg dark:text-white"
-        >
-          <BrandEmblem
-            logoUrl={brandLogoUrl}
-            brandName={brandName}
-            variant="light"
-            sizeClassName="h-7 w-7"
-          />
-          <span>{brandName}</span>
-        </Link>
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
+        {/* Brand Logo & Wordmark + Mobile Topic Dropdown */}
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+          <Link
+            to="/"
+            className="flex items-center gap-2 text-sm font-extrabold tracking-tight text-[#0B1F3A] whitespace-nowrap shrink-0 sm:text-lg dark:text-white"
+          >
+            <BrandEmblem
+              logoUrl={brandLogoUrl}
+              brandName={brandName}
+              variant="light"
+              sizeClassName="h-7 w-7"
+            />
+            <span>{brandName}</span>
+          </Link>
+
+          <div ref={topicMenuRef} className="relative shrink-0 xl:hidden">
+            <button
+              type="button"
+              onClick={() => setTopicMenuOpen((prev) => !prev)}
+              aria-expanded={topicMenuOpen}
+              aria-haspopup="menu"
+              aria-label="منوی دسترسی سریع بخش ها"
+              className={cn(
+                'inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap',
+                topicMenuOpen
+                  ? 'border-[#C59B27] bg-[#0B1F3A] text-white dark:bg-[#C59B27] dark:text-[#060F1D]'
+                  : 'border-slate-200 bg-slate-50 text-[#0B1F3A] hover:border-[#C59B27]/60 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-100 dark:hover:bg-[#11223D]'
+              )}
+            >
+              <span>بخش ها</span>
+              <ChevronDown
+                className={cn('h-3.5 w-3.5 transition-transform', topicMenuOpen && 'rotate-180')}
+              />
+            </button>
+
+            {topicMenuOpen && (
+              <div
+                role="menu"
+                aria-label="لینک های موضوعی سایت"
+                className="absolute right-0 top-full z-50 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-slate-800 dark:bg-[#0B172A]"
+              >
+                <div className="space-y-0.5">
+                  {MOBILE_TOPIC_DROPDOWN_LINKS.map((item) => {
+                    const isCurrent =
+                      item.to === '/properties'
+                        ? location.pathname === '/properties' ||
+                          location.pathname.startsWith('/properties/category')
+                        : location.pathname.startsWith(item.to);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        role="menuitem"
+                        onClick={() => setTopicMenuOpen(false)}
+                        className={cn(
+                          'flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors',
+                          isCurrent
+                            ? 'bg-[#0B1F3A] text-white dark:bg-[#C59B27] dark:text-[#060F1D]'
+                            : 'text-slate-700 hover:bg-slate-100 hover:text-[#0B1F3A] dark:text-slate-200 dark:hover:bg-[#11223D] dark:hover:text-[#D4AF37]'
+                        )}
+                      >
+                        <span>{item.label}</span>
+                        <ChevronLeft className="h-3.5 w-3.5 opacity-70" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Exact 8 Main Menu Items in Strict Spec Order */}
         <nav
@@ -275,7 +369,7 @@ export function Navbar() {
             </NavLink>
           )}
 
-          {/* 5. چت بات */}
+          {/* 5. مشاور هوشمند کاشانه */}
           {isVisibleOnDesktop('nav_chatbot') && isVisibleOnDesktop('feature_chatbot') && (
             <NavLink
               to="/chatbot"
@@ -287,7 +381,7 @@ export function Navbar() {
               }
             >
               <Bot className="h-3.5 w-3.5 text-[#C59B27]" />
-              <span>چت بات</span>
+              <span>مشاور هوشمند کاشانه</span>
             </NavLink>
           )}
 
@@ -598,7 +692,7 @@ export function Navbar() {
               </NavLink>
             )}
 
-            {/* 5. چت بات */}
+            {/* 5. مشاور هوشمند کاشانه */}
             {isVisibleOnMobile('nav_chatbot') && isVisibleOnMobile('feature_chatbot') && (
               <NavLink
                 to="/chatbot"
@@ -611,7 +705,7 @@ export function Navbar() {
                 }
               >
                 <Bot className="h-4 w-4 text-[#C59B27]" />
-                <span>چت بات</span>
+                <span>مشاور هوشمند کاشانه</span>
               </NavLink>
             )}
 

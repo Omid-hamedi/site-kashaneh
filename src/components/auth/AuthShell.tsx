@@ -62,9 +62,15 @@ export function AuthShell({ title, subtitle, children }: AuthShellProps) {
             </div>
           </div>
 
-          <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-            تمامی حقوق متعلق به سامانه املاک کاشانه است.
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs text-slate-500 dark:text-slate-400">
+            <span>تمامی حقوق متعلق به سامانه املاک کاشانه است.</span>
+            <Link
+              to="/admin/login"
+              className="font-semibold text-[#C59B27] hover:underline dark:text-[#D4AF37]"
+            >
+              مدیریت
+            </Link>
+          </div>
         </div>
 
         {/* Architectural Visual Column */}
