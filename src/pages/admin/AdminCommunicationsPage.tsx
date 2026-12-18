@@ -3,10 +3,14 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   Bot,
+  CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
   Globe,
   KeyRound,
+  Megaphone,
+  PlusCircle,
   RefreshCw,
   Save,
   Send,
@@ -53,6 +57,16 @@ const CONNECTION_LABELS: Record<
   connecting: { label: 'در حال اتصال', variant: 'warning' },
   pending_config: { label: 'در انتظار تنظیم مقصد', variant: 'warning' },
   disconnected: { label: 'قطع شده', variant: 'neutral' },
+  error: { label: 'خطا', variant: 'danger' },
+};
+
+const CONNECTED_CHANNEL_STATUS_LABELS: Record<
+  'connected' | 'missing_permissions' | 'removed' | 'error',
+  { label: string; variant: 'success' | 'warning' | 'danger' | 'neutral' }
+> = {
+  connected: { label: 'متصل', variant: 'success' },
+  missing_permissions: { label: 'نقص دسترسی مدیر', variant: 'warning' },
+  removed: { label: 'حذف شده', variant: 'neutral' },
   error: { label: 'خطا', variant: 'danger' },
 };
 
@@ -127,6 +141,10 @@ export function AdminCommunicationsPage() {
   const [adminIdsDrafts, setAdminIdsDrafts] = useState<Partial<Record<BotPlatform, string>>>({});
   const [clearBotTokenTarget, setClearBotTokenTarget] = useState<SocialChannelConfig | null>(null);
   const [clearingBotToken, setClearingBotToken] = useState(false);
+  const [channelInputDrafts, setChannelInputDrafts] = useState<Partial<Record<BotPlatform, string>>>({});
+  const [channelSetAsDest, setChannelSetAsDest] = useState<Partial<Record<BotPlatform, boolean>>>({});
+  const [channelBusyKey, setChannelBusyKey] = useState<string | null>(null);
+  const [togglingAddToChannel, setTogglingAddToChannel] = useState<BotPlatform | null>(null);
 
   const syncDraftsFromChannels = (list: SocialChannelConfig[]) => {
     const nextAdmins: Partial<Record<BotPlatform, string>> = {};
@@ -235,6 +253,7 @@ export function AdminCommunicationsPage() {
         autoShareFeatured: ch.autoShareFeatured,
         notifyOnPriceChange: ch.notifyOnPriceChange,
         includePriceInCaption: ch.includePriceInCaption,
+        addToChannelEnabled: ch.addToChannelEnabled !== false,
         allowedAdminIds: parsedAdminIds,
         commands: ch.commands,
         telethonPatch,
@@ -409,6 +428,161 @@ export function AdminCommunicationsPage() {
       showToast('ارسال مجدد در صف قرار گرفت', `${updated.propertyCode} -> ${updated.destination}`, 'info');
     } finally {
       setRetryingId(null);
+    }
+  };
+
+  const handleToggleAddToChannel = async (ch: SocialChannelConfig, nextEnabled: boolean) => {
+    setTogglingAddToChannel(ch.platform);
+    updateLocal(ch.id, { addToChannelEnabled: nextEnabled });
+    try {
+      const saved = await kashanehApi.updateSocialChannel(ch.id, {
+        platform: ch.platform,
+        addToChannelEnabled: nextEnabled,
+      });
+      setChannels((prev) =>
+        prev.map((item) =>
+          item.platform === ch.platform
+            ? {
+                ...item,
+                addToChannelEnabled: saved.addToChannelEnabled,
+                addToChannelGuide: saved.addToChannelGuide ?? item.addToChannelGuide,
+                connectedChannels: saved.connectedChannels ?? item.connectedChannels,
+              }
+            : item
+        )
+      );
+      showToast(
+        nextEnabled ? 'قابلیت افزودن به کانال فعال شد' : 'قابلیت افزودن به کانال غیرفعال شد',
+        `وضعیت این بخش برای ${PLATFORM_LABELS[ch.platform]} ذخیره گردید.`,
+        'info'
+      );
+    } catch (err) {
+      updateLocal(ch.id, { addToChannelEnabled: !nextEnabled });
+      showToast(
+        'خطا در تغییر وضعیت افزودن به کانال',
+        err instanceof Error ? err.message : 'ذخیره تنظیم انجام نشد.',
+        'error'
+      );
+    } finally {
+      setTogglingAddToChannel(null);
+    }
+  };
+
+  const handleVerifyBotChannel = async (
+    ch: SocialChannelConfig,
+    overrideRef?: string,
+    overrideSetAsDest?: boolean
+  ) => {
+    const channelRef = (overrideRef ?? channelInputDrafts[ch.platform] ?? '').trim();
+    if (!channelRef) {
+      showToast('شناسه کانال را وارد کنید', 'لطفا شناسه @channel یا کد عددی کانال را وارد نمایید.', 'error');
+      return;
+    }
+    const busyKey = overrideRef ? `recheck:${ch.platform}:${channelRef}` : `verify:${ch.platform}`;
+    setChannelBusyKey(busyKey);
+    try {
+      const setAsDest =
+        overrideSetAsDest !== undefined
+          ? overrideSetAsDest
+          : Boolean(channelSetAsDest[ch.platform] ?? true);
+      const res = await kashanehApi.verifyBotChannelConnection(ch.platform, {
+        channelRef,
+        setAsDestination: setAsDest,
+      });
+      if (res.bot) {
+        setChannels((prev) =>
+          prev.map((item) =>
+            item.platform === ch.platform
+              ? {
+                  ...item,
+                  connectedChannels: res.bot!.connectedChannels,
+                  addToChannelGuide: res.bot!.addToChannelGuide ?? item.addToChannelGuide,
+                  destination: res.bot!.destination || item.destination,
+                }
+              : item
+          )
+        );
+      }
+      if (!overrideRef && res.ok) {
+        setChannelInputDrafts((prev) => ({ ...prev, [ch.platform]: '' }));
+      }
+      if (res.ok) {
+        showToast(
+          'کانال بررسی و متصل شد',
+          `${res.channel?.title || channelRef} با دسترسی های معتبر ثبت گردید.`,
+          'success'
+        );
+      } else {
+        showToast(
+          'اتصال یا دسترسی کانال تایید نشد',
+          res.error || res.channel?.error || 'ربات در کانال عضو نیست یا دسترسی ارسال پیام ندارد.',
+          'error'
+        );
+      }
+    } catch (err) {
+      showToast(
+        'خطا در بررسی کانال',
+        err instanceof Error ? err.message : 'بررسی وضعیت کانال انجام نشد.',
+        'error'
+      );
+    } finally {
+      setChannelBusyKey(null);
+    }
+  };
+
+  const handleSelectPrimaryDestination = async (ch: SocialChannelConfig, chatId: string) => {
+    const busyKey = `primary:${ch.platform}:${chatId}`;
+    setChannelBusyKey(busyKey);
+    try {
+      const saved = await kashanehApi.selectBotChannelDestination(ch.platform, chatId);
+      setChannels((prev) =>
+        prev.map((item) =>
+          item.platform === ch.platform
+            ? {
+                ...item,
+                destination: saved.destination,
+                connectedChannels: saved.connectedChannels ?? item.connectedChannels,
+              }
+            : item
+        )
+      );
+      showToast('مقصد اصلی بروزرسانی شد', `انتشارهای آتی در ${saved.destination} انجام می شود.`, 'success');
+    } catch (err) {
+      showToast(
+        'خطا در انتخاب مقصد اصلی',
+        err instanceof Error ? err.message : 'تغییر مقصد انجام نشد.',
+        'error'
+      );
+    } finally {
+      setChannelBusyKey(null);
+    }
+  };
+
+  const handleDisconnectBotChannel = async (ch: SocialChannelConfig, chatId: string) => {
+    const busyKey = `delete:${ch.platform}:${chatId}`;
+    setChannelBusyKey(busyKey);
+    try {
+      const saved = await kashanehApi.disconnectBotChannel(ch.platform, chatId);
+      setChannels((prev) =>
+        prev.map((item) =>
+          item.platform === ch.platform
+            ? {
+                ...item,
+                destination: saved.destination,
+                connectedChannels: saved.connectedChannels ?? [],
+              }
+            : item
+        )
+      );
+      showToast('کانال از فهرست متصل حذف شد', `کانال ${chatId} از این ربات جدا گردید.`, 'info');
+    } catch (err) {
+      showToast(
+        'خطا در حذف کانال',
+        err instanceof Error ? err.message : 'حذف کانال انجام نشد.',
+        'error'
+      );
+    } finally {
+      setChannelBusyKey(null);
     }
   };
 
@@ -991,6 +1165,249 @@ export function AdminCommunicationsPage() {
                         }
                         label="درج قیمت در متن آگهی"
                       />
+                    </div>
+
+                    {/* Add Bot To Channel Management Panel */}
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs dark:border-slate-800 dark:bg-[#060F1D]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
+                          <Megaphone className="h-3.5 w-3.5" />
+                          <span>افزودن به کانال</span>
+                          {Array.isArray(ch.connectedChannels) && ch.connectedChannels.length > 0 && (
+                            <Badge variant="neutral">
+                              {toPersianDigits(ch.connectedChannels.length)} کانال
+                            </Badge>
+                          )}
+                        </div>
+                        <Switch
+                          checked={ch.addToChannelEnabled !== false}
+                          disabled={togglingAddToChannel === ch.platform}
+                          onChange={(val) => void handleToggleAddToChannel(ch, val)}
+                          label={ch.addToChannelEnabled !== false ? 'فعال' : 'غیرفعال'}
+                        />
+                      </div>
+
+                      {ch.addToChannelEnabled === false ? (
+                        <p className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:bg-[#0B1F3A] dark:text-slate-400">
+                          قابلیت «افزودن به کانال» برای ربات {PLATFORM_LABELS[ch.platform]} غیرفعال است و دستور یا دکمه اتصال کانال در این ربات نمایش داده نمی شود. سایر ربات ها مستقل عمل می کنند.
+                        </p>
+                      ) : (
+                        <>
+                          {ch.addToChannelGuide?.requiredPermissions &&
+                            ch.addToChannelGuide.requiredPermissions.length > 0 && (
+                              <div className="space-y-1.5">
+                                <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                                  دسترسی های مورد نیاز مدیر کانال:
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {ch.addToChannelGuide.requiredPermissions.map((perm, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-[#0B1F3A] dark:text-slate-200"
+                                    >
+                                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                      {perm}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                          {ch.addToChannelGuide?.instructions &&
+                            ch.addToChannelGuide.instructions.length > 0 && (
+                              <ol className="list-inside list-decimal space-y-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">
+                                {ch.addToChannelGuide.instructions.map((step, idx) => (
+                                  <li key={idx}>{step}</li>
+                                ))}
+                              </ol>
+                            )}
+
+                          {ch.addToChannelGuide?.supportsDirectDeepLink &&
+                            ch.addToChannelGuide.deepLinkUrl && (
+                              <a
+                                href={ch.addToChannelGuide.deepLinkUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C59B27]/50 bg-[#C59B27]/15 px-3 py-2 text-[11px] font-bold text-[#0B1F3A] transition hover:bg-[#C59B27]/25 dark:text-[#E2C265]"
+                              >
+                                <PlusCircle className="h-3.5 w-3.5" />
+                                <span>افزودن ربات به کانال در تلگرام</span>
+                                <ExternalLink className="h-3 w-3 opacity-80" />
+                              </a>
+                            )}
+
+                          <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                            <Input
+                              label="بررسی و اتصال دستی کانال (@username یا شناسه عددی)"
+                              dir="ltr"
+                              value={channelInputDrafts[ch.platform] ?? ''}
+                              onChange={(e) =>
+                                setChannelInputDrafts((prev) => ({
+                                  ...prev,
+                                  [ch.platform]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                ch.platform === 'rubika'
+                                  ? 'مثال: @my_rubika_channel یا شناسه چت'
+                                  : 'مثال: @my_telegram_channel یا -1001234567890'
+                              }
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                                <input
+                                  type="checkbox"
+                                  className="h-3.5 w-3.5 accent-[#C59B27]"
+                                  checked={Boolean(channelSetAsDest[ch.platform] ?? true)}
+                                  onChange={(e) =>
+                                    setChannelSetAsDest((prev) => ({
+                                      ...prev,
+                                      [ch.platform]: e.target.checked,
+                                    }))
+                                  }
+                                />
+                                <span>تنظیم به عنوان مقصد اصلی انتشار</span>
+                              </label>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                isLoading={channelBusyKey === `verify:${ch.platform}`}
+                                onClick={() => void handleVerifyBotChannel(ch)}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                بررسی و اتصال کانال
+                              </Button>
+                            </div>
+                          </div>
+
+                          {Array.isArray(ch.connectedChannels) && ch.connectedChannels.length > 0 && (
+                            <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                              <p className="text-[11px] font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
+                                کانال های متصل شده
+                              </p>
+                              <div className="space-y-2">
+                                {ch.connectedChannels.map((item) => {
+                                  const st =
+                                    CONNECTED_CHANNEL_STATUS_LABELS[item.status] ??
+                                    CONNECTED_CHANNEL_STATUS_LABELS.error;
+                                  const destNorm = (ch.destination || '').trim().toLowerCase();
+                                  const isPrimary =
+                                    Boolean(destNorm) &&
+                                    (destNorm === (item.chatId || '').trim().toLowerCase() ||
+                                      (Boolean(item.username) &&
+                                        destNorm === item.username.trim().toLowerCase()));
+                                  const refForRecheck = item.username || item.chatId;
+                                  return (
+                                    <div
+                                      key={item.chatId || item.username}
+                                      className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-[#0B1F3A]"
+                                    >
+                                      <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <p className="truncate font-bold text-[#0B1F3A] dark:text-white">
+                                            {item.title || item.username || item.chatId}
+                                          </p>
+                                          <p
+                                            dir="ltr"
+                                            className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
+                                          >
+                                            {item.username
+                                              ? `${item.username}${item.chatId && item.chatId !== item.username ? ` (${item.chatId})` : ''}`
+                                              : item.chatId}
+                                          </p>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          <Badge variant={st.variant}>{st.label}</Badge>
+                                          {isPrimary && <Badge variant="gold">مقصد اصلی</Badge>}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                                        {item.permissions.canPostMessages !== undefined && (
+                                          <span
+                                            className={
+                                              item.permissions.canPostMessages
+                                                ? 'text-emerald-600 dark:text-emerald-400'
+                                                : 'text-rose-600 dark:text-rose-400'
+                                            }
+                                          >
+                                            ارسال پیام: {item.permissions.canPostMessages ? 'بله' : 'خیر'}
+                                          </span>
+                                        )}
+                                        {item.permissions.canEditMessages !== undefined && (
+                                          <span>
+                                            ویرایش: {item.permissions.canEditMessages ? 'بله' : 'خیر'}
+                                          </span>
+                                        )}
+                                        {item.permissions.canDeleteMessages !== undefined && (
+                                          <span>
+                                            حذف: {item.permissions.canDeleteMessages ? 'بله' : 'خیر'}
+                                          </span>
+                                        )}
+                                        {item.lastVerifiedAt && (
+                                          <span className="tabular-nums">
+                                            تایید: {formatDateTimeFa(item.lastVerifiedAt)}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {item.error && (
+                                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                                          {item.error}
+                                        </p>
+                                      )}
+
+                                      <div className="flex flex-wrap items-center justify-end gap-1.5 pt-0.5">
+                                        {!isPrimary && item.status === 'connected' && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            isLoading={
+                                              channelBusyKey === `primary:${ch.platform}:${item.chatId}`
+                                            }
+                                            onClick={() =>
+                                              void handleSelectPrimaryDestination(ch, item.chatId)
+                                            }
+                                          >
+                                            تنظیم به عنوان مقصد اصلی
+                                          </Button>
+                                        )}
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          isLoading={
+                                            channelBusyKey ===
+                                            `recheck:${ch.platform}:${refForRecheck}`
+                                          }
+                                          onClick={() =>
+                                            void handleVerifyBotChannel(ch, refForRecheck, isPrimary)
+                                          }
+                                        >
+                                          <RefreshCw className="h-3 w-3" />
+                                          بررسی مجدد
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          isLoading={
+                                            channelBusyKey === `delete:${ch.platform}:${item.chatId}`
+                                          }
+                                          onClick={() =>
+                                            void handleDisconnectBotChannel(ch, item.chatId)
+                                          }
+                                        >
+                                          <Trash2 className="h-3 w-3 text-rose-600" />
+                                          حذف
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
 
                     {/* Bot Commands */}

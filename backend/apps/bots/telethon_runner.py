@@ -298,7 +298,102 @@ class TelethonBotRunner:
                                 await sync_to_async(self._touch_heartbeat, thread_sensitive=True)(
                                     cfg.id, received=True
                                 )
-                                handled = await sync_to_async(handle_incoming_bot_event, thread_sensitive=True)(
+                                from .command_handler import (
+                                    get_bot_conversation_state,
+                                    get_bot_menu_buttons,
+                                    parse_incoming_text_to_command,
+                                    set_bot_conversation_state,
+                                )
+                                from .services import (
+                                    get_allowed_admin_ids_for_platform,
+                                    upsert_connected_channel,
+                                )
+                                from .telethon_service import _resolve_telethon_destination
+
+                                cur_state = get_bot_conversation_state(self.platform, chat_id, sender_id)
+                                parsed_cmd, parsed_q = parse_incoming_text_to_command(
+                                    text, is_callback=False, session_state=cur_state
+                                )
+                                if parsed_cmd == "/connect_channel" and parsed_q:
+                                    set_bot_conversation_state(self.platform, chat_id, sender_id, "")
+                                    allowed_admins = await sync_to_async(
+                                        get_allowed_admin_ids_for_platform, thread_sensitive=True
+                                    )(self.platform, cfg)
+                                    is_sender_admin = sender_id.strip() in allowed_admins
+                                    if allowed_admins and not is_sender_admin:
+                                        reply_text = "فقط مدیران مجاز ربات می توانند کانال جدید را به صورت دستی ثبت کنند."
+                                        buttons = _build_telethon_inline_buttons(
+                                            get_bot_menu_buttons(
+                                                "main",
+                                                is_admin=is_sender_admin,
+                                                add_to_channel_enabled=bool(getattr(cfg, "add_to_channel_enabled", True)),
+                                            )
+                                        )
+                                    else:
+                                        try:
+                                            target = _resolve_telethon_destination(parsed_q)
+                                            entity = await client.get_entity(target)
+                                            perms = await client.get_permissions(entity, me)
+                                            raw_cid = str(getattr(entity, "id", "") or parsed_q)
+                                            if raw_cid.isdigit() and not raw_cid.startswith("-100"):
+                                                raw_cid = f"-100{raw_cid}"
+                                            ch_title = str(
+                                                getattr(entity, "title", "") or getattr(entity, "first_name", "") or parsed_q
+                                            )
+                                            ch_uname = str(getattr(entity, "username", "") or "").strip()
+                                            is_creator = bool(getattr(perms, "is_creator", False))
+                                            ch_is_admin = bool(is_creator or getattr(perms, "is_admin", False))
+                                            can_post = bool(is_creator or getattr(perms, "post_messages", False))
+                                            rec_status = "connected" if (ch_is_admin and can_post) else "missing_permissions"
+                                            rec_err = (
+                                                ""
+                                                if rec_status == "connected"
+                                                else "حساب یا ربات تلگرام مکمل فاقد دسترسی مدیر/ارسال پیام در این کانال است."
+                                            )
+                                            saved = await sync_to_async(upsert_connected_channel, thread_sensitive=True)(
+                                                cfg,
+                                                {
+                                                    "chat_id": raw_cid,
+                                                    "title": ch_title,
+                                                    "username": f"@{ch_uname.lstrip('@')}" if ch_uname else "",
+                                                    "status": rec_status,
+                                                    "permissions": {
+                                                        "canPostMessages": can_post,
+                                                        "canEditMessages": bool(is_creator or getattr(perms, "edit_messages", False)),
+                                                        "canDeleteMessages": bool(is_creator or getattr(perms, "delete_messages", False)),
+                                                        "canManageChat": ch_is_admin,
+                                                    },
+                                                    "added_via": "bot_command",
+                                                    "error": rec_err,
+                                                },
+                                            )
+                                            reply_text = (
+                                                f"کانال «{saved['title']}» ({saved.get('username') or saved['chat_id']}) با موفقیت بررسی و متصل شد."
+                                                if rec_status == "connected"
+                                                else f"عدم تایید دسترسی در «{saved['title']}»:\n{rec_err}"
+                                            )
+                                        except Exception as v_exc:
+                                            reply_text = f"بررسی کانال ناموفق بود: {sanitize_telethon_error(str(v_exc), api_id=secrets.get('api_id', ''), api_hash=secrets.get('api_hash', ''), bot_token=secrets.get('bot_token', ''), session_string=secrets.get('session_string', ''), phone_number=secrets.get('phone_number', ''))}"
+                                        buttons = _build_telethon_inline_buttons(
+                                            get_bot_menu_buttons(
+                                                "main",
+                                                is_admin=is_sender_admin,
+                                                add_to_channel_enabled=bool(getattr(cfg, "add_to_channel_enabled", True)),
+                                            )
+                                        )
+                                    await client.send_message(
+                                        event.chat_id,
+                                        reply_text[:4096],
+                                        buttons=buttons,
+                                        reply_to=event.message.id if getattr(event, "message", None) else None,
+                                        link_preview=False,
+                                    )
+                                    await sync_to_async(self._touch_heartbeat, thread_sensitive=True)(
+                                        cfg.id, replied=True
+                                    )
+                                    return
+
+                                handled = await sync_to_async(handle_incoming_bot_event, thread_sensitive=False)(
                                     platform=self.platform,
                                     event=ev_payload,
                                 )

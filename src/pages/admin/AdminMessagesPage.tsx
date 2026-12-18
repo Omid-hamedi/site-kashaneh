@@ -705,7 +705,7 @@ export function AdminMessagesPage() {
         onClose={() => setEditorOpen(false)}
         title={editingMsg ? 'ویرایش پیام و تنظیمات نمایش' : 'ایجاد پیام، اطلاعیه یا آموزش جدید'}
         description="تنظیم ظاهر، صفحات هدف، زمان بندی و پیش نمایش زنده پیش از انتشار"
-        maxWidthClass="max-w-4xl max-h-[92vh] overflow-y-auto"
+        maxWidthClass="max-w-4xl"
       >
         <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
           {/* Live Preview Surface */}

@@ -4,6 +4,9 @@ from __future__ import annotations
 from django.urls import path
 
 from .views import (
+    AdminBotChannelDeleteView,
+    AdminBotChannelDestinationView,
+    AdminBotChannelVerifyView,
     AdminBotConfigDetailView,
     AdminBotConfigListView,
     AdminBotConnectionCheckView,
@@ -42,6 +45,21 @@ urlpatterns = [
         "admin/bots/<str:platform>/check/",
         AdminBotConnectionCheckView.as_view(),
         name="admin-bots-check",
+    ),
+    path(
+        "admin/bots/<str:platform>/channels/verify/",
+        AdminBotChannelVerifyView.as_view(),
+        name="admin-bots-channels-verify",
+    ),
+    path(
+        "admin/bots/<str:platform>/channels/select-destination/",
+        AdminBotChannelDestinationView.as_view(),
+        name="admin-bots-channels-select-destination",
+    ),
+    path(
+        "admin/bots/<str:platform>/channels/<str:channel_id>/",
+        AdminBotChannelDeleteView.as_view(),
+        name="admin-bots-channels-delete",
     ),
     path(
         "admin/bots/<str:platform>/preview/",

@@ -110,10 +110,10 @@ FUTURE_EXTERNAL_SERVICES_CATALOG: tuple[dict[str, str], ...] = (
         "status_note": "در این مرحله بدون تغییر از مسیر فعلی سرور استفاده می کند و آماده اتصال به مدیریت پروکسی در فاز بعد است.",
     },
     {
-        "service_key": "neshan",
-        "display_name": "سرویس نقشه و مسیریابی نشان",
+        "service_key": "maps",
+        "display_name": "سرویس نقشه و مسیریابی (OpenFreeMap / Nominatim / OSRM)",
         "category": "maps",
-        "status_note": "مسیر مستقیم فعلی حفظ شده است و آماده مدیریت وضعیت و سیاست اتصال در فازهای بعدی است.",
+        "status_note": "مسیر مستقیم سمت سرور با OpenFreeMap و MapLibre GL JS فعال است و کنترل کامل آن در بخش مدیریت نقشه انجام می شود.",
     },
     {
         "service_key": "other_messengers",

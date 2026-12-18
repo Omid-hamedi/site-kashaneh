@@ -624,7 +624,7 @@ export function AdminAboutContactSettingsPage() {
           {/* Section 3: Contact Us Page Settings */}
           <AdminSection
             title="۳. تنظیمات صفحه «تماس با ما» و موقعیت دفتر"
-            description="شماره های تماس، ساعات کاری، لینک شبکه ها و انتخاب موقعیت دقیق روی نقشه نشان."
+            description="شماره های تماس، ساعات کاری، لینک شبکه ها و انتخاب موقعیت دقیق روی نقشه."
             icon={<Phone className="h-4 w-4" />}
             persistKey="contact_office_map"
             variant="jade"
@@ -817,7 +817,7 @@ export function AdminAboutContactSettingsPage() {
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
               <div className="flex items-center gap-2 text-xs font-bold text-[#0B1F3A] dark:text-white">
                 <MapPin className="h-4 w-4 text-[#C59B27]" />
-                <span>انتخاب موقعیت دقیق دفتر روی نقشه نشان</span>
+                <span>انتخاب موقعیت دقیق دفتر روی نقشه</span>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Input
@@ -840,6 +840,8 @@ export function AdminAboutContactSettingsPage() {
                 address={config.officeAddress}
                 approximateMode={false}
                 pickerMode={isAdmin}
+                searchable={isAdmin}
+                autoReverseOnPick={isAdmin}
                 locationSelected={config.officeLatitude !== null && config.officeLongitude !== null}
                 coordinates={
                   config.officeLatitude !== null && config.officeLongitude !== null

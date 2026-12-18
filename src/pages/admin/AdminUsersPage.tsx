@@ -99,6 +99,10 @@ const SUBSECTION_LABELS: Record<string, string> = {
   restore: 'بازگرداندن اطلاعات از سطل بازیافت',
   permanent_delete: 'پاک کردن دائمی اطلاعات',
   audit_logs: 'مشاهده تاریخچه پاک سازی اطلاعات',
+  styles: 'مدیریت استایل های نقشه',
+  display: 'تنظیمات نمایش و لایه های نقشه',
+  tools: 'ابزارهای تحلیلی نقشه',
+  providers: 'ارائه دهندگان جستجو و مسیریابی',
 };
 
 function buildEmptyCrudMap(): Record<string, CrudGrantMap> {

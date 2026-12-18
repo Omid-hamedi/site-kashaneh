@@ -395,8 +395,9 @@ export function AdminPropertiesPage() {
                         <p className="font-semibold text-slate-700 dark:text-slate-200">
                           {item.assigneeName ?? item.advisor.name}
                         </p>
-                        <p className="mt-0.5">ثبت: {formatDateFa(item.createdAt)}</p>
-                        {item.expiresAt && <p>انقضا: {formatDateFa(item.expiresAt)}</p>}
+                        <p className="mt-0.5">
+                          تاریخ ثبت ملک: {formatDateFa(item.registrationDate || item.createdAt)}
+                        </p>
                       </td>
                       <td className="space-y-1.5 px-4 py-3.5">
                         <StatusIndicator

@@ -208,7 +208,7 @@ class Stage16ExternalProxyManagerTests(unittest.TestCase):
             compose_src = compose_path.read_text(encoding="utf-8")
             self.assertIn("NO_PROXY:", compose_src)
             self.assertIn("botapi.rubika.ir", compose_src)
-            self.assertIn("api.neshan.org", compose_src)
+            self.assertIn("tiles.openfreemap.org", compose_src)
 
         # 6) Express & Frontend contracts + strict Zero ZWNJ
         pkg_src = (ROOT_DIR / "package.json").read_text(encoding="utf-8")

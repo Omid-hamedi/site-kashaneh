@@ -88,7 +88,7 @@
 - `backend/config/urls.py`       مسیریابی اصلی `/api/v1/`
 - `backend/apps/accounts/`       کاربران، ورود، نقش های مدیریتی و امنیت نشست
 - `backend/apps/properties/`     آگهی های املاک، اعتبارسنجی و تقریب مختصات جغرافیایی (`geo.py`),
-                                 اطلاعات محرمانه و مایگریشن نقشه نشان (`0003_neshan_property_locations.py`)
+                                 اطلاعات محرمانه و سرویس نقشه OpenFreeMap (`map_service.py`)
 - `backend/apps/media_files/`    آپلود، جایگزینی و مدیریت متادیتای تصویر و ویدئو
 - `backend/apps/analytics/`      گزارش ها و نمودارهای واقعی با فیلتر زمانی
 - `backend/apps/cms_settings/`   تنظیمات برند، نشان تجاری، چت بات و سؤالات پیشنهادی،
@@ -101,7 +101,7 @@
 - `backend/apps/audit/`          گزارش های ثبت وقایع و دسترسی محرمانه
 - `backend/scripts/`             اسکریپت های `backup_postgres.sh`، `restore_postgres.sh`
                                  و `verify_deploy.sh`
-- `backend/tests/`               آزمون های خودکار بخش های بک اند (شامل `test_stage12_neshan_location.py`)
+- `backend/tests/`               آزمون های خودکار بخش های بک اند (شامل `test_stage12_openfreemap_location.py`)
 
 
 ================================================================================
@@ -129,8 +129,7 @@
 - `VITE_API_BASE_URL`: آدرس پایه بک اند Django (در حالت سرو یکپارچه Nginx خالی بگذارید)
 - `VITE_REMOTE_API_ENABLED`: اگر فرانت اند باید مستقیم به بک اند Django متصل شود مقدار `true`
   و در حالت سرور محلی Express مقدار `false` تنظیم شود.
-- `VITE_NESHAN_MAP_API_KEY`: کلید نقشه وب نشان (Web Map Key) دارای محدودیت دامنه برای رندر
-  نقشه در مرورگر (هرگز کلید سرویس سمت سرور را در این متغیر قرار ندهید).
+- `MAP_STYLE_URL`: آدرس استایل برداری OpenFreeMap (پیش فرض: `https://tiles.openfreemap.org/styles/liberty`) بدون نیاز به کلید API.
 
 ب) متغیرهای بک اند (`backend/.env.example` و `backend/.env.prod.example`):
 - هسته Django: `DJANGO_ENV`, `DJANGO_SETTINGS_MODULE`, `DJANGO_SECRET_KEY`,
@@ -147,10 +146,9 @@
 - رسانه و ذخیره سازی: `MEDIA_ROOT`, `PRIVATE_MEDIA_ROOT`, `MAX_IMAGES_PER_PROPERTY`,
   `DEFAULT_MAX_VIDEO_SIZE_MB`, `ALLOWED_IMAGE_EXTENSIONS`, `ALLOWED_VIDEO_EXTENSIONS`,
   `USE_X_ACCEL_REDIRECT`
-- نقشه نشان (Backend & Docker Build):
-  `MAP_PROVIDER=neshan`, `DEFAULT_MAP_CENTER`, `DEFAULT_MAP_ZOOM=13`,
-  `MAP_API_KEY` (کلید محرمانه سرویس نشان فقط در سمت سرور),
-  `VITE_NESHAN_MAP_API_KEY` (در زمان بیلد Docker از طریق `docker-compose.prod.yml` و `Dockerfile.frontend`)
+- نقشه OpenFreeMap + MapLibre GL JS (Backend):
+  `MAP_PROVIDER=openfreemap`, `DEFAULT_MAP_CENTER_LAT=38.0792`, `DEFAULT_MAP_CENTER_LNG=46.2887`,
+  `DEFAULT_MAP_ZOOM=13`, `MAP_STYLE_URL`, `NOMINATIM_BASE_URL`, `PHOTON_BASE_URL`, `OSRM_BASE_URL`
 - ربات های تلگرام و روبیکا:
   `BOTS_INTERNAL_SECRET`,
   `TELEGRAM_BOT_ENABLED`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID`,
@@ -371,72 +369,45 @@
 محدوده تقریبی عمومی، جستجوی زنده مکان، تبدیل مختصات به نشانی (Reverse Geocoding)
 و مدیریت مستقل «مکان های ذخیره شده» برای مدیران است.
 
-الف) تفکیک کلیدهای API نشان (امنیت کامل کلید سمت سرور):
-۱. کلید نمایش نقشه وب (Frontend فقط):
-   - از پورتال توسعه دهندگان نشان (`https://platform.neshan.org`) یک کلید از نوع
-     **نقشه وب (Web Map)** بسازید و حتما در تنظیمات آن دامنه مجاز (HTTP Referrer)
-     شامل `localhost:3000` و دامنه سایت تولید را ثبت کنید.
-   - نام متغیر محیطی: `VITE_NESHAN_MAP_API_KEY`
-۲. کلید جستجوی مکان و تبدیل نشانی (Backend فقط — محرمانه):
-   - یک کلید جداگانه برای وب سرویس (Service API شامل Search API و Reverse Geocoding)
-     بسازید.
-   - نام متغیر محیطی در سرور (`.env` یا `backend/.env`): `NESHAN_SEARCH_API_KEY`
-     (یا در صورت یکی بودن کلید سرویس سرور، `MAP_API_KEY`).
-   - این کلید هرگز در کدهای فرانت اند یا متغیرهای `VITE_*` قرار نمی گیرد و تمام
-     درخواست های جستجو از طریق Proxy سمت سرور ارسال و rate-limit می شوند.
+الف) معماری بدون کلید API:
+- موتور نقشه فرانت اند صرفا **OpenFreeMap + MapLibre GL JS** است (استایل های داخلی:
+  `liberty`, `bright`, `positron`, `dark`, `fiord` به علاوه استایل سفارشی HTTPS معتبر).
+- پلاگین نمایش صحیح متون فارسی و راست به چپ (`mapbox-gl-rtl-text.js`) به صورت محلی
+  در مسیر `/vendor/mapbox-gl-rtl-text.js` میزبانی می شود.
 
-ب) محل تنظیم متغیرهای محیطی و Docker:
-- در ریشه پروژه (`.env` بر پایه `.env.example`):
-  `VITE_NESHAN_MAP_API_KEY="web.xxxxxxxx"`
-  `NESHAN_SEARCH_API_KEY="service.xxxxxxxx"`
-- در محیط تولید Docker (`backend/.env` و `docker-compose.prod.yml` / `Dockerfile.frontend`):
-  مقدار `VITE_NESHAN_MAP_API_KEY` به عنوان build-arg به مرحله بیلد فرانت اند ارسال می شود
-  و مقدار `NESHAN_SEARCH_API_KEY` فقط در کانتینر بک اند و فایل های env سرور نگهداری می شود.
+ب) متغیرهای محیطی نقشه در سرور:
+- `MAP_PROVIDER="openfreemap"`
+- `MAP_STYLE_URL="https://tiles.openfreemap.org/styles/liberty"`
+- `NOMINATIM_BASE_URL="https://nominatim.openstreetmap.org"`
+- `PHOTON_BASE_URL="https://photon.komoot.io"`
+- `OSRM_BASE_URL="https://router.project-osrm.org"`
 
-ج) امکانات جستجوی مکان و تبدیل مختصات:
-- در کادر جستجوی بالای نقشه (در فرم ثبت/ویرایش ملک پنل مدیریت، فرم ثبت آگهی،
-  بخش کشویی «جستجو روی نقشه نشان» در صفحه فهرست املاک عمومی، و صفحه مکان های ذخیره شده):
-  با تایپ حداقل ۲ کاراکتر (یا زدن کلید Enter / دکمه جستجو)، فهرست مرتب نتایج
-  از `GET /api/neshan/search/` (و `/api/v1/neshan/search/`) نمایش داده می شود.
-- با کلیک روی هر نتیجه، مرکز نقشه روی همان نقطه جابجا شده و نشانگر قابل کشیدن قرار می گیرد
-  تا کاربر/مدیر بتواند در صورت نیاز موقعیت را به صورت دستی تنظیم دقیق کند.
-- جستجو هیچ رکوردی را به صورت خودکار در دیتابیس ذخیره نمی کند و ذخیره نهایی تنها
-  با کلیک صریح دکمه ذخیره انجام می شود.
-- با زدن دکمه «دریافت نشانی متنی این نقطه»، سرویس `GET /api/neshan/reverse/`
-  نشانی متنی را استخراج می کند.
+ج) امکانات جستجو، تبدیل نشانی، اندازه گیری و مسیریابی:
+- جستجوی زنده مکان (`GET /api/v1/map/search/`), تبدیل مختصات به نشانی
+  (`GET /api/v1/map/reverse/`), تبدیل نشانی به مختصات (`POST /api/v1/map/geocode/`),
+  مسیریابی OSRM (`POST /api/v1/map/route/`) و محاسبات مسافت و مساحت چندضلعی
+  (`POST /api/v1/map/measure/`).
+- در صورت نبود دسترسی اینترنت یا خاموش بودن سرویس، خطای شفاف فارسی برگردانده می شود
+  و هیچ آدرس یا مسیر ساختگی تولید نمی گردد.
 
-د) مدیریت مکان های ذخیره شده (مخصوص مدیران):
-- مسیر صفحه در پنل مدیریت: `/admin/saved-locations` (با عنوان «مکان های ذخیره شده» در سایدبار)
-- کامپوننت صفحه: `src/pages/admin/AdminSavedLocationsPage.tsx`
-- امکانات: ثبت مکان جدید با جستجو یا کلیک روی نقشه، جستجو در فهرست، تمرکز نقشه با
-  دکمه «مشاهده روی نقشه»، ویرایش نام/مختصات/توضیحات، و حذف با پنجره تایید.
-- ایزوله سازی کامل: مکان های ذخیره شده در جدول مستقل `kashaneh_saved_locations`
-  (مدل `SavedLocation` در مایگریشن `0004_saved_location.py`) نگهداری می شوند و
-  هیچ وابستگی یا کلید خارجی به `Property` ندارند؛ بنابراین حذف یا تغییر هیچ مکان
-  ذخیره شده ای بر موقعیت جغرافیایی املاک ثبت شده اثر نمی گذارد.
+د) مدیریت مکان های ذخیره شده و تنظیمات نقشه (مخصوص مدیران):
+- صفحه تنظیمات نقشه: `/admin/map-settings` (`AdminMapSettingsPage.tsx`)
+- صفحه مکان های ذخیره شده: `/admin/saved-locations` (`AdminSavedLocationsPage.tsx`)
+- ایزوله سازی کامل: مکان های ذخیره شده در جدول مستقل `kashaneh_saved_locations` نگهداری می شوند.
 
-ه) مسیر APIهای نقشه نشان و مکان های ذخیره شده:
-- عمومی (بدون احراز هویت — فقط محدوده تقریبی ۲ رقم اعشار حدود ۱.۱ کیلومتر):
-  - `GET /api/v1/properties/<code_or_slug>/location/`
-- عمومی با نرخ محدود (`30/minute` Proxy سمت سرور بدون افشای کلید):
-  - `GET /api/neshan/search/?q=...&lat=...&lng=...` و `/api/v1/neshan/search/`
-  - `GET /api/neshan/reverse/?lat=...&lng=...` و `/api/v1/neshan/reverse/`
-- مدیریتی (نیازمند JWT مدیر و بررسی دسترسی در بک اند):
-  - `GET / POST / PUT / PATCH / DELETE /api/v1/admin/properties/<property_id>/location/`
-  - `GET / POST /api/admin/saved-locations/` و `/api/v1/admin/saved-locations/`
-  - `GET / PUT / PATCH / DELETE /api/admin/saved-locations/<location_id>/` و `/api/v1/admin/saved-locations/<location_id>/`
+ه) مسیر APIهای نقشه OpenFreeMap:
+- عمومی: `GET /api/v1/map/config/`, `GET /api/v1/properties/<code_or_slug>/location/`
+- سرویس های مکانی با محدودیت نرخ: `GET /api/v1/map/search/`, `GET /api/v1/map/reverse/`,
+  `GET /api/v1/map/divisions/provinces/`, `GET /api/v1/map/divisions/provinces/<id>/cities/`,
+  `POST /api/v1/map/measure/`, `POST /api/v1/map/route/`
+- مدیریتی: `GET/PUT /api/v1/admin/map/settings/`, `POST /api/v1/admin/map/settings/reset/`,
+  `POST /api/v1/admin/map/styles/test/`, `GET /api/v1/map/status/`,
+  `GET/POST/PUT/DELETE /api/v1/admin/saved-locations/`
 
-و) روش آزمایش و رفع خطاهای متداول نقشه نشان:
-۱. بررسی اعتبارسنجی جغرافیایی، سرویس جستجوی نشان و ایزوله بودن مکان های ذخیره شده:
-   `python3 backend/tests/test_stage12_neshan_location.py`
+و) روش آزمایش:
+   `python3 backend/tests/test_stage12_openfreemap_location.py`
    و در محیط Docker کامل Django:
    `docker compose --env-file backend/.env -f docker-compose.prod.yml run --rm web python manage.py test`
-۲. اگر خطای «کلید وب سرویس جستجوی نشان در تنظیمات سرور ثبت نشده است» نمایش داده شد:
-   - متغیر `NESHAN_SEARCH_API_KEY` (یا `MAP_API_KEY`) را در `.env` / `backend/.env`
-     با کلید معتبر Service نشان مقداردهی کرده و سرور را مجددا راه اندازی کنید.
-۳. اگر نقشه پایه نمایش داده نشد:
-   - بررسی کنید `VITE_NESHAN_MAP_API_KEY` در `.env` تنظیم و دامنه فعلی در پورتال
-     نشان مجاز شده باشد.
 
 ================================================================================
 ۱۶. مدیریت سئو، sitemap.xml و robots.txt
@@ -500,6 +471,6 @@
 [ ] بررسی عدم وجود گزینه بایگانی و محدود شدن ربات ها به تلگرام و روبیکا در UI و بک اند
 [ ] بررسی عملکرد قیمت هر متر مربع، صفحه ورود کاربران، و تنظیمات درباره ما و تماس با ما
 [ ] بررسی عملکرد چت بات هوشمند و نمایش صحیح سؤالات پیشنهادی فعال
-[ ] بررسی تنظیم `VITE_NESHAN_MAP_API_KEY` و نمایش فقط محدوده تقریبی در صفحه عمومی ملک
+[ ] بررسی عملکرد نقشه OpenFreeMap + MapLibre GL JS و نمایش فقط محدوده تقریبی در صفحه عمومی ملک
 [ ] بررسی واکنش گرایی در موبایل، تبلت و دسکتاپ با چیدمان کامل راست چین (RTL)
 ================================================================================

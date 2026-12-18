@@ -523,8 +523,13 @@ def _build_telethon_inline_buttons(buttons: list[list[dict[str, str]]] | None):
         row_items: list[Any] = []
         for btn in row:
             text = str(btn.get("text") or "").strip()
-            cb_id = str(btn.get("id") or "").strip()
-            if not text or not cb_id:
+            if not text:
+                continue
+            if btn.get("url"):
+                row_items.append(Button.url(text, str(btn["url"])))
+                continue
+            cb_id = str(btn.get("id") or btn.get("callback_data") or "").strip()
+            if not cb_id:
                 continue
             row_items.append(Button.inline(text, data=cb_id.encode("utf-8")[:64]))
         if row_items:
@@ -917,3 +922,60 @@ class TelethonAdapter:
             await client.delete_messages(entity, [msg_id], revoke=True)
 
         self._execute_across_proxy_candidates(_op)
+
+    def verify_channel_access(self, channel_ref: str) -> dict[str, Any]:
+        from .adapters import BotConfigurationError
+
+        clean_dest = str(channel_ref or "").strip()
+        if not clean_dest:
+            raise BotConfigurationError("شناسه یا نام کاربری کانال برای تلگرام مکمل خالی است.")
+        target = _resolve_telethon_destination(clean_dest)
+
+        async def _op(client, _secrets, _spec):
+            entity = await client.get_entity(target)
+            me = await client.get_me()
+            perms = await client.get_permissions(entity, me)
+            raw_id = getattr(entity, "id", "")
+            chat_id = str(raw_id or clean_dest)
+            if str(chat_id).isdigit() and not str(chat_id).startswith("-100"):
+                chat_id = f"-100{chat_id}"
+            title = str(getattr(entity, "title", "") or getattr(entity, "first_name", "") or clean_dest)
+            uname = str(getattr(entity, "username", "") or "").strip()
+            username = f"@{uname.lstrip('@')}" if uname else ""
+            is_creator = bool(getattr(perms, "is_creator", False))
+            is_admin = bool(is_creator or getattr(perms, "is_admin", False))
+            can_post = bool(is_creator or getattr(perms, "post_messages", False))
+            permissions = {
+                "canPostMessages": can_post,
+                "canEditMessages": bool(is_creator or getattr(perms, "edit_messages", False)),
+                "canDeleteMessages": bool(is_creator or getattr(perms, "delete_messages", False)),
+                "canManageChat": bool(is_admin),
+            }
+            if not is_admin:
+                return {
+                    "chat_id": chat_id,
+                    "title": title,
+                    "username": username,
+                    "status": "missing_permissions",
+                    "permissions": permissions,
+                    "error": "حساب یا ربات تلگرام مکمل هنوز مدیر این کانال نیست.",
+                }
+            if not can_post:
+                return {
+                    "chat_id": chat_id,
+                    "title": title,
+                    "username": username,
+                    "status": "missing_permissions",
+                    "permissions": permissions,
+                    "error": "دسترسی ارسال پست در این کانال برای تلگرام مکمل فعال نیست.",
+                }
+            return {
+                "chat_id": chat_id,
+                "title": title,
+                "username": username,
+                "status": "connected",
+                "permissions": permissions,
+                "error": "",
+            }
+
+        return self._execute_across_proxy_candidates(_op)

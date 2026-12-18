@@ -20,6 +20,51 @@ export interface AdTemplateFieldConfig {
 
 export type AdTemplateMediaOrder = 'primary_first' | 'gallery_order' | 'videos_first';
 
+export type AdTemplateLocationDisplayMode =
+  | 'none'
+  | 'city_neighbourhood'
+  | 'approximate'
+  | 'link_only'
+  | 'exact_internal';
+
+export const AD_LOCATION_DISPLAY_MODES: Array<{
+  key: AdTemplateLocationDisplayMode;
+  level: number;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'none',
+    level: 1,
+    label: 'عدم نمایش موقعیت',
+    description: 'هیچ داده مکانی یا لینک نقشه ای در متن آگهی قرار نمی گیرد.',
+  },
+  {
+    key: 'city_neighbourhood',
+    level: 2,
+    label: 'فقط نام شهر و محله',
+    description: 'تنها نام استان، شهر و محله بدون مختصات و لینک نقشه نمایش داده می شود.',
+  },
+  {
+    key: 'approximate',
+    level: 3,
+    label: 'موقعیت تقریبی + لینک محدوده',
+    description: 'محدوده تقریبی و لینک مشاهده محدوده تقریبی روی نقشه عمومی نمایش داده می شود.',
+  },
+  {
+    key: 'link_only',
+    level: 4,
+    label: 'لینک مشاهده موقعیت در سایت / نقشه',
+    description: 'لینک صفحه ملک در سایت یا نقشه عمومی OpenStreetMap درج می شود.',
+  },
+  {
+    key: 'exact_internal',
+    level: 5,
+    label: 'موقعیت دقیق (فقط پیش نمایش داخلی مدیریت)',
+    description: 'مختصات و نشانی دقیق تنها در پیش نمایش داخلی پنل نمایش داده می شود و در انتشار عمومی کانال ها مسدود است.',
+  },
+];
+
 export interface AdTemplateMediaPolicy {
   includeMedia: boolean;
   maxImages: number;
@@ -54,6 +99,8 @@ export interface StoredAdTemplate {
   includeContactInfo: boolean;
   includeSocialLinks: boolean;
   includeSiteUrl: boolean;
+  locationDisplayMode?: AdTemplateLocationDisplayMode;
+  includeMapLink?: boolean;
   includeMedia: boolean;
   maxImages: number;
   includeVideo: boolean;
@@ -133,6 +180,17 @@ export const AVAILABLE_AD_FIELD_CATALOG: Array<{
   { field_key: 'deal_type_label', default_label: 'نوع معامله', kind: 'core' },
   { field_key: 'location', default_label: 'محدوده', kind: 'core' },
   { field_key: 'city_district', default_label: 'شهر و محله', kind: 'core' },
+  { field_key: 'province', default_label: 'استان', kind: 'location' },
+  { field_key: 'city', default_label: 'شهر', kind: 'location' },
+  { field_key: 'neighbourhood', default_label: 'محله', kind: 'location' },
+  { field_key: 'street', default_label: 'خیابان یا گذر عمومی', kind: 'location' },
+  { field_key: 'public_address', default_label: 'نشانی عمومی ملک', kind: 'location' },
+  { field_key: 'location_notes', default_label: 'توضیحات موقعیت مکانی', kind: 'location' },
+  { field_key: 'coordinates', default_label: 'مختصات جغرافیایی', kind: 'location' },
+  { field_key: 'map_link', default_label: 'لینک نقشه OpenStreetMap', kind: 'location' },
+  { field_key: 'location_link', default_label: 'لینک مشاهده موقعیت ملک', kind: 'location' },
+  { field_key: 'map_preview', default_label: 'خلاصه موقعیت روی نقشه', kind: 'location' },
+  { field_key: 'boundary', default_label: 'وضعیت محدوده و مرز ثبت شده', kind: 'location' },
   { field_key: 'area', default_label: 'متراژ', kind: 'core', default_suffix: 'متر مربع' },
   { field_key: 'land_area', default_label: 'مساحت زمین', kind: 'core', default_suffix: 'متر مربع' },
   { field_key: 'bedrooms', default_label: 'تعداد خواب', kind: 'core', default_suffix: 'خواب' },
@@ -828,6 +886,25 @@ export function normalizeAdTemplateInput(
     out.includeSiteUrl = v === undefined && !partial ? true : Boolean(v);
   }
 
+  if ('location_display_mode' in raw || 'locationDisplayMode' in raw || !partial) {
+    const rawMode = String(raw.location_display_mode ?? raw.locationDisplayMode ?? 'approximate').trim();
+    const validModes: AdTemplateLocationDisplayMode[] = [
+      'none',
+      'city_neighbourhood',
+      'approximate',
+      'link_only',
+      'exact_internal',
+    ];
+    out.locationDisplayMode = validModes.includes(rawMode as AdTemplateLocationDisplayMode)
+      ? (rawMode as AdTemplateLocationDisplayMode)
+      : 'approximate';
+  }
+
+  if ('include_map_link' in raw || 'includeMapLink' in raw || !partial) {
+    const v = raw.include_map_link ?? raw.includeMapLink;
+    out.includeMapLink = v === undefined && !partial ? true : Boolean(v);
+  }
+
   if ('include_media' in raw || 'includeMedia' in raw || !partial) {
     const v = raw.include_media ?? raw.includeMedia;
     out.includeMedia = v === undefined && !partial ? true : Boolean(v);
@@ -880,6 +957,8 @@ export function serializeAdTemplate(tmpl: StoredAdTemplate) {
     include_contact_info: tmpl.includeContactInfo,
     include_social_links: tmpl.includeSocialLinks,
     include_site_url: tmpl.includeSiteUrl,
+    location_display_mode: tmpl.locationDisplayMode || 'approximate',
+    include_map_link: tmpl.includeMapLink ?? true,
     include_media: tmpl.includeMedia ?? true,
     max_images: typeof tmpl.maxImages === 'number' ? tmpl.maxImages : 5,
     include_video: tmpl.includeVideo ?? false,
@@ -1111,12 +1190,93 @@ function resolveFieldValue(opts: {
   if (fkey === 'deal_type_label') {
     return { value: String(propertyData.deal_type_label ?? propertyData.dealTypeLabel ?? '').trim(), isCompleteBlock: false };
   }
+  const locMode: AdTemplateLocationDisplayMode = template.locationDisplayMode || 'approximate';
+  const allowExact = Boolean(propertyData.__allowExactLocation);
+  const effectiveLocMode: AdTemplateLocationDisplayMode =
+    locMode === 'exact_internal' && !allowExact ? 'approximate' : locMode;
+
+  const rawPubLat = Number(propertyData.public_latitude ?? propertyData.publicLatitude);
+  const rawPubLng = Number(propertyData.public_longitude ?? propertyData.publicLongitude);
+  const hasPubCoords =
+    Boolean(propertyData.location_selected ?? propertyData.locationSelected) &&
+    Number.isFinite(rawPubLat) &&
+    Number.isFinite(rawPubLng);
+  const rawExactLat = Number(propertyData.exact_lat ?? propertyData.latitude);
+  const rawExactLng = Number(propertyData.exact_lng ?? propertyData.longitude);
+  const hasExactCoords = allowExact && Number.isFinite(rawExactLat) && Number.isFinite(rawExactLng);
+
+  const chosenLat = hasExactCoords ? rawExactLat : hasPubCoords ? rawPubLat : null;
+  const chosenLng = hasExactCoords ? rawExactLng : hasPubCoords ? rawPubLng : null;
+  const osmUrl =
+    chosenLat !== null && chosenLng !== null
+      ? `https://www.openstreetmap.org/?mlat=${chosenLat.toFixed(hasExactCoords ? 6 : 2)}&mlon=${chosenLng.toFixed(hasExactCoords ? 6 : 2)}#map=${hasExactCoords ? 16 : 13}/${chosenLat.toFixed(hasExactCoords ? 6 : 2)}/${chosenLng.toFixed(hasExactCoords ? 6 : 2)}`
+      : '';
+  const siteUrl = (contactCtx.publicSiteUrl || '').trim().replace(/\/+$/, '');
+  const propSlug = String(propertyData.slug ?? propertyData.code ?? '').trim();
+  const siteMapUrl = siteUrl && propSlug ? `${siteUrl}/properties/${propSlug}#map` : osmUrl;
+
+  if (fkey === 'province') {
+    if (effectiveLocMode === 'none') return { value: '', isCompleteBlock: false };
+    return { value: String(propertyData.province ?? 'آذربایجان شرقی').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'city') {
+    if (effectiveLocMode === 'none') return { value: '', isCompleteBlock: false };
+    return { value: String(propertyData.city ?? 'تبریز').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'neighbourhood') {
+    if (effectiveLocMode === 'none') return { value: '', isCompleteBlock: false };
+    return { value: String(propertyData.district ?? propertyData.neighbourhood ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'street') {
+    if (effectiveLocMode === 'none' || effectiveLocMode === 'city_neighbourhood') return { value: '', isCompleteBlock: false };
+    return { value: String(propertyData.street ?? propertyData.main_street ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'public_address') {
+    if (effectiveLocMode === 'none') return { value: '', isCompleteBlock: false };
+    return { value: String(propertyData.public_location_label ?? propertyData.publicLocationLabel ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'location_notes') {
+    if (effectiveLocMode === 'none') return { value: '', isCompleteBlock: false };
+    return { value: String(propertyData.location_notes ?? propertyData.locationNotes ?? '').trim(), isCompleteBlock: false };
+  }
+  if (fkey === 'coordinates') {
+    if (effectiveLocMode === 'none' || effectiveLocMode === 'city_neighbourhood' || chosenLat === null || chosenLng === null) {
+      return { value: '', isCompleteBlock: false };
+    }
+    const prec = hasExactCoords ? 6 : 2;
+    return {
+      value: `${chosenLat.toFixed(prec)}, ${chosenLng.toFixed(prec)}${hasExactCoords ? ' (دقیق داخلی)' : ' (محدوده تقریبی)'}`,
+      isCompleteBlock: false,
+    };
+  }
+  if (fkey === 'map_link') {
+    if (effectiveLocMode === 'none' || effectiveLocMode === 'city_neighbourhood') return { value: '', isCompleteBlock: false };
+    return { value: osmUrl, isCompleteBlock: false };
+  }
+  if (fkey === 'location_link') {
+    if (effectiveLocMode === 'none' || effectiveLocMode === 'city_neighbourhood') return { value: '', isCompleteBlock: false };
+    return { value: siteMapUrl, isCompleteBlock: false };
+  }
+  if (fkey === 'map_preview') {
+    if (effectiveLocMode === 'none' || effectiveLocMode === 'city_neighbourhood') return { value: '', isCompleteBlock: false };
+    const lbl = String(propertyData.public_location_label ?? propertyData.publicLocationLabel ?? '').trim();
+    return { value: [lbl, osmUrl].filter(Boolean).join(' - '), isCompleteBlock: false };
+  }
+  if (fkey === 'boundary') {
+    if (effectiveLocMode === 'none' || effectiveLocMode === 'city_neighbourhood') return { value: '', isCompleteBlock: false };
+    const poly = propertyData.boundary_polygon ?? propertyData.boundaryPolygon;
+    if (Array.isArray(poly) && poly.length >= 3) {
+      return { value: `محدوده مرزی روی نقشه مشخص شده (${poly.length} نقطه)`, isCompleteBlock: false };
+    }
+    return { value: '', isCompleteBlock: false };
+  }
   if (fkey === 'location' || fkey === 'city_district') {
+    if (effectiveLocMode === 'none') return { value: '', isCompleteBlock: false };
     const city = String(propertyData.city ?? 'تبریز').trim();
     const district = String(propertyData.district ?? '').trim();
     const locLabel = String(propertyData.public_location_label ?? propertyData.publicLocationLabel ?? '').trim();
     const base = district ? `${city} - ${district}` : city;
-    if (fkey === 'location' && locLabel && !base.includes(locLabel)) {
+    if (fkey === 'location' && locLabel && !base.includes(locLabel) && effectiveLocMode !== 'city_neighbourhood') {
       return { value: `${base} (${locLabel})`, isCompleteBlock: false };
     }
     return { value: base, isCompleteBlock: false };
@@ -1306,8 +1466,19 @@ export function renderAdWithTemplate(opts: {
   contactCtx?: Partial<AdContactContext>;
   includePrice?: boolean;
   confidentialValues?: Record<string, unknown> | null;
+  allowExactLocation?: boolean;
 }) {
-  const { template, propertyData, includePrice = true, confidentialValues } = opts;
+  const { template, propertyData, includePrice = true, confidentialValues, allowExactLocation = false } = opts;
+  const effectivePropertyData: Record<string, unknown> = {
+    ...propertyData,
+    __allowExactLocation: allowExactLocation,
+  };
+  const locMode: AdTemplateLocationDisplayMode = template.locationDisplayMode || 'approximate';
+  if (locMode === 'exact_internal' && !allowExactLocation && confidentialValues) {
+    // Public rendering/dispatch blocks level-5 exact location automatically
+    effectivePropertyData.__allowExactLocation = false;
+  }
+
   const rawCtx = opts.contactCtx || {};
   const contactCtx: AdContactContext = {
     brandName: rawCtx.brandName || 'املاک کاشانه',
@@ -1322,10 +1493,12 @@ export function renderAdWithTemplate(opts: {
     publicSiteUrl: rawCtx.publicSiteUrl || '',
   };
   const pricing = (
-    propertyData.pricing && typeof propertyData.pricing === 'object' ? propertyData.pricing : {}
+    effectivePropertyData.pricing && typeof effectivePropertyData.pricing === 'object'
+      ? effectivePropertyData.pricing
+      : {}
   ) as Record<string, unknown>;
-  const dynamicLookup = buildDynamicLookup(propertyData);
-  const dealMode = inferDealMode(propertyData, pricing);
+  const dynamicLookup = buildDynamicLookup(effectivePropertyData);
+  const dealMode = inferDealMode(effectivePropertyData, pricing);
 
   const lines: string[] = [];
   const usedFields: string[] = [];
@@ -1355,7 +1528,7 @@ export function renderAdWithTemplate(opts: {
 
     const { value, isCompleteBlock } = resolveFieldValue({
       field,
-      propertyData,
+      propertyData: effectivePropertyData,
       pricing,
       dynamicLookup,
       contactCtx,
@@ -1382,16 +1555,35 @@ export function renderAdWithTemplate(opts: {
     usedFields.push(field.fieldKey);
   }
 
+  // Append automatic public map link if template enables includeMapLink & mode supports link
+  const wantsAutoLink =
+    (template.includeMapLink ?? true) &&
+    (locMode === 'approximate' || locMode === 'link_only' || (locMode === 'exact_internal' && allowExactLocation)) &&
+    !usedFields.includes('map_link') &&
+    !usedFields.includes('location_link');
+  if (wantsAutoLink) {
+    const rawPubLat = Number(effectivePropertyData.public_latitude ?? effectivePropertyData.publicLatitude);
+    const rawPubLng = Number(effectivePropertyData.public_longitude ?? effectivePropertyData.publicLongitude);
+    const hasPubCoords =
+      Boolean(effectivePropertyData.location_selected ?? effectivePropertyData.locationSelected) &&
+      Number.isFinite(rawPubLat) &&
+      Number.isFinite(rawPubLng);
+    if (hasPubCoords) {
+      const osmUrl = `https://www.openstreetmap.org/?mlat=${rawPubLat.toFixed(2)}&mlon=${rawPubLng.toFixed(2)}#map=13/${rawPubLat.toFixed(2)}/${rawPubLng.toFixed(2)}`;
+      lines.push(`مشاهده محدوده روی نقشه: ${osmUrl}`);
+    }
+  }
+
   if (template.footerText.trim()) {
     lines.push(template.footerText.trim());
   }
 
   const renderedText = lines.filter((l) => l.trim().length > 0).join('\n').trim();
   const publicValues = [
-    String(propertyData.city ?? ''),
-    String(propertyData.district ?? ''),
-    String(propertyData.public_location_label ?? propertyData.publicLocationLabel ?? ''),
-    String(propertyData.title ?? ''),
+    String(effectivePropertyData.city ?? ''),
+    String(effectivePropertyData.district ?? ''),
+    String(effectivePropertyData.public_location_label ?? effectivePropertyData.publicLocationLabel ?? ''),
+    String(effectivePropertyData.title ?? ''),
     contactCtx.officeAddress,
     contactCtx.mainPhone,
     contactCtx.supportPhone,
@@ -1403,6 +1595,7 @@ export function renderAdWithTemplate(opts: {
     templateKey: template.key,
     templateName: template.name,
     dealMode,
+    locationDisplayMode: locMode,
     usedFields,
     skippedFields,
   };

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Camera, LayoutGrid, List, MapPin, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
@@ -27,11 +27,32 @@ import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
   DealType,
-  NeshanSearchResult,
+  GeoSearchResult,
+  LatLngPoint,
   Property,
   PropertyCategorySlug,
   PropertyFilters,
 } from '../../types/kashaneh';
+
+function parsePolygonParam(raw: string | null): LatLngPoint[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const pts: LatLngPoint[] = [];
+    for (const item of parsed) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const lat = Number(rec.lat);
+        const lng = Number(rec.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) pts.push({ lat, lng });
+      }
+    }
+    return pts.length >= 3 ? pts : [];
+  } catch {
+    return [];
+  }
+}
 
 interface PropertiesPageProps {
   mode?: 'all' | 'special' | 'search' | 'category';
@@ -51,12 +72,27 @@ export function PropertiesPage({
   presetDeal,
   presetCategory,
 }: PropertiesPageProps) {
+  const navigate = useNavigate();
   const { category: routeCategory } = useParams<{ category?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
-  const [mapSearchOpen, setMapSearchOpen] = useState(false);
-  const [selectedMapPlace, setSelectedMapPlace] = useState<NeshanSearchResult | null>(null);
+  const [mapSearchOpen, setMapSearchOpen] = useState(
+    Boolean(
+      searchParams.get('bbox') ||
+        searchParams.get('nearLat') ||
+        searchParams.get('polygon')
+    )
+  );
+  const [selectedMapPlace, setSelectedMapPlace] = useState<GeoSearchResult | null>(null);
+  const [radiusKmInput, setRadiusKmInput] = useState(searchParams.get('radiusKm') || '3');
+  const [bboxFilter, setBboxFilter] = useState<string>(searchParams.get('bbox') || '');
+  const [nearLatFilter, setNearLatFilter] = useState<string>(searchParams.get('nearLat') || '');
+  const [nearLngFilter, setNearLngFilter] = useState<string>(searchParams.get('nearLng') || '');
+  const [nearRadiusFilter, setNearRadiusFilter] = useState<string>(searchParams.get('radiusKm') || '');
+  const [filterPolygon, setFilterPolygon] = useState<LatLngPoint[]>(() =>
+    parsePolygonParam(searchParams.get('polygon'))
+  );
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   const resolvedCategory =
@@ -77,6 +113,7 @@ export function PropertiesPage({
       code: searchParams.get('code') ?? '',
       category: resolvedCategory ?? catParam,
       dealType: presetDeal ?? dealParam,
+      province: searchParams.get('province') ?? 'آذربایجان شرقی',
       city: searchParams.get('city') ?? 'تبریز',
       district: searchParams.get('district') ?? '',
       minPrice: readIntParam(searchParams, 'minPrice', FILTER_BOUNDS.priceMin),
@@ -107,7 +144,9 @@ export function PropertiesPage({
   );
   const [page, setPage] = useState(Number(searchParams.get('page') || 1));
 
+  const [availableProvinces, setAvailableProvinces] = useState<string[]>(['آذربایجان شرقی']);
   const [availableCities, setAvailableCities] = useState<string[]>(['تبریز', 'سهند']);
+  const [iranDivCities, setIranDivCities] = useState<string[]>([]);
   const [districtsByCity, setDistrictsByCity] = useState<Record<string, string[]>>({});
   const [items, setItems] = useState<Property[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -121,6 +160,11 @@ export function PropertiesPage({
     setAppliedState(synced);
     setSort((searchParams.get('sort') as PropertyFilters['sort']) || 'newest');
     setPage(Number(searchParams.get('page') || 1));
+    setBboxFilter(searchParams.get('bbox') || '');
+    setNearLatFilter(searchParams.get('nearLat') || '');
+    setNearLngFilter(searchParams.get('nearLng') || '');
+    setNearRadiusFilter(searchParams.get('radiusKm') || '');
+    setFilterPolygon(parsePolygonParam(searchParams.get('polygon')));
   }, [buildStateFromParams, searchParams]);
 
   useEffect(() => {
@@ -128,7 +172,33 @@ export function PropertiesPage({
       if (meta.cities.length > 0) setAvailableCities(meta.cities);
       setDistrictsByCity(meta.districtsByCity);
     });
+    void kashanehApi
+      .listIranProvinces()
+      .then((provs) => {
+        if (provs.length > 0) {
+          setAvailableProvinces(provs.map((p) => p.name));
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const prov = (filterState.province || '').trim();
+    if (!prov || prov === 'all') {
+      setIranDivCities([]);
+      return;
+    }
+    let active = true;
+    void kashanehApi
+      .listIranCities(prov)
+      .then((list) => {
+        if (active) setIranDivCities(list.map((c) => c.name));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [filterState.province]);
 
   const fetchProperties = useCallback(async () => {
     setLoading(true);
@@ -140,6 +210,7 @@ export function PropertiesPage({
         code: s.code || undefined,
         category: s.category,
         dealType: s.dealType,
+        province: s.province && s.province !== 'all' ? s.province : undefined,
         city: s.city && s.city !== 'all' ? s.city : undefined,
         district: s.district || undefined,
         minPrice: s.minPrice > FILTER_BOUNDS.priceMin ? s.minPrice : undefined,
@@ -160,6 +231,14 @@ export function PropertiesPage({
         facilities: s.facilities.length > 0 ? s.facilities : undefined,
         onlyWithPhotos: s.onlyWithPhotos || undefined,
         onlySpecial: mode === 'special' ? true : s.onlySpecial || undefined,
+        bbox: bboxFilter || undefined,
+        nearLat: nearLatFilter && Number.isFinite(Number(nearLatFilter)) ? Number(nearLatFilter) : undefined,
+        nearLng: nearLngFilter && Number.isFinite(Number(nearLngFilter)) ? Number(nearLngFilter) : undefined,
+        radiusKm:
+          nearRadiusFilter && Number.isFinite(Number(nearRadiusFilter))
+            ? Number(nearRadiusFilter)
+            : undefined,
+        polygon: filterPolygon.length >= 3 ? filterPolygon : undefined,
         sort,
         page,
         pageSize: 9,
@@ -172,18 +251,32 @@ export function PropertiesPage({
     } finally {
       setLoading(false);
     }
-  }, [appliedState, mode, sort, page]);
+  }, [appliedState, mode, sort, page, bboxFilter, nearLatFilter, nearLngFilter, nearRadiusFilter, filterPolygon]);
 
   useEffect(() => {
     void fetchProperties();
   }, [fetchProperties]);
 
-  const pushParams = (nextState: FilterPanelState, nextSort = sort, nextPage = 1) => {
+  const pushParams = (
+    nextState: FilterPanelState,
+    nextSort = sort,
+    nextPage = 1,
+    spatialOverride?: {
+      bbox?: string;
+      nearLat?: string;
+      nearLng?: string;
+      radiusKm?: string;
+      polygon?: LatLngPoint[];
+    }
+  ) => {
     const next = new URLSearchParams();
     if (nextState.q.trim()) next.set('q', nextState.q.trim());
     if (nextState.code.trim()) next.set('code', nextState.code.trim());
     if (!resolvedCategory && nextState.category !== 'all') next.set('category', nextState.category);
     if (!presetDeal && nextState.dealType !== 'all') next.set('deal', nextState.dealType);
+    if (nextState.province && nextState.province !== 'آذربایجان شرقی') {
+      next.set('province', nextState.province);
+    }
     if (nextState.city && nextState.city !== 'تبریز') next.set('city', nextState.city);
     if (nextState.district) next.set('district', nextState.district);
     if (nextState.minPrice > FILTER_BOUNDS.priceMin) next.set('minPrice', String(nextState.minPrice));
@@ -204,6 +297,18 @@ export function PropertiesPage({
     if (nextState.carAccessibleAlleyOnly) next.set('alley', '1');
     if (nextState.onlyWithPhotos) next.set('photos', '1');
     if (mode !== 'special' && nextState.onlySpecial) next.set('special', '1');
+    const effBbox = spatialOverride?.bbox !== undefined ? spatialOverride.bbox : bboxFilter;
+    const effNearLat = spatialOverride?.nearLat !== undefined ? spatialOverride.nearLat : nearLatFilter;
+    const effNearLng = spatialOverride?.nearLng !== undefined ? spatialOverride.nearLng : nearLngFilter;
+    const effRadius = spatialOverride?.radiusKm !== undefined ? spatialOverride.radiusKm : nearRadiusFilter;
+    const effPolygon = spatialOverride?.polygon !== undefined ? spatialOverride.polygon : filterPolygon;
+    if (effBbox) next.set('bbox', effBbox);
+    if (effNearLat && effNearLng && effRadius) {
+      next.set('nearLat', effNearLat);
+      next.set('nearLng', effNearLng);
+      next.set('radiusKm', effRadius);
+    }
+    if (effPolygon.length >= 3) next.set('polygon', JSON.stringify(effPolygon));
     if (nextSort !== 'newest') next.set('sort', nextSort);
     if (nextPage > 1) next.set('page', String(nextPage));
     setSearchParams(next);
@@ -230,6 +335,12 @@ export function PropertiesPage({
     };
     setFilterState(clean);
     setAppliedState(clean);
+    setBboxFilter('');
+    setNearLatFilter('');
+    setNearLngFilter('');
+    setNearRadiusFilter('');
+    setFilterPolygon([]);
+    setSelectedMapPlace(null);
     setSort('newest');
     setPage(1);
     setSearchParams(new URLSearchParams());
@@ -364,6 +475,70 @@ export function PropertiesPage({
     });
   }
 
+  if (bboxFilter) {
+    activeChips.push({
+      id: 'bbox',
+      label: 'فیلتر محدوده دید نقشه',
+      onRemove: () => {
+        setBboxFilter('');
+        setPage(1);
+        pushParams(appliedState, sort, 1, { bbox: '' });
+      },
+    });
+  }
+  if (nearLatFilter && nearLngFilter && nearRadiusFilter) {
+    activeChips.push({
+      id: 'radius',
+      label: `شعاع ${formatNumberFa(Number(nearRadiusFilter))} کیلومتری`,
+      onRemove: () => {
+        setNearLatFilter('');
+        setNearLngFilter('');
+        setNearRadiusFilter('');
+        setPage(1);
+        pushParams(appliedState, sort, 1, { nearLat: '', nearLng: '', radiusKm: '' });
+      },
+    });
+  }
+  if (filterPolygon.length >= 3) {
+    activeChips.push({
+      id: 'polygon',
+      label: `محدوده چندضلعی (${formatNumberFa(filterPolygon.length)} نقطه)`,
+      onRemove: () => {
+        setFilterPolygon([]);
+        setPage(1);
+        pushParams(appliedState, sort, 1, { polygon: [] });
+      },
+    });
+  }
+
+  const mapPropertyMarkers = useMemo(
+    () =>
+      items
+        .map((prop) => {
+          const lat = prop.publicLatitude ?? prop.coordinates?.lat ?? null;
+          const lng = prop.publicLongitude ?? prop.coordinates?.lng ?? null;
+          if (prop.locationSelected === false || lat === null || lng === null) return null;
+          return {
+            id: prop.id,
+            title: prop.title,
+            subtitle: prop.publicLocationLabel || `${prop.city}${prop.district ? `، ${prop.district}` : ''}`,
+            badge:
+              prop.dealType === 'sale' || prop.dealType === 'presale'
+                ? prop.price > 0
+                  ? formatToman(prop.price)
+                  : undefined
+                : prop.deposit > 0
+                ? `رهن ${formatToman(prop.deposit)}`
+                : undefined,
+            lat,
+            lng,
+            polygon: prop.boundaryPolygon,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+    [items]
+  );
+
   const districtsForSelectedCity =
     filterState.city === 'all'
       ? Array.from(new Set(Object.values(districtsByCity).flat()))
@@ -378,13 +553,16 @@ export function PropertiesPage({
       ? `فایل های ${categoryLabel(resolvedCategory)}`
       : 'فهرست کامل املاک';
 
+  const mergedCities = Array.from(new Set([...availableCities, ...iranDivCities]));
+
   const sidebarProps = {
     state: filterState,
     onChange: (patch: Partial<FilterPanelState>) =>
       setFilterState((prev) => ({ ...prev, ...patch })),
     onApply: applyFilters,
     onReset: resetAllFilters,
-    availableCities,
+    availableProvinces,
+    availableCities: mergedCities,
     availableDistricts: districtsForSelectedCity,
     hideSpecialToggle: mode === 'special',
     lockCategory: Boolean(resolvedCategory),
@@ -502,7 +680,7 @@ export function PropertiesPage({
               )}
             >
               <MapPin className="h-3.5 w-3.5" />
-              جستجو روی نقشه نشان
+              جستجو روی نقشه
             </button>
 
             <div className="hidden sm:inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-[#0B172A]">
@@ -556,12 +734,43 @@ export function PropertiesPage({
         {mapSearchOpen && (
           <div className="mb-8 space-y-3">
             <InteractiveLocationMap
+              province={appliedState.province === 'all' ? 'آذربایجان شرقی' : appliedState.province}
               city={appliedState.city === 'all' ? 'تبریز' : appliedState.city}
-              district={appliedState.district || 'جستجوی محدوده روی نقشه نشان'}
+              district={appliedState.district || 'جستجوی محدوده روی نقشه'}
               approximateMode={false}
               pickerMode={false}
               searchable={true}
-              mapHeightClass="h-64 sm:h-72"
+              multiMarkers={mapPropertyMarkers}
+              onMarkerClick={(propId) => navigate(`/properties/${propId}`)}
+              showSearchInBoundsButton={true}
+              onSearchInBounds={(nextBbox) => {
+                setBboxFilter(nextBbox);
+                setPage(1);
+                pushParams(appliedState, sort, 1, { bbox: nextBbox });
+              }}
+              allowFilterPolygon={true}
+              filterPolygon={filterPolygon}
+              onFilterPolygonChange={(pts) => {
+                setFilterPolygon(pts);
+                setPage(1);
+                pushParams(appliedState, sort, 1, { polygon: pts });
+              }}
+              radiusCircle={
+                nearLatFilter && nearLngFilter && nearRadiusFilter
+                  ? {
+                      lat: Number(nearLatFilter),
+                      lng: Number(nearLngFilter),
+                      radiusKm: Number(nearRadiusFilter),
+                    }
+                  : selectedMapPlace
+                  ? {
+                      lat: selectedMapPlace.lat,
+                      lng: selectedMapPlace.lng,
+                      radiusKm: Math.max(0.5, Number(radiusKmInput) || 3),
+                    }
+                  : null
+              }
+              mapHeightClass="h-72 sm:h-80 md:h-96"
               searchPlaceholder="نام محله، خیابان یا میدان (مثلا: ولیعصر، ائل گلی، آبرسان) را جستجو کنید..."
               onSelectSearchResult={(item) => setSelectedMapPlace(item)}
             />
@@ -577,7 +786,40 @@ export function PropertiesPage({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="شعاع جستجو"
+                    value={radiusKmInput}
+                    onChange={(e) => setRadiusKmInput(e.target.value)}
+                    className="h-9 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-[#0B172A] dark:text-slate-100"
+                  >
+                    <option value="1">شعاع ۱ کیلومتر</option>
+                    <option value="3">شعاع ۳ کیلومتر</option>
+                    <option value="5">شعاع ۵ کیلومتر</option>
+                    <option value="10">شعاع ۱۰ کیلومتر</option>
+                    <option value="20">شعاع ۲۰ کیلومتر</option>
+                  </select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const nextLat = selectedMapPlace.lat.toFixed(6);
+                      const nextLng = selectedMapPlace.lng.toFixed(6);
+                      const nextRad = String(Math.max(0.5, Number(radiusKmInput) || 3));
+                      setNearLatFilter(nextLat);
+                      setNearLngFilter(nextLng);
+                      setNearRadiusFilter(nextRad);
+                      setPage(1);
+                      pushParams(appliedState, sort, 1, {
+                        nearLat: nextLat,
+                        nearLng: nextLng,
+                        radiusKm: nextRad,
+                      });
+                    }}
+                  >
+                    جستجو در شعاع انتخابی
+                  </Button>
                   <Button
                     type="button"
                     size="sm"

@@ -8,8 +8,8 @@ from apps.core.health import health_check_view
 from apps.properties.views import (
     AdminSavedLocationCollectionView,
     AdminSavedLocationDetailView,
-    NeshanReverseProxyView,
-    NeshanSearchProxyView,
+    MapReverseProxyView,
+    MapSearchProxyView,
 )
 
 urlpatterns = [
@@ -26,9 +26,9 @@ urlpatterns = [
     path("api/v1/", include("apps.bots.urls")),
     path("api/v1/", include("apps.audit.urls")),
     path("api/v1/", include("apps.properties.urls")),
-    # Direct /api/ aliases requested for Neshan Search & Admin Saved Locations
-    path("api/neshan/search/", NeshanSearchProxyView.as_view(), name="api-neshan-search-alias"),
-    path("api/neshan/reverse/", NeshanReverseProxyView.as_view(), name="api-neshan-reverse-alias"),
+    # Direct /api/ aliases for Map Search, Reverse Geocode & Admin Saved Locations
+    path("api/map/search/", MapSearchProxyView.as_view(), name="api-map-search-alias"),
+    path("api/map/reverse/", MapReverseProxyView.as_view(), name="api-map-reverse-alias"),
     path(
         "api/admin/saved-locations/",
         AdminSavedLocationCollectionView.as_view(),

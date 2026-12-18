@@ -371,7 +371,7 @@ class TelegramAdapter(BaseBotAdapter):
                 offset=numeric_offset,
                 limit=limit,
                 timeout=timeout,
-                allowed_updates=["message", "callback_query"],
+                allowed_updates=["message", "callback_query", "my_chat_member"],
             )
 
         try:
@@ -384,6 +384,7 @@ class TelegramAdapter(BaseBotAdapter):
                     max_update_id = uid if max_update_id is None else max(max_update_id, uid)
                 cb = getattr(upd, "callback_query", None)
                 msg = getattr(upd, "message", None)
+                mcm = getattr(upd, "my_chat_member", None)
                 if cb is not None:
                     cb_msg = getattr(cb, "message", None)
                     cb_chat = getattr(cb_msg, "chat", None)
@@ -397,6 +398,27 @@ class TelegramAdapter(BaseBotAdapter):
                             "sender_id": str(getattr(cb_from, "id", "") or ""),
                             "message_id": str(getattr(cb_msg, "message_id", "") or ""),
                             "text": str(getattr(cb, "data", "") or ""),
+                        }
+                    )
+                elif mcm is not None:
+                    mcm_chat = getattr(mcm, "chat", None)
+                    mcm_from = getattr(mcm, "from_user", None)
+                    new_member = getattr(mcm, "new_chat_member", None)
+                    uname = str(getattr(mcm_chat, "username", "") or "").strip()
+                    normalized.append(
+                        {
+                            "update_id": str(uid or ""),
+                            "kind": "my_chat_member",
+                            "chat_id": str(getattr(mcm_chat, "id", "") or ""),
+                            "chat_type": str(getattr(mcm_chat, "type", "") or ""),
+                            "chat_title": str(getattr(mcm_chat, "title", "") or ""),
+                            "chat_username": f"@{uname.lstrip('@')}" if uname else "",
+                            "sender_id": str(getattr(mcm_from, "id", "") or ""),
+                            "new_status": str(getattr(new_member, "status", "") or ""),
+                            "can_post_messages": getattr(new_member, "can_post_messages", None),
+                            "can_edit_messages": getattr(new_member, "can_edit_messages", None),
+                            "can_delete_messages": getattr(new_member, "can_delete_messages", None),
+                            "can_manage_chat": getattr(new_member, "can_manage_chat", None),
                         }
                     )
                 elif msg is not None:
@@ -447,11 +469,17 @@ class TelegramAdapter(BaseBotAdapter):
 
             markup = InlineKeyboardMarkup()
             for row in buttons:
-                row_btns = [
-                    InlineKeyboardButton(text=b["text"], callback_data=b["id"])
-                    for b in row
-                    if b.get("text") and b.get("id")
-                ]
+                row_btns = []
+                for b in row:
+                    btn_text = str(b.get("text") or "").strip()
+                    if not btn_text:
+                        continue
+                    if b.get("url"):
+                        row_btns.append(InlineKeyboardButton(text=btn_text, url=str(b["url"])))
+                    else:
+                        cb_val = str(b.get("id") or b.get("callback_data") or "").strip()
+                        if cb_val:
+                            row_btns.append(InlineKeyboardButton(text=btn_text, callback_data=cb_val))
                 if row_btns:
                     markup.row(*row_btns)
         reply_id: int | None = None
@@ -554,6 +582,108 @@ class TelegramAdapter(BaseBotAdapter):
                 "delete_post",
                 lambda: bot.delete_message(chat_id=destination, message_id=int(external_message_id)),
                 idempotent=True,
+            )
+        except Exception as exc:
+            raise self._wrap_telegram_error(exc) from exc
+
+    def send_location_pin(self, *, destination: str, latitude: float, longitude: float) -> str:
+        self._require_configured(destination)
+        bot = self._client()
+        try:
+            msg = TelegramProxyManager.execute_telegram_call(
+                "send_location",
+                lambda: bot.send_location(
+                    chat_id=destination,
+                    latitude=float(latitude),
+                    longitude=float(longitude),
+                ),
+                idempotent=False,
+            )
+            return str(getattr(msg, "message_id", ""))
+        except Exception as exc:
+            raise self._wrap_telegram_error(exc) from exc
+
+    def verify_channel_access(self, channel_ref: str) -> dict[str, Any]:
+        self._require_token()
+        clean = str(channel_ref or "").strip()
+        if "t.me/" in clean:
+            slug = clean.split("t.me/", 1)[1].strip("/").split("/")[0]
+            if slug and not slug.startswith("+"):
+                clean = f"@{slug.lstrip('@')}"
+        if not clean:
+            raise BotConfigurationError("شناسه یا نام کاربری کانال تلگرام را وارد کنید.")
+        bot = self._client()
+
+        def _op() -> dict[str, Any]:
+            me = bot.get_me()
+            chat = bot.get_chat(clean)
+            chat_id = str(getattr(chat, "id", "") or clean)
+            title = str(getattr(chat, "title", "") or getattr(chat, "first_name", "") or clean)
+            uname = str(getattr(chat, "username", "") or "").strip()
+            username = f"@{uname.lstrip('@')}" if uname else ""
+            chat_type = str(getattr(chat, "type", "") or "").lower()
+            if chat_type and chat_type not in {"channel", "supergroup", "group"}:
+                return {
+                    "chat_id": chat_id,
+                    "title": title,
+                    "username": username,
+                    "status": "error",
+                    "permissions": {},
+                    "error": "شناسه وارد شده متعلق به کانال یا گروه تلگرامی نیست.",
+                }
+
+            member = bot.get_chat_member(chat.id, me.id)
+            m_status = str(getattr(member, "status", "") or "").lower()
+            is_admin = m_status in {"administrator", "creator"}
+            can_post = bool(
+                m_status == "creator"
+                or (
+                    is_admin
+                    and (getattr(member, "can_post_messages", None) is not False)
+                )
+            )
+            permissions = {
+                "canPostMessages": can_post,
+                "canEditMessages": bool(
+                    m_status == "creator" or getattr(member, "can_edit_messages", False)
+                ),
+                "canDeleteMessages": bool(
+                    m_status == "creator" or getattr(member, "can_delete_messages", False)
+                ),
+                "canManageChat": bool(
+                    m_status == "creator" or getattr(member, "can_manage_chat", False)
+                ),
+            }
+            if not is_admin:
+                return {
+                    "chat_id": chat_id,
+                    "title": title,
+                    "username": username,
+                    "status": "missing_permissions",
+                    "permissions": permissions,
+                    "error": "ربات هنوز به عنوان مدیر (Admin) به این کانال اضافه نشده است.",
+                }
+            if chat_type == "channel" and not can_post:
+                return {
+                    "chat_id": chat_id,
+                    "title": title,
+                    "username": username,
+                    "status": "missing_permissions",
+                    "permissions": permissions,
+                    "error": "ربات مدیر کانال است اما دسترسی ارسال پیام (Post Messages) برای آن فعال نیست.",
+                }
+            return {
+                "chat_id": chat_id,
+                "title": title,
+                "username": username,
+                "status": "connected",
+                "permissions": permissions,
+                "error": "",
+            }
+
+        try:
+            return TelegramProxyManager.execute_telegram_call(
+                "verify_channel_access", _op, idempotent=True
             )
         except Exception as exc:
             raise self._wrap_telegram_error(exc) from exc
@@ -946,6 +1076,36 @@ class RubikaAdapter(BaseBotAdapter):
         if not msg_id:
             raise BotAdapterError("شناسه پیام از سرویس روبیکا دریافت نشد.")
         return str(msg_id)
+
+    def verify_channel_access(self, channel_ref: str) -> dict[str, Any]:
+        self._require_token()
+        clean = str(channel_ref or "").strip()
+        if "rubika.ir/" in clean:
+            clean = "@" + clean.split("rubika.ir/", 1)[1].strip("/").split("/")[0].lstrip("@")
+        if not clean:
+            raise BotConfigurationError("شناسه یا نام کاربری کانال روبیکا را وارد کنید.")
+        res = self._post("getChat", {"chat_id": clean})
+        data = res.get("data") or {}
+        chat = data.get("chat") if isinstance(data.get("chat"), dict) else data
+        chat_id = str(chat.get("chat_id") or chat.get("object_guid") or clean).strip()
+        title = str(
+            chat.get("title") or chat.get("chat_title") or chat.get("name") or clean
+        ).strip()
+        uname = str(chat.get("username") or chat.get("chat_username") or "").strip()
+        username = f"@{uname.lstrip('@')}" if uname else ""
+        return {
+            "chat_id": chat_id,
+            "title": title,
+            "username": username,
+            "status": "connected",
+            "permissions": {
+                "canPostMessages": True,
+                "canEditMessages": False,
+                "canDeleteMessages": False,
+                "canManageChat": True,
+            },
+            "error": "",
+        }
 
 
 def _platform_config_with_db_token(platform: str, base_cfg: BotPlatformConfig) -> BotPlatformConfig:

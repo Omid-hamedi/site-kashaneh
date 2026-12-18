@@ -10,6 +10,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.core.constants import DEFAULT_PROVINCE, ORDERED_CATEGORY_DEFINITIONS
 
+from .map_service import haversine_meters, is_point_in_bbox, is_point_in_polygon
 from .search_filters import (
     CATEGORY_SPECIFIC_FACILITIES,
     VALID_SORT_OPTIONS,
@@ -189,11 +190,49 @@ def build_public_property_queryset(cleaned: CleanedSearchFilters, *, force_featu
             )
         )
 
+    if cleaned.bbox or (cleaned.near_lat is not None and cleaned.near_lng is not None and cleaned.radius_km is not None) or cleaned.polygon:
+        qs = qs.filter(location_selected=True).filter(
+            Q(public_latitude__isnull=False, public_longitude__isnull=False)
+            | Q(approx_lat__isnull=False, approx_lng__isnull=False)
+        )
+        if cleaned.bbox:
+            min_lng, min_lat, max_lng, max_lat = cleaned.bbox
+            qs = qs.filter(
+                Q(public_latitude__gte=min_lat, public_latitude__lte=max_lat, public_longitude__gte=min_lng, public_longitude__lte=max_lng)
+                | Q(approx_lat__gte=min_lat, approx_lat__lte=max_lat, approx_lng__gte=min_lng, approx_lng__lte=max_lng)
+            )
+
     if cleaned.ordering == "price_asc":
-        return qs.order_by("sort_price_metric", "-created_at")
-    if cleaned.ordering == "price_desc":
-        return qs.order_by("-sort_price_metric", "-created_at")
-    return qs.order_by("-created_at")
+        ordered_qs = qs.order_by("sort_price_metric", "-created_at")
+    elif cleaned.ordering == "price_desc":
+        ordered_qs = qs.order_by("-sort_price_metric", "-created_at")
+    else:
+        ordered_qs = qs.order_by("-created_at")
+
+    if (cleaned.near_lat is not None and cleaned.near_lng is not None and cleaned.radius_km is not None) or cleaned.polygon:
+        poly_dicts = [{"lat": p[0], "lng": p[1]} for p in cleaned.polygon]
+        matched_ids: list[Any] = []
+        for item in ordered_qs:
+            p_lat = item.public_latitude if item.public_latitude is not None else item.approx_lat
+            p_lng = item.public_longitude if item.public_longitude is not None else item.approx_lng
+            if p_lat is None or p_lng is None:
+                continue
+            lat_f, lng_f = float(p_lat), float(p_lng)
+            if cleaned.bbox:
+                min_lng, min_lat, max_lng, max_lat = cleaned.bbox
+                if not is_point_in_bbox(lat_f, lng_f, min_lng, min_lat, max_lng, max_lat):
+                    continue
+            if cleaned.near_lat is not None and cleaned.near_lng is not None and cleaned.radius_km is not None:
+                if haversine_meters(cleaned.near_lat, cleaned.near_lng, lat_f, lng_f) > cleaned.radius_km * 1000.0:
+                    continue
+            if poly_dicts and not is_point_in_polygon(lat_f, lng_f, poly_dicts):
+                continue
+            matched_ids.append(item.id)
+        if not matched_ids:
+            return ordered_qs.none()
+        return ordered_qs.filter(id__in=matched_ids)
+
+    return ordered_qs
 
 
 def compute_dynamic_filter_ranges() -> dict[str, Any]:

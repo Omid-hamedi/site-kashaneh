@@ -24,9 +24,20 @@ from config.central_config import load_central_config
 
 from .dynamic_fields import validate_dynamic_field_input_key
 from .geo import coarsen_coordinates, validate_coordinates
+from .map_service import (
+    OPENFREEMAP_DEFAULT_STYLES,
+    clean_text,
+    inspect_maplibre_style_url,
+    is_valid_lat_lng,
+    normalize_lat_lng,
+    sanitize_polygon_points,
+    validate_safe_external_https_url,
+)
 from .models import (
+    ConfidentialMapShareLink,
     DynamicFieldDefinition,
     DynamicFieldOption,
+    MapSettingsConfig,
     Property,
     PropertyCategory,
     PropertyConfidential,
@@ -363,6 +374,7 @@ def create_property(
         raw_keywords = data.get("seo_keywords") or []
         cleaned_keywords = [str(k).strip()[:80] for k in raw_keywords if str(k).strip()][:20]
 
+        resolved_reg_date = data.get("registration_date") or data.get("expires_at") or timezone.localdate()
         prop = Property.objects.create(
             code=code_entry.code,
             prefix=code_entry.prefix,
@@ -387,6 +399,7 @@ def create_property(
             public_longitude=approx_lng,
             approx_lat=approx_lat,
             approx_lng=approx_lng,
+            boundary_polygon=sanitize_polygon_points(data.get("boundary_polygon")),
             description=data.get("description", "").strip(),
             seo_title=str(data.get("seo_title") or "").strip()[:160],
             seo_description=str(data.get("seo_description") or "").strip(),
@@ -399,13 +412,17 @@ def create_property(
             no_index=bool(data.get("no_index", False)),
             video_url=str(data.get("video_url") or "").strip()[:500],
             video_title=str(data.get("video_title") or "").strip()[:220],
-            expires_at=data.get("expires_at"),
+            expires_at=data.get("expires_at") or resolved_reg_date,
+            registration_date=resolved_reg_date,
             created_by_admin=actor,
             assignee_admin_id=data.get("assignee_admin_id") or actor.id,
         )
         code_entry.property_id = prop.id
         code_entry.save(update_fields=["property_id", "updated_at"])
 
+        raw_geo_meta = conf_data.get("geo_metadata")
+        raw_parcel = conf_data.get("parcel_polygon")
+        raw_markers = conf_data.get("secondary_markers")
         PropertyConfidential.objects.create(
             property=prop,
             owner_name=conf_data.get("owner_name", "").strip(),
@@ -416,6 +433,9 @@ def create_property(
             longitude=exact_lng,
             exact_lat=exact_lat,
             exact_lng=exact_lng,
+            geo_metadata=raw_geo_meta if isinstance(raw_geo_meta, dict) else {},
+            parcel_polygon=sanitize_polygon_points(raw_parcel),
+            secondary_markers=raw_markers if isinstance(raw_markers, list) else [],
             internal_notes=conf_data.get("internal_notes", "").strip(),
         )
 
@@ -507,6 +527,8 @@ def update_property(
             prop.land_area = data["land_area"]
         if "public_location_label" in data:
             prop.public_location_label = data["public_location_label"].strip()
+        if "boundary_polygon" in data:
+            prop.boundary_polygon = sanitize_polygon_points(data.get("boundary_polygon"))
         if "description" in data:
             prop.description = data["description"].strip()
         if "slug" in data and str(data["slug"] or "").strip():
@@ -542,6 +564,10 @@ def update_property(
             prop.video_title = str(data.get("video_title") or "").strip()[:220]
         if "expires_at" in data:
             prop.expires_at = data["expires_at"]
+        if "registration_date" in data:
+            prop.registration_date = data["registration_date"]
+            if "expires_at" not in data and data["registration_date"] is not None:
+                prop.expires_at = data["registration_date"]
         if "city_id" in data:
             city = City.objects.select_related("province").filter(
                 id=data["city_id"], province__name=DEFAULT_PROVINCE, is_active=True
@@ -789,6 +815,7 @@ def duplicate_property(*, source: Property, actor: AdminUser) -> Property:
             public_longitude=source.public_longitude,
             approx_lat=source.approx_lat,
             approx_lng=source.approx_lng,
+            boundary_polygon=list(source.boundary_polygon or []),
             description=source.description,
             video_url=source.video_url,
             video_title=source.video_title,
@@ -892,7 +919,7 @@ def set_property_location(
             actor_username=actor.username,
             property_id=prop.id,
             property_code=prop.code,
-            action="ثبت یا ویرایش موقعیت مکانی ملک روی نقشه نشان",
+            action="ثبت یا ویرایش موقعیت مکانی ملک روی نقشه OpenFreeMap",
             details=f"public=({pub_lat}, {pub_lng})",
         )
         AuditLog.objects.create(
@@ -947,7 +974,7 @@ def clear_property_location(
             actor_username=actor.username,
             property_id=prop.id,
             property_code=prop.code,
-            action="حذف موقعیت مکانی ملک از نقشه نشان",
+            action="حذف موقعیت مکانی ملک از نقشه OpenFreeMap",
             details="مختصات دقیق و عمومی پاک سازی شد.",
         )
         AuditLog.objects.create(
@@ -980,6 +1007,12 @@ def update_and_log_confidential(
         ):
             if field in payload:
                 setattr(conf, field, payload[field])
+        if "geo_metadata" in payload and isinstance(payload["geo_metadata"], dict):
+            conf.geo_metadata = payload["geo_metadata"]
+        if "parcel_polygon" in payload:
+            conf.parcel_polygon = sanitize_polygon_points(payload.get("parcel_polygon"))
+        if "secondary_markers" in payload and isinstance(payload["secondary_markers"], list):
+            conf.secondary_markers = _sanitize_secondary_markers(payload["secondary_markers"])
 
         coord_lat = payload.get("latitude", payload.get("exact_lat"))
         coord_lng = payload.get("longitude", payload.get("exact_lng"))
@@ -1047,3 +1080,693 @@ def update_and_log_confidential(
             details="تغییرات با موفقیت در جدول محرمانه ثبت شد.",
         )
     return conf
+
+
+def _hash_share_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def serialize_confidential_map_share(share: ConfidentialMapShareLink) -> dict[str, Any]:
+    from apps.bots.proxy_manager import decrypt_proxy_password
+
+    raw_token = decrypt_proxy_password(share.token_encrypted)
+    is_expired = bool(share.expires_at and share.expires_at <= timezone.now())
+    return {
+        "id": str(share.id),
+        "propertyId": str(share.property_id),
+        "accessMode": share.access_mode,
+        "label": share.label,
+        "isActive": share.is_active,
+        "isExpired": is_expired,
+        "expiresAt": share.expires_at.isoformat() if share.expires_at else None,
+        "viewCount": share.view_count,
+        "lastAccessedAt": share.last_accessed_at.isoformat() if share.last_accessed_at else None,
+        "revokedAt": share.revoked_at.isoformat() if share.revoked_at else None,
+        "createdByName": share.created_by_name,
+        "createdAt": share.created_at.isoformat() if share.created_at else None,
+        "updatedAt": share.updated_at.isoformat() if share.updated_at else None,
+        "sharePath": f"/shared/confidential-map/{raw_token}" if raw_token else "",
+    }
+
+
+def serialize_admin_confidential_map(
+    *, prop: Property, conf: PropertyConfidential
+) -> dict[str, Any]:
+    exact_lat = conf.latitude if conf.latitude is not None else conf.exact_lat
+    exact_lng = conf.longitude if conf.longitude is not None else conf.exact_lng
+    has_coords = exact_lat is not None and exact_lng is not None
+    shares = [
+        serialize_confidential_map_share(s)
+        for s in prop.confidential_map_shares.all().order_by("-created_at")
+    ]
+    return {
+        "propertyId": str(prop.id),
+        "propertyCode": prop.code,
+        "propertyTitle": prop.title,
+        "province": prop.city.province.name if prop.city_id and prop.city.province_id else DEFAULT_PROVINCE,
+        "city": prop.city.name if prop.city_id else "",
+        "district": prop.district.name if prop.district_id and prop.district else "",
+        "locationSelected": has_coords,
+        "latitude": float(exact_lat) if has_coords else None,
+        "longitude": float(exact_lng) if has_coords else None,
+        "plaqueNumber": conf.alley_plaque or "",
+        "registrySection": conf.registry_section or "",
+        "postalCode": conf.postal_code or "",
+        "mapAddress": conf.map_address or "",
+        "mapNotes": conf.map_notes or "",
+        "geoMetadata": conf.geo_metadata if isinstance(conf.geo_metadata, dict) else {},
+        "parcelPolygon": conf.parcel_polygon if isinstance(conf.parcel_polygon, list) else [],
+        "secondaryMarkers": conf.secondary_markers if isinstance(conf.secondary_markers, list) else [],
+        "mapUpdatedAt": conf.map_updated_at.isoformat() if conf.map_updated_at else None,
+        "shareLinks": shares,
+    }
+
+
+def update_confidential_map(
+    *, prop: Property, actor: AdminUser, payload: dict[str, Any]
+) -> dict[str, Any]:
+    now = timezone.now()
+    with transaction.atomic():
+        conf, _ = PropertyConfidential.objects.select_for_update().get_or_create(
+            property=prop,
+            defaults={"owner_name": "", "owner_phone": "", "exact_address": ""},
+        )
+        should_clear = bool(payload.get("clear_location")) or (
+            "latitude" in payload
+            and "longitude" in payload
+            and payload.get("latitude") is None
+            and payload.get("longitude") is None
+        )
+        has_coord_input = (
+            payload.get("latitude") is not None or payload.get("longitude") is not None
+        )
+
+        if should_clear:
+            conf.latitude = None
+            conf.longitude = None
+            conf.exact_lat = None
+            conf.exact_lng = None
+            prop.location_selected = False
+            prop.public_latitude = None
+            prop.public_longitude = None
+            prop.approx_lat = None
+            prop.approx_lng = None
+        elif has_coord_input:
+            try:
+                exact_lat, exact_lng = validate_coordinates(
+                    payload.get("latitude"), payload.get("longitude")
+                )
+            except ValueError as exc:
+                raise ValidationError({"location": str(exc)}) from exc
+            pub_lat, pub_lng = coarsen_coordinates(exact_lat, exact_lng)
+            conf.latitude = exact_lat
+            conf.longitude = exact_lng
+            conf.exact_lat = exact_lat
+            conf.exact_lng = exact_lng
+            prop.location_selected = True
+            prop.public_latitude = pub_lat
+            prop.public_longitude = pub_lng
+            prop.approx_lat = pub_lat
+            prop.approx_lng = pub_lng
+
+        if "plaque_number" in payload:
+            conf.alley_plaque = str(payload["plaque_number"] or "").strip()[:160]
+        if "registry_section" in payload:
+            conf.registry_section = str(payload["registry_section"] or "").strip()[:160]
+        if "postal_code" in payload:
+            conf.postal_code = str(payload["postal_code"] or "").strip()[:32]
+        if "map_address" in payload:
+            conf.map_address = str(payload["map_address"] or "").strip()[:500]
+        if "map_notes" in payload:
+            conf.map_notes = str(payload["map_notes"] or "").strip()[:1000]
+        if "geo_metadata" in payload and isinstance(payload["geo_metadata"], dict):
+            conf.geo_metadata = payload["geo_metadata"]
+        if "parcel_polygon" in payload:
+            conf.parcel_polygon = sanitize_polygon_points(payload.get("parcel_polygon"))
+        if "secondary_markers" in payload and isinstance(payload["secondary_markers"], list):
+            conf.secondary_markers = _sanitize_secondary_markers(payload["secondary_markers"])
+        conf.map_updated_at = now
+        conf.save()
+
+        prop.version = int(getattr(prop, "version", 1) or 1) + 1
+        prop.save(
+            update_fields=[
+                "location_selected",
+                "public_latitude",
+                "public_longitude",
+                "approx_lat",
+                "approx_lng",
+                "version",
+                "updated_at",
+            ]
+        )
+
+        ConfidentialAccessLog.objects.create(
+            admin_user=actor,
+            actor_username=actor.username,
+            property_id=prop.id,
+            property_code=prop.code,
+            action=(
+                "پاکسازی موقعیت نقشه محرمانه پرونده"
+                if should_clear
+                else "بروزرسانی و قفل موقعیت نقشه و اطلاعات ثبتی محرمانه"
+            ),
+            details="تغییرات نقشه اختصاصی پرونده محرمانه ذخیره شد.",
+        )
+
+    invalidate_property_caches()
+    return serialize_admin_confidential_map(prop=prop, conf=conf)
+
+
+def create_confidential_map_share(
+    *,
+    prop: Property,
+    actor: AdminUser,
+    access_mode: str,
+    passcode: str = "",
+    expires_in_days: int | None = None,
+    expires_at=None,
+    label: str = "",
+) -> ConfidentialMapShareLink:
+    from django.contrib.auth.hashers import make_password
+    from apps.bots.proxy_manager import encrypt_proxy_password
+
+    raw_token = secrets.token_urlsafe(24)
+    token_hash = _hash_share_token(raw_token)
+    token_encrypted = encrypt_proxy_password(raw_token)
+    passcode_hash = make_password(passcode) if access_mode == "passcode_protected" else ""
+    final_expires = expires_at
+    if final_expires is None and expires_in_days:
+        final_expires = timezone.now() + timedelta(days=int(expires_in_days))
+
+    with transaction.atomic():
+        share = ConfidentialMapShareLink.objects.create(
+            property=prop,
+            token_hash=token_hash,
+            token_encrypted=token_encrypted,
+            access_mode=access_mode,
+            passcode_hash=passcode_hash,
+            label=(label or "").strip()[:140],
+            is_active=True,
+            expires_at=final_expires,
+            created_by=actor,
+            created_by_name=actor.full_name or actor.username,
+        )
+        ConfidentialAccessLog.objects.create(
+            admin_user=actor,
+            actor_username=actor.username,
+            property_id=prop.id,
+            property_code=prop.code,
+            action=(
+                "ایجاد لینک اشتراک گذاری رمزدار نقشه محرمانه"
+                if access_mode == "passcode_protected"
+                else "ایجاد لینک اشتراک گذاری ویژه مدیران نقشه محرمانه"
+            ),
+            details=f"share_id={share.id}",
+        )
+    return share
+
+
+def resolve_active_confidential_share(
+    raw_token: str,
+) -> tuple[ConfidentialMapShareLink | None, int, str]:
+    clean = (raw_token or "").strip()
+    if len(clean) < 16 or len(clean) > 160:
+        return None, 404, "لینک اشتراک گذاری نامعتبر است یا وجود ندارد."
+    share = (
+        ConfidentialMapShareLink.objects.select_related("property", "property__city", "property__city__province", "property__district")
+        .filter(token_hash=_hash_share_token(clean))
+        .first()
+    )
+    if not share:
+        return None, 404, "لینک اشتراک گذاری نامعتبر است یا حذف شده است."
+    if not share.is_active or share.revoked_at is not None:
+        return None, 410, "این لینک اشتراک گذاری توسط مدیر غیرفعال یا لغو شده است."
+    if share.expires_at and share.expires_at <= timezone.now():
+        return None, 410, "اعتبار زمانی این لینک اشتراک گذاری به پایان رسیده است."
+    if share.property.is_deleted:
+        return None, 404, "پرونده ملک مرتبط با این لینک یافت نشد."
+    return share, 200, ""
+
+
+def build_scoped_shared_map_payload(share: ConfidentialMapShareLink) -> dict[str, Any]:
+    prop = share.property
+    conf, _ = PropertyConfidential.objects.get_or_create(
+        property=prop,
+        defaults={"owner_name": "", "owner_phone": "", "exact_address": ""},
+    )
+    exact_lat = conf.latitude if conf.latitude is not None else conf.exact_lat
+    exact_lng = conf.longitude if conf.longitude is not None else conf.exact_lng
+    has_coords = exact_lat is not None and exact_lng is not None
+    # Strictly scoped response: NEVER includes owner_name, owner_phone, exact_address, internal_notes, or negotiations.
+    return {
+        "shareId": str(share.id),
+        "accessMode": share.access_mode,
+        "label": share.label,
+        "expiresAt": share.expires_at.isoformat() if share.expires_at else None,
+        "property": {
+            "id": str(prop.id),
+            "code": prop.code,
+            "title": prop.title,
+            "province": prop.city.province.name if prop.city_id and prop.city.province_id else DEFAULT_PROVINCE,
+            "city": prop.city.name if prop.city_id else "",
+            "district": prop.district.name if prop.district_id and prop.district else "",
+        },
+        "map": {
+            "locationSelected": has_coords,
+            "latitude": float(exact_lat) if has_coords else None,
+            "longitude": float(exact_lng) if has_coords else None,
+            "plaqueNumber": conf.alley_plaque or "",
+            "registrySection": conf.registry_section or "",
+            "postalCode": conf.postal_code or "",
+            "mapAddress": conf.map_address or "",
+            "mapNotes": conf.map_notes or "",
+            "geoMetadata": conf.geo_metadata if isinstance(conf.geo_metadata, dict) else {},
+            "parcelPolygon": conf.parcel_polygon if isinstance(conf.parcel_polygon, list) else [],
+            "secondaryMarkers": conf.secondary_markers if isinstance(conf.secondary_markers, list) else [],
+            "mapUpdatedAt": conf.map_updated_at.isoformat() if conf.map_updated_at else None,
+        },
+    }
+
+
+def _sanitize_secondary_markers(raw_markers: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_markers, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_markers[:40]):
+        if not isinstance(item, dict):
+            continue
+        lat = item.get("lat", item.get("latitude"))
+        lng = item.get("lng", item.get("longitude"))
+        if not is_valid_lat_lng(lat, lng):
+            continue
+        n_lat, n_lng = normalize_lat_lng(float(lat), float(lng), 6)
+        out.append(
+            {
+                "id": clean_text(item.get("id")) or f"m_{idx + 1}",
+                "label": clean_text(item.get("label"))[:100] or f"نقطه {idx + 1}",
+                "lat": n_lat,
+                "lng": n_lng,
+            }
+        )
+    return out
+
+
+def _default_built_in_styles(now_iso: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": item["id"],
+            "name": item["name"],
+            "description": item["description"],
+            "styleUrl": item["styleUrl"],
+            "isBuiltIn": True,
+            "isOpenFreeMap": True,
+            "isActive": item["id"] == "liberty",
+            "lastTestedAt": None,
+            "testStatus": "not_tested",
+            "testError": "",
+            "capabilities": {
+                "supports3dBuildings": bool(item["supports3dBuildings"]),
+                "supportsStreetLabels": True,
+                "supportsPlaceLabels": True,
+                "layerCount": 0,
+                "sourceCount": 0,
+            },
+            "updatedAt": now_iso,
+        }
+        for item in OPENFREEMAP_DEFAULT_STYLES
+    ]
+
+
+def _merge_styles(raw_styles: Any, active_style_id: str, now_iso: str) -> tuple[list[dict[str, Any]], str]:
+    built_ins = _default_built_in_styles(now_iso)
+    raw_list = raw_styles if isinstance(raw_styles, list) else []
+    built_in_ids = {b["id"] for b in built_ins}
+
+    merged: list[dict[str, Any]] = []
+    for b in built_ins:
+        existing = next((r for r in raw_list if isinstance(r, dict) and r.get("id") == b["id"]), None)
+        if existing:
+            caps = dict(b["capabilities"])
+            if isinstance(existing.get("capabilities"), dict):
+                caps.update(existing["capabilities"])
+            merged.append(
+                {
+                    **b,
+                    "lastTestedAt": existing.get("lastTestedAt"),
+                    "testStatus": existing.get("testStatus") or "not_tested",
+                    "testError": str(existing.get("testError") or ""),
+                    "capabilities": caps,
+                    "updatedAt": existing.get("updatedAt") or now_iso,
+                }
+            )
+        else:
+            merged.append(b)
+
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("id") or "").strip()
+        if not sid or sid in built_in_ids or item.get("isBuiltIn"):
+            continue
+        style_url = str(item.get("styleUrl") or "").strip()
+        if not style_url:
+            continue
+        caps = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
+        merged.append(
+            {
+                "id": sid,
+                "name": clean_text(item.get("name"))[:100] or "استایل سفارشی",
+                "description": clean_text(item.get("description"))[:300],
+                "styleUrl": style_url,
+                "isBuiltIn": False,
+                "isOpenFreeMap": "tiles.openfreemap.org" in style_url,
+                "isActive": False,
+                "lastTestedAt": item.get("lastTestedAt"),
+                "testStatus": item.get("testStatus") or "not_tested",
+                "testError": str(item.get("testError") or ""),
+                "capabilities": {
+                    "supports3dBuildings": bool(caps.get("supports3dBuildings", False)),
+                    "supportsStreetLabels": caps.get("supportsStreetLabels", True) is not False,
+                    "supportsPlaceLabels": caps.get("supportsPlaceLabels", True) is not False,
+                    "layerCount": int(caps.get("layerCount") or 0),
+                    "sourceCount": int(caps.get("sourceCount") or 0),
+                },
+                "updatedAt": item.get("updatedAt") or now_iso,
+            }
+        )
+
+    eff_active = active_style_id if any(s["id"] == active_style_id for s in merged) else "liberty"
+    for s in merged:
+        s["isActive"] = s["id"] == eff_active
+    return merged, eff_active
+
+
+def get_or_create_map_settings() -> MapSettingsConfig:
+    now_iso = timezone.now().isoformat()
+    obj, created = MapSettingsConfig.objects.get_or_create(
+        singleton_key="default",
+        defaults={"styles": _default_built_in_styles(now_iso)},
+    )
+    merged, eff_active = _merge_styles(obj.styles, obj.active_style_id, now_iso)
+    if created or merged != obj.styles or eff_active != obj.active_style_id:
+        obj.styles = merged
+        obj.active_style_id = eff_active
+        obj.save(update_fields=["styles", "active_style_id", "updated_at"])
+    return obj
+
+
+def serialize_map_settings(obj: MapSettingsConfig) -> dict[str, Any]:
+    now_iso = obj.updated_at.isoformat() if obj.updated_at else timezone.now().isoformat()
+    styles, eff_active = _merge_styles(obj.styles, obj.active_style_id, now_iso)
+    return {
+        "activeStyleId": eff_active,
+        "styles": styles,
+        "defaultCenter": {"lat": obj.default_center_lat, "lng": obj.default_center_lng},
+        "defaultZoom": obj.default_zoom,
+        "minZoom": obj.min_zoom,
+        "maxZoom": obj.max_zoom,
+        "defaultPitch": obj.default_pitch,
+        "defaultBearing": obj.default_bearing,
+        "allowRotation": bool(obj.allow_rotation),
+        "allowPitch": bool(obj.allow_pitch),
+        "showLabels": bool(obj.show_labels),
+        "showStreetNames": bool(obj.show_street_names),
+        "showPlaceNames": bool(obj.show_place_names),
+        "show3dBuildings": bool(obj.show_3d_buildings),
+        "showMarkers": bool(obj.show_markers),
+        "showControls": bool(obj.show_controls),
+        "showZoomControl": bool(obj.show_zoom_control),
+        "showCompassControl": bool(obj.show_compass_control),
+        "showFullscreenControl": bool(obj.show_fullscreen_control),
+        "showScaleControl": bool(obj.show_scale_control),
+        "enableGeolocation": bool(obj.enable_geolocation),
+        "enableRouting": bool(obj.enable_routing),
+        "enableMeasurement": bool(obj.enable_measurement),
+        "enablePolygonDraw": bool(obj.enable_polygon_draw),
+        "enableBoundaryOverlay": bool(obj.enable_boundary_overlay),
+        "mobileDefaultZoom": obj.mobile_default_zoom,
+        "mobileCompactControls": bool(obj.mobile_compact_controls),
+        "mobileShowTools": bool(obj.mobile_show_tools),
+        "geocodingProvider": obj.geocoding_provider,
+        "customGeocodingUrl": obj.custom_geocoding_url or "",
+        "routingProvider": obj.routing_provider,
+        "customRoutingUrl": obj.custom_routing_url or "",
+        "updatedAt": now_iso,
+    }
+
+
+def serialize_public_map_config(obj: MapSettingsConfig) -> dict[str, Any]:
+    admin_dict = serialize_map_settings(obj)
+    active_style = next(
+        (s for s in admin_dict["styles"] if s["id"] == admin_dict["activeStyleId"]),
+        admin_dict["styles"][0],
+    )
+    return {
+        "engine": "maplibre-openfreemap",
+        "activeStyleId": admin_dict["activeStyleId"],
+        "activeStyleUrl": active_style["styleUrl"],
+        "styles": [
+            {
+                "id": s["id"],
+                "name": s["name"],
+                "description": s["description"],
+                "styleUrl": s["styleUrl"],
+                "isBuiltIn": s["isBuiltIn"],
+                "isOpenFreeMap": s["isOpenFreeMap"],
+                "isActive": s["isActive"],
+                "capabilities": s["capabilities"],
+                "testStatus": s["testStatus"],
+            }
+            for s in admin_dict["styles"]
+        ],
+        "defaultCenter": admin_dict["defaultCenter"],
+        "defaultZoom": admin_dict["defaultZoom"],
+        "minZoom": admin_dict["minZoom"],
+        "maxZoom": admin_dict["maxZoom"],
+        "defaultPitch": admin_dict["defaultPitch"],
+        "defaultBearing": admin_dict["defaultBearing"],
+        "allowRotation": admin_dict["allowRotation"],
+        "allowPitch": admin_dict["allowPitch"],
+        "showLabels": admin_dict["showLabels"],
+        "showStreetNames": admin_dict["showStreetNames"],
+        "showPlaceNames": admin_dict["showPlaceNames"],
+        "show3dBuildings": admin_dict["show3dBuildings"],
+        "showMarkers": admin_dict["showMarkers"],
+        "showControls": admin_dict["showControls"],
+        "showZoomControl": admin_dict["showZoomControl"],
+        "showCompassControl": admin_dict["showCompassControl"],
+        "showFullscreenControl": admin_dict["showFullscreenControl"],
+        "showScaleControl": admin_dict["showScaleControl"],
+        "enableGeolocation": admin_dict["enableGeolocation"],
+        "enableRouting": admin_dict["enableRouting"],
+        "enableMeasurement": admin_dict["enableMeasurement"],
+        "enablePolygonDraw": admin_dict["enablePolygonDraw"],
+        "enableBoundaryOverlay": admin_dict["enableBoundaryOverlay"],
+        "mobileDefaultZoom": admin_dict["mobileDefaultZoom"],
+        "mobileCompactControls": admin_dict["mobileCompactControls"],
+        "mobileShowTools": admin_dict["mobileShowTools"],
+        "routingEnabled": bool(obj.enable_routing and obj.routing_provider != "none"),
+        "updatedAt": admin_dict["updatedAt"],
+    }
+
+
+def update_map_settings(*, actor: AdminUser, payload: dict[str, Any]) -> dict[str, Any]:
+    obj = get_or_create_map_settings()
+    center = payload.get("defaultCenter")
+    if isinstance(center, dict) and is_valid_lat_lng(center.get("lat"), center.get("lng")):
+        c_lat, c_lng = normalize_lat_lng(float(center["lat"]), float(center["lng"]), 6)
+        obj.default_center_lat = c_lat
+        obj.default_center_lng = c_lng
+
+    field_map = {
+        "activeStyleId": ("active_style_id", str),
+        "defaultZoom": ("default_zoom", int),
+        "minZoom": ("min_zoom", int),
+        "maxZoom": ("max_zoom", int),
+        "defaultPitch": ("default_pitch", float),
+        "defaultBearing": ("default_bearing", float),
+        "allowRotation": ("allow_rotation", bool),
+        "allowPitch": ("allow_pitch", bool),
+        "showLabels": ("show_labels", bool),
+        "showStreetNames": ("show_street_names", bool),
+        "showPlaceNames": ("show_place_names", bool),
+        "show3dBuildings": ("show_3d_buildings", bool),
+        "showMarkers": ("show_markers", bool),
+        "showControls": ("show_controls", bool),
+        "showZoomControl": ("show_zoom_control", bool),
+        "showCompassControl": ("show_compass_control", bool),
+        "showFullscreenControl": ("show_fullscreen_control", bool),
+        "showScaleControl": ("show_scale_control", bool),
+        "enableGeolocation": ("enable_geolocation", bool),
+        "enableRouting": ("enable_routing", bool),
+        "enableMeasurement": ("enable_measurement", bool),
+        "enablePolygonDraw": ("enable_polygon_draw", bool),
+        "enableBoundaryOverlay": ("enable_boundary_overlay", bool),
+        "mobileDefaultZoom": ("mobile_default_zoom", int),
+        "mobileCompactControls": ("mobile_compact_controls", bool),
+        "mobileShowTools": ("mobile_show_tools", bool),
+        "geocodingProvider": ("geocoding_provider", str),
+        "customGeocodingUrl": ("custom_geocoding_url", str),
+        "routingProvider": ("routing_provider", str),
+        "customRoutingUrl": ("custom_routing_url", str),
+    }
+
+    for camel_key, (attr, caster) in field_map.items():
+        if camel_key in payload and payload[camel_key] is not None:
+            setattr(obj, attr, caster(payload[camel_key]))
+
+    if obj.custom_geocoding_url.strip():
+        obj.custom_geocoding_url = validate_safe_external_https_url(obj.custom_geocoding_url)
+    if obj.custom_routing_url.strip():
+        obj.custom_routing_url = validate_safe_external_https_url(obj.custom_routing_url)
+
+    obj.min_zoom = max(1, min(16, int(obj.min_zoom)))
+    obj.max_zoom = max(obj.min_zoom + 1, min(22, int(obj.max_zoom)))
+    obj.default_zoom = max(obj.min_zoom, min(obj.max_zoom, int(obj.default_zoom)))
+    obj.mobile_default_zoom = max(obj.min_zoom, min(obj.max_zoom, int(obj.mobile_default_zoom)))
+    obj.default_pitch = max(0.0, min(60.0, float(obj.default_pitch)))
+    obj.default_bearing = max(-180.0, min(180.0, float(obj.default_bearing)))
+    if obj.geocoding_provider not in {"nominatim", "photon", "custom"}:
+        obj.geocoding_provider = "nominatim"
+    if obj.routing_provider not in {"osrm", "custom", "none"}:
+        obj.routing_provider = "osrm"
+
+    obj.styles, obj.active_style_id = _merge_styles(
+        obj.styles, obj.active_style_id, timezone.now().isoformat()
+    )
+    obj.updated_by_label = actor.username
+    obj.save()
+    return serialize_map_settings(obj)
+
+
+def reset_map_settings(*, actor: AdminUser) -> dict[str, Any]:
+    now_iso = timezone.now().isoformat()
+    obj = get_or_create_map_settings()
+    obj.active_style_id = "liberty"
+    obj.styles = _default_built_in_styles(now_iso)
+    obj.default_center_lat = 38.0792
+    obj.default_center_lng = 46.2887
+    obj.default_zoom = 12
+    obj.min_zoom = 3
+    obj.max_zoom = 19
+    obj.default_pitch = 0.0
+    obj.default_bearing = 0.0
+    obj.allow_rotation = True
+    obj.allow_pitch = True
+    obj.show_labels = True
+    obj.show_street_names = True
+    obj.show_place_names = True
+    obj.show_3d_buildings = True
+    obj.show_markers = True
+    obj.show_controls = True
+    obj.show_zoom_control = True
+    obj.show_compass_control = True
+    obj.show_fullscreen_control = True
+    obj.show_scale_control = True
+    obj.enable_geolocation = True
+    obj.enable_routing = True
+    obj.enable_measurement = True
+    obj.enable_polygon_draw = True
+    obj.enable_boundary_overlay = True
+    obj.mobile_default_zoom = 11
+    obj.mobile_compact_controls = True
+    obj.mobile_show_tools = True
+    obj.geocoding_provider = "nominatim"
+    obj.custom_geocoding_url = ""
+    obj.routing_provider = "osrm"
+    obj.custom_routing_url = ""
+    obj.updated_by_label = actor.username
+    obj.save()
+    return serialize_map_settings(obj)
+
+
+def add_custom_map_style(*, actor: AdminUser, payload: dict[str, Any]) -> dict[str, Any]:
+    name = clean_text(payload.get("name"))
+    description = clean_text(payload.get("description"))
+    raw_url = str(payload.get("styleUrl") or payload.get("style_url") or "").strip()
+    if not name or len(name) > 100:
+        raise ValidationError({"name": "نام استایل نقشه (حداکثر ۱۰۰ کاراکتر) الزامی است."})
+    safe_url = validate_safe_external_https_url(raw_url)
+    inspect = inspect_maplibre_style_url(safe_url)
+    now_iso = timezone.now().isoformat()
+    new_style = {
+        "id": f"custom-{secrets.token_hex(4)}",
+        "name": name,
+        "description": description or "استایل سفارشی MapLibre",
+        "styleUrl": safe_url,
+        "isBuiltIn": False,
+        "isOpenFreeMap": "tiles.openfreemap.org" in safe_url,
+        "isActive": False,
+        "lastTestedAt": now_iso,
+        "testStatus": "ok" if inspect["ok"] else "error",
+        "testError": "" if inspect["ok"] else inspect["error"],
+        "capabilities": inspect["capabilities"],
+        "updatedAt": now_iso,
+    }
+    obj = get_or_create_map_settings()
+    styles = list(obj.styles or [])
+    styles.append(new_style)
+    active_id = new_style["id"] if payload.get("activate") is True else obj.active_style_id
+    obj.styles, obj.active_style_id = _merge_styles(styles, active_id, now_iso)
+    obj.updated_by_label = actor.username
+    obj.save()
+    return {"style": new_style, "config": serialize_map_settings(obj)}
+
+
+def activate_map_style(*, actor: AdminUser, style_id: str) -> dict[str, Any]:
+    obj = get_or_create_map_settings()
+    styles, _ = _merge_styles(obj.styles, obj.active_style_id, timezone.now().isoformat())
+    if not any(s["id"] == style_id for s in styles):
+        raise ValidationError({"styleId": "استایل نقشه مورد نظر یافت نشد."})
+    obj.styles, obj.active_style_id = _merge_styles(styles, style_id, timezone.now().isoformat())
+    obj.updated_by_label = actor.username
+    obj.save()
+    return serialize_map_settings(obj)
+
+
+def delete_custom_map_style(*, actor: AdminUser, style_id: str) -> dict[str, Any]:
+    obj = get_or_create_map_settings()
+    styles, _ = _merge_styles(obj.styles, obj.active_style_id, timezone.now().isoformat())
+    target = next((s for s in styles if s["id"] == style_id), None)
+    if not target:
+        raise ValidationError({"styleId": "استایل نقشه مورد نظر یافت نشد."})
+    if target.get("isBuiltIn"):
+        raise ValidationError({"styleId": "استایل های پیش فرض OpenFreeMap قابل حذف نیستند."})
+    remaining = [s for s in styles if s["id"] != style_id]
+    active_id = "liberty" if obj.active_style_id == style_id else obj.active_style_id
+    obj.styles, obj.active_style_id = _merge_styles(remaining, active_id, timezone.now().isoformat())
+    obj.updated_by_label = actor.username
+    obj.save()
+    return serialize_map_settings(obj)
+
+
+def test_map_style_url(*, payload: dict[str, Any]) -> dict[str, Any]:
+    style_id = clean_text(payload.get("styleId"))
+    obj = get_or_create_map_settings()
+    now_iso = timezone.now().isoformat()
+    styles, eff_active = _merge_styles(obj.styles, obj.active_style_id, now_iso)
+    target = next((s for s in styles if s["id"] == style_id), None) if style_id else None
+    style_url = str(payload.get("styleUrl") or "").strip() or (target["styleUrl"] if target else "")
+    if not style_url:
+        raise ValidationError({"styleUrl": "آدرس یا شناسه استایل نقشه برای آزمون الزامی است."})
+    inspect = inspect_maplibre_style_url(style_url)
+    if target:
+        target["lastTestedAt"] = now_iso
+        target["testStatus"] = "ok" if inspect["ok"] else "error"
+        target["testError"] = "" if inspect["ok"] else inspect["error"]
+        if inspect["ok"]:
+            target["capabilities"] = inspect["capabilities"]
+        target["updatedAt"] = now_iso
+        obj.styles, obj.active_style_id = _merge_styles(styles, eff_active, now_iso)
+        obj.save(update_fields=["styles", "active_style_id", "updated_at"])
+    return {
+        "ok": inspect["ok"],
+        "styleId": target["id"] if target else None,
+        "styleUrl": style_url,
+        "statusCode": inspect.get("statusCode"),
+        "error": inspect["error"],
+        "capabilities": inspect["capabilities"],
+        "testedAt": now_iso,
+    }
+

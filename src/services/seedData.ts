@@ -722,6 +722,7 @@ export const INITIAL_USERS: UserAccount[] = [
     permissions: [
       'overview',
       'properties',
+      'map_settings',
       'saved_locations',
       'confidential',
       'coding',
@@ -896,6 +897,8 @@ export const INITIAL_SOCIAL_CHANNELS: SocialChannelConfig[] = [
     autoShareFeatured: false,
     notifyOnPriceChange: false,
     includePriceInCaption: true,
+    addToChannelEnabled: true,
+    connectedChannels: [],
     commands: [
       { id: 'cmd-t1', command: '/search', description: 'جستجوی ملک بر اساس محله یا کد فایل', enabled: true },
       { id: 'cmd-t2', command: '/latest', description: 'جدیدترین املاک ثبت شده', enabled: true },
@@ -922,6 +925,8 @@ export const INITIAL_SOCIAL_CHANNELS: SocialChannelConfig[] = [
     autoShareFeatured: false,
     notifyOnPriceChange: false,
     includePriceInCaption: true,
+    addToChannelEnabled: true,
+    connectedChannels: [],
     commands: [
       { id: 'cmd-ts1', command: '/search', description: 'جستجوی ملک بر اساس محله یا کد فایل', enabled: true },
       { id: 'cmd-ts2', command: '/latest', description: 'جدیدترین املاک ثبت شده', enabled: true },
@@ -972,6 +977,8 @@ export const INITIAL_SOCIAL_CHANNELS: SocialChannelConfig[] = [
     autoShareFeatured: false,
     notifyOnPriceChange: false,
     includePriceInCaption: true,
+    addToChannelEnabled: true,
+    connectedChannels: [],
     commands: [
       { id: 'cmd-r1', command: '/search', description: 'جستجوی ملک بر اساس محله یا کد فایل', enabled: true },
       { id: 'cmd-r2', command: '/latest', description: 'جدیدترین املاک ثبت شده', enabled: true },
@@ -1281,7 +1288,7 @@ export const INITIAL_ABOUT_CONTACT_CONFIG = {
     'اطلاعات تماس و شرح درخواست خود را ثبت کنید تا مشاوران کاشانه در سریع ترین زمان با شما تماس بگیرند.',
   contactSocialTitle: 'شبکه های ارتباطی رسمی',
   contactSocialSubtitle: 'از طریق کانال های رسمی کاشانه آخرین فایل های ویژه و فوری را دنبال کنید.',
-  contactMapTitle: 'موقعیت دفتر مرکزی روی نقشه نشان',
+  contactMapTitle: 'موقعیت دفتر مرکزی روی نقشه',
   contactMapSubtitle: 'برای مشاهده دقیق موقعیت دفتر املاک کاشانه از نقشه زیر استفاده کنید.',
   mainPhone: '',
   officePhone: '',

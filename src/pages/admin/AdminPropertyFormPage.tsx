@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -60,6 +60,9 @@ import { GENERATED_IMAGES } from '../../services/seedData';
 import type {
   CustomerAdRequest,
   DealType,
+  GeoDivisionItem,
+  GeoReverseResult,
+  LatLngPoint,
   PropertyCategorySlug,
   PropertyImage,
   PropertyStatus,
@@ -270,6 +273,7 @@ export function AdminPropertyFormPage() {
   const [lng, setLng] = useState(
     fromRequest?.coordinates ? String(fromRequest.coordinates.lng) : '46.2887'
   );
+  const [boundaryPolygon, setBoundaryPolygon] = useState<LatLngPoint[]>([]);
   const [area, setArea] = useState(fromRequest?.area ? String(fromRequest.area) : '140');
   const [landArea, setLandArea] = useState('');
   const [bedrooms, setBedrooms] = useState('2');
@@ -314,7 +318,16 @@ export function AdminPropertyFormPage() {
   );
   const [isFeatured, setIsFeatured] = useState(false);
   const [assigneeName, setAssigneeName] = useState(user?.fullName ?? 'دفتر املاک کاشانه');
-  const [expiresAt, setExpiresAt] = useState('');
+  const [registrationDate, setRegistrationDate] = useState(() =>
+    isEditing ? '' : new Date().toISOString().slice(0, 10)
+  );
+  const [iranProvinces, setIranProvinces] = useState<GeoDivisionItem[]>([
+    { id: '3', name: 'آذربایجان شرقی' },
+  ]);
+  const [iranCities, setIranCities] = useState<GeoDivisionItem[]>([
+    { id: '301', name: 'تبریز', parentId: '3' },
+  ]);
+  const [loadingCities, setLoadingCities] = useState(false);
 
   const [images, setImages] = useState<PropertyImage[]>(
     fromRequest?.images.length
@@ -348,6 +361,9 @@ export function AdminPropertyFormPage() {
   const [ownerName, setOwnerName] = useState(fromRequest?.requesterName ?? '');
   const [ownerPhone, setOwnerPhone] = useState(fromRequest?.requesterPhone ?? '');
   const [exactAddress, setExactAddress] = useState(fromRequest?.exactAddress ?? '');
+  const [pendingSuggestedAddress, setPendingSuggestedAddress] = useState<string | null>(null);
+  const [geoMetadata, setGeoMetadata] = useState<GeoReverseResult | undefined>(undefined);
+  const lastAutoAddressRef = useRef<string>('');
   const [internalNotes, setInternalNotes] = useState(
     fromRequest ? `ایجاد شده از درخواست مشتری ${fromRequest.trackingCode}` : ''
   );
@@ -412,7 +428,7 @@ export function AdminPropertyFormPage() {
       setLoadError(null);
       try {
         const [propResult, locResult] = await Promise.allSettled([
-          kashanehApi.getPropertyById(id),
+          kashanehApi.getAdminPropertyById(id).catch(() => kashanehApi.getPropertyById(id)),
           kashanehApi.getAdminPropertyLocation(id),
         ]);
         if (propResult.status !== 'fulfilled') {
@@ -455,6 +471,7 @@ export function AdminPropertyFormPage() {
           setLat('38.0792');
           setLng('46.2887');
         }
+        setBoundaryPolygon(Array.isArray(prop.boundaryPolygon) ? prop.boundaryPolygon : []);
 
         setArea(prop.area ? String(prop.area) : '');
         setLandArea(prop.landArea ? String(prop.landArea) : '');
@@ -505,10 +522,24 @@ export function AdminPropertyFormPage() {
         setVideoTitle(prop.videoTitle ?? '');
         setIsFeatured(prop.isFeatured);
         setAssigneeName(prop.assigneeName ?? prop.advisor.name);
-        setExpiresAt(prop.expiresAt ? prop.expiresAt.slice(0, 10) : '');
+        const loadedRegDate =
+          prop.registrationDate ||
+          prop.expiresAt ||
+          (prop.createdAt ? prop.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10));
+        setRegistrationDate(loadedRegDate.slice(0, 10));
         setOwnerName(prop.confidential.ownerName);
         setOwnerPhone(prop.confidential.ownerPhone);
         setExactAddress(prop.confidential.exactAddress);
+        const loadedMeta = prop.confidential.geoMetadata as GeoReverseResult | undefined;
+        setGeoMetadata(loadedMeta);
+        if (
+          loadedMeta?.formattedAddress &&
+          loadedMeta.formattedAddress.trim() === prop.confidential.exactAddress.trim()
+        ) {
+          lastAutoAddressRef.current = loadedMeta.formattedAddress.trim();
+        } else {
+          lastAutoAddressRef.current = '';
+        }
         setInternalNotes(prop.confidential.internalNotes);
         setSeoValues({
           slug: prop.slug ?? '',
@@ -580,6 +611,46 @@ export function AdminPropertyFormPage() {
       mounted = false;
     };
   }, [isEditing]);
+
+  useEffect(() => {
+    let active = true;
+    kashanehApi
+      .listIranProvinces()
+      .then((list) => {
+        if (active && list.length > 0) setIranProvinces(list);
+      })
+      .catch(() => {
+        // Keep fallback province list
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const cleanProv = province.trim();
+    if (!cleanProv) return;
+    let active = true;
+    setLoadingCities(true);
+    const matchedProv = iranProvinces.find((p) => p.name.trim() === cleanProv);
+    kashanehApi
+      .listIranCities(matchedProv?.id || cleanProv)
+      .then((list) => {
+        if (!active) return;
+        if (list.length > 0) {
+          setIranCities(list);
+        }
+      })
+      .catch(() => {
+        // Keep fallback city list
+      })
+      .finally(() => {
+        if (active) setLoadingCities(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [province, iranProvinces]);
 
   const handleGenerateNextCode = async (targetCategory = category) => {
     const matched =
@@ -838,7 +909,7 @@ export function AdminPropertyFormPage() {
     const numLat = Number(lat);
     const numLng = Number(lng);
     if (!locationSelected || !Number.isFinite(numLat) || !Number.isFinite(numLng)) {
-      showToast('موقعیت انتخاب نشده است', 'ابتدا روی نقشه نشان کلیک کنید.', 'error');
+      showToast('موقعیت انتخاب نشده است', 'ابتدا روی نقشه کلیک کنید.', 'error');
       return;
     }
     setLocationSaving(true);
@@ -1194,6 +1265,7 @@ export function AdminPropertyFormPage() {
             locationSelected && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
               ? { lat: Number(lat), lng: Number(lng) }
               : undefined,
+          boundaryPolygon,
           description: description.trim(),
           features: featuresText
             .split(/[,،]/)
@@ -1203,7 +1275,8 @@ export function AdminPropertyFormPage() {
           videoUrl: videoUrl.trim() || undefined,
           videoTitle: videoTitle.trim() || undefined,
           assigneeName: assigneeName.trim() || actorName,
-          expiresAt: expiresAt ? new Date(expiresAt).toISOString() : undefined,
+          registrationDate: registrationDate || new Date().toISOString().slice(0, 10),
+          expiresAt: registrationDate || new Date().toISOString().slice(0, 10),
           advisor: {
             id: user?.id ?? 'adv-1',
             name: assigneeName.trim() || actorName,
@@ -1215,6 +1288,7 @@ export function AdminPropertyFormPage() {
             ownerName: ownerName.trim(),
             ownerPhone: ownerPhone.trim(),
             exactAddress: exactAddress.trim(),
+            ...(geoMetadata ? { geoMetadata } : {}),
             internalNotes: internalNotes.trim(),
             negotiationHistory: [],
           },
@@ -1491,26 +1565,58 @@ export function AdminPropertyFormPage() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
               <div data-field="province">
-                <Input
+                <Select
                   label="استان"
                   value={province}
                   onChange={(e) => {
-                    setProvince(e.target.value);
+                    const nextProv = e.target.value;
+                    setProvince(nextProv);
                     clearFieldError('province');
+                    const matchedProv = iranProvinces.find((p) => p.name.trim() === nextProv.trim());
+                    void kashanehApi
+                      .listIranCities(matchedProv?.id || nextProv)
+                      .then((citiesList) => {
+                        if (citiesList.length > 0) {
+                          setIranCities(citiesList);
+                          if (!citiesList.some((c) => c.name.trim() === city.trim())) {
+                            setCity(citiesList[0].name);
+                            clearFieldError('city');
+                          }
+                        }
+                      })
+                      .catch(() => {});
                   }}
                   error={errors.province}
-                />
+                >
+                  {!iranProvinces.some((p) => p.name.trim() === province.trim()) && province.trim() && (
+                    <option value={province}>{province}</option>
+                  )}
+                  {iranProvinces.map((p) => (
+                    <option key={p.id} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
               </div>
               <div data-field="city">
-                <Input
-                  label="شهر"
+                <Select
+                  label={loadingCities ? 'شهر (در حال بارگذاری...)' : 'شهر'}
                   value={city}
                   onChange={(e) => {
                     setCity(e.target.value);
                     clearFieldError('city');
                   }}
                   error={errors.city}
-                />
+                >
+                  {!iranCities.some((c) => c.name.trim() === city.trim()) && city.trim() && (
+                    <option value={city}>{city}</option>
+                  )}
+                  {iranCities.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
               </div>
               <div data-field="district">
                 <Input
@@ -1525,9 +1631,9 @@ export function AdminPropertyFormPage() {
                 />
               </div>
               <JalaliDatePicker
-                label="تاریخ انقضا (شمسی - اختیاری)"
-                value={expiresAt}
-                onChange={(iso) => setExpiresAt(iso)}
+                label="تاریخ ثبت ملک (شمسی)"
+                value={registrationDate}
+                onChange={(iso) => setRegistrationDate(iso)}
               />
             </div>
 
@@ -1542,128 +1648,6 @@ export function AdminPropertyFormPage() {
                 }}
                 error={errors.publicLocationLabel}
               />
-            </div>
-
-            <div className="space-y-3 rounded-2xl border border-[#C59B27]/35 bg-slate-50/60 p-4 dark:bg-[#060F1D]/70">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <MapPin className="h-4 w-4 text-[#C59B27]" />
-                  <div>
-                    <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                      تعیین موقعیت ملک روی نقشه
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      مختصات دقیق فقط برای مدیران نمایش داده می شود و در صفحه عمومی صرفا محدوده تقریبی ترسیم می گردد.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {isEditing && id && locationSelected && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      isLoading={locationSaving}
-                      onClick={handleSaveLocationNow}
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      ذخیره موقعیت روی نقشه
-                    </Button>
-                  )}
-                  {locationSelected && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="danger"
-                      isLoading={locationSaving}
-                      onClick={handleClearLocation}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      حذف موقعیت
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <InteractiveLocationMap
-                city={city || 'تبریز'}
-                district={district || 'انتخاب موقعیت'}
-                coordinates={
-                  locationSelected
-                    ? { lat: Number(lat) || 38.0792, lng: Number(lng) || 46.2887 }
-                    : null
-                }
-                locationSelected={locationSelected}
-                approximateMode={false}
-                pickerMode
-                onPickCoordinates={(coords) => {
-                  setLat(String(coords.lat));
-                  setLng(String(coords.lng));
-                  setLocationSelected(true);
-                  clearFieldError('lat');
-                  clearFieldError('lng');
-                }}
-                onClearLocation={handleClearLocation}
-                onReverseAddressResolved={(res) => {
-                  if (res.formattedAddress) {
-                    setExactAddress(res.formattedAddress);
-                  }
-                  if (!district.trim() && res.neighbourhood) {
-                    setDistrict(res.neighbourhood);
-                    clearFieldError('district');
-                  }
-                  if (!publicLocationLabel.trim()) {
-                    const areaName = res.neighbourhood || res.routeName;
-                    if (areaName) {
-                      setPublicLocationLabel(`محدوده ${areaName}، ${res.city || city || 'تبریز'}`);
-                      clearFieldError('publicLocationLabel');
-                    }
-                  }
-                  showToast(
-                    'نشانی از نقشه نشان دریافت شد',
-                    res.formattedAddress || res.neighbourhood || 'مختصات به نشانی متنی تبدیل شد.',
-                    'success'
-                  );
-                }}
-              />
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div data-field="lat">
-                  <Input
-                    label="عرض جغرافیایی انتخاب شده (Latitude)"
-                    type="number"
-                    step="0.000001"
-                    dir="ltr"
-                    value={locationSelected ? lat : ''}
-                    placeholder="38.079200"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setLat(val);
-                      clearFieldError('lat');
-                      if (val.trim() && lng.trim()) setLocationSelected(true);
-                    }}
-                    error={errors.lat}
-                  />
-                </div>
-                <div data-field="lng">
-                  <Input
-                    label="طول جغرافیایی انتخاب شده (Longitude)"
-                    type="number"
-                    step="0.000001"
-                    dir="ltr"
-                    value={locationSelected ? lng : ''}
-                    placeholder="46.288700"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setLng(val);
-                      clearFieldError('lng');
-                      if (val.trim() && lat.trim()) setLocationSelected(true);
-                    }}
-                    error={errors.lng}
-                  />
-                </div>
-              </div>
             </div>
           </AdminSection>
 
@@ -2220,7 +2204,8 @@ export function AdminPropertyFormPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="max-h-[540px] overflow-y-auto overscroll-contain rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-[#060F1D]/40">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {images.map((img, index) => (
                 <div
                   key={img.id}
@@ -2310,6 +2295,7 @@ export function AdminPropertyFormPage() {
                   </div>
                 </div>
               ))}
+              </div>
             </div>
 
             {/* Real Video Upload + Preview */}
@@ -2394,10 +2380,10 @@ export function AdminPropertyFormPage() {
           </AdminSection>
           </div>
 
-          {/* Confidential Info (Admin Only) */}
+          {/* Confidential Info (Admin Only) — Exact Map, Coordinates & Confidential Address */}
           <AdminSection
             title="۴. اطلاعات محرمانه (عدم نمایش در صفحات عمومی)"
-            description="شماره مالک و نشانی دقیق فقط در بخش «اطلاعات محرمانه» پنل مدیریت نمایش داده می شوند."
+            description="نقشه تعاملی نشان، مختصات دقیق، شماره مالک و مکان ملک فقط در پنل مدیریت نمایش داده می شوند و در صفحات عمومی افشا نمی شوند."
             icon={<Lock className="h-4 w-4" />}
             variant="cream"
             persistKey="prop_form_confidential"
@@ -2427,12 +2413,176 @@ export function AdminPropertyFormPage() {
                 />
               </div>
             </div>
-            <Input
-              label="نشانی دقیق و پلاک (محرمانه)"
-              value={exactAddress}
-              onChange={(e) => setExactAddress(e.target.value)}
-              placeholder="خیابان، کوچه، پلاک و واحد دقیق"
-            />
+
+            <div className="space-y-2">
+              <Input
+                label="مکان ملک (نشانی دقیق و پلاک - محرمانه)"
+                value={exactAddress}
+                onChange={(e) => {
+                  setExactAddress(e.target.value);
+                  setPendingSuggestedAddress(null);
+                }}
+                placeholder="خیابان، کوچه، پلاک و واحد دقیق (تکمیل خودکار با نقشه یا ورود دستی)"
+              />
+              {pendingSuggestedAddress &&
+                pendingSuggestedAddress.trim() !== exactAddress.trim() && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                    <span className="truncate">
+                      نشانی پیشنهادی نقشه برای نقطه انتخابی: {pendingSuggestedAddress}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExactAddress(pendingSuggestedAddress);
+                        lastAutoAddressRef.current = pendingSuggestedAddress.trim();
+                        setPendingSuggestedAddress(null);
+                      }}
+                      className="shrink-0 cursor-pointer rounded-lg bg-[#0B1F3A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#13294B] dark:bg-[#C59B27] dark:text-[#060F1D]"
+                    >
+                      اعمال در مکان ملک
+                    </button>
+                  </div>
+                )}
+            </div>
+
+            <div className="space-y-3 rounded-2xl border border-[#C59B27]/35 bg-white/80 p-4 dark:bg-[#060F1D]/70">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <MapPin className="h-4 w-4 text-[#C59B27]" />
+                  <div>
+                    <h3 className="text-sm font-bold text-[#0B1F3A] dark:text-white">
+                      نقشه تعاملی نشان و تعیین موقعیت دقیق ملک
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      مختصات دقیق فقط در بخش محرمانه مدیران ذخیره می شود و در صفحه عمومی صرفا محدوده تقریبی ترسیم می گردد.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {isEditing && id && locationSelected && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      isLoading={locationSaving}
+                      onClick={handleSaveLocationNow}
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      ذخیره موقعیت روی نقشه
+                    </Button>
+                  )}
+                  {locationSelected && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      isLoading={locationSaving}
+                      onClick={handleClearLocation}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      حذف موقعیت
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <InteractiveLocationMap
+                province={province || 'آذربایجان شرقی'}
+                city={city || 'تبریز'}
+                district={district || 'انتخاب موقعیت'}
+                address={exactAddress}
+                resolvedAddressLabel={exactAddress}
+                coordinates={
+                  locationSelected
+                    ? { lat: Number(lat) || 38.0792, lng: Number(lng) || 46.2887 }
+                    : null
+                }
+                locationSelected={locationSelected}
+                approximateMode={false}
+                pickerMode
+                autoReverseOnPick
+                enableShareAndGeocode
+                enableBoundaryOverlay
+                allowPolygonDraw
+                allowMeasurement
+                boundaryPolygon={boundaryPolygon}
+                onBoundaryPolygonChange={setBoundaryPolygon}
+                polygonLabel="محدوده ملک"
+                onPickCoordinates={(coords) => {
+                  setLat(String(coords.lat));
+                  setLng(String(coords.lng));
+                  setLocationSelected(true);
+                  clearFieldError('lat');
+                  clearFieldError('lng');
+                }}
+                onClearLocation={handleClearLocation}
+                onReverseAddressResolved={(res) => {
+                  setGeoMetadata(res);
+                  const resolvedAddr = res.formattedAddress?.trim() || '';
+                  if (resolvedAddr) {
+                    const currentAddr = exactAddress.trim();
+                    const prevAuto = lastAutoAddressRef.current.trim();
+                    if (!currentAddr || currentAddr === prevAuto) {
+                      setExactAddress(resolvedAddr);
+                      lastAutoAddressRef.current = resolvedAddr;
+                      setPendingSuggestedAddress(null);
+                    } else if (currentAddr !== resolvedAddr) {
+                      setPendingSuggestedAddress(resolvedAddr);
+                    }
+                  }
+                  if (!district.trim() && res.neighbourhood) {
+                    setDistrict(res.neighbourhood);
+                    clearFieldError('district');
+                  }
+                  if (!publicLocationLabel.trim()) {
+                    const areaName = res.neighbourhood || res.routeName;
+                    if (areaName) {
+                      setPublicLocationLabel(`محدوده ${areaName}، ${res.city || city || 'تبریز'}`);
+                      clearFieldError('publicLocationLabel');
+                    }
+                  }
+                }}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div data-field="lat">
+                  <Input
+                    label="عرض جغرافیایی انتخاب شده (Latitude)"
+                    type="number"
+                    step="0.000001"
+                    dir="ltr"
+                    value={locationSelected ? lat : ''}
+                    placeholder="38.079200"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setLat(val);
+                      clearFieldError('lat');
+                      if (val.trim() && lng.trim()) setLocationSelected(true);
+                    }}
+                    error={errors.lat}
+                  />
+                </div>
+                <div data-field="lng">
+                  <Input
+                    label="طول جغرافیایی انتخاب شده (Longitude)"
+                    type="number"
+                    step="0.000001"
+                    dir="ltr"
+                    value={locationSelected ? lng : ''}
+                    placeholder="46.288700"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setLng(val);
+                      clearFieldError('lng');
+                      if (val.trim() && lat.trim()) setLocationSelected(true);
+                    }}
+                    error={errors.lng}
+                  />
+                </div>
+              </div>
+            </div>
+
             <Textarea
               label="یادداشت داخلی و سوابق مذاکره"
               rows={2}
@@ -2465,16 +2615,22 @@ export function AdminPropertyFormPage() {
             onClearError={clearFieldError}
           />
 
-          <div className="flex justify-end gap-3">
-            <Link to="/admin/properties">
-              <Button type="button" variant="outline">
-                انصراف
+          <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white/95 px-4 py-3 shadow-lg backdrop-blur-xs dark:border-slate-800 dark:bg-[#0B172A]/95">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              تصاویر: <strong className="tabular-nums">{formatNumberFa(images.length)}</strong>
+              {videoUrl ? ' · ویدئو پیوست شده' : ''}
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link to="/admin/properties">
+                <Button type="button" variant="outline">
+                  انصراف
+                </Button>
+              </Link>
+              <Button type="submit" isLoading={saving}>
+                <Save className="h-4 w-4" />
+                {isEditing ? 'ذخیره تغییرات پرونده' : 'ثبت و انتشار ملک'}
               </Button>
-            </Link>
-            <Button type="submit" isLoading={saving}>
-              <Save className="h-4 w-4" />
-              {isEditing ? 'ذخیره تغییرات پرونده' : 'ثبت و انتشار ملک'}
-            </Button>
+            </div>
           </div>
         </form>
       )}

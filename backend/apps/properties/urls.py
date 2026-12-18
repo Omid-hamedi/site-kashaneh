@@ -1,17 +1,26 @@
-"""URL routes for public and admin properties, dynamic fields, pricing, and confidential info."""
+"""URL routes for public and admin properties, dynamic fields, OpenFreeMap configuration, and confidential info."""
 from __future__ import annotations
 
 from django.urls import path
 
 from .views import (
+    AdminConfidentialMapShareDetailView,
     AdminDynamicFieldCollectionView,
     AdminDynamicFieldDetailView,
     AdminDynamicFieldOptionCreateView,
     AdminDynamicFieldOptionDetailView,
+    AdminMapConfigResetView,
+    AdminMapConfigView,
+    AdminMapStyleActivateView,
+    AdminMapStyleCollectionView,
+    AdminMapStyleDeleteView,
+    AdminMapStyleTestView,
     AdminPendingDeletionListView,
     AdminPropertyBulkStatusView,
     AdminPropertyCancelDeletionView,
     AdminPropertyCollectionView,
+    AdminPropertyConfidentialMapShareCreateView,
+    AdminPropertyConfidentialMapView,
     AdminPropertyConfidentialView,
     AdminPropertyDetailView,
     AdminPropertyDuplicateView,
@@ -22,14 +31,23 @@ from .views import (
     AdminPropertyStatusView,
     AdminSavedLocationCollectionView,
     AdminSavedLocationDetailView,
-    NeshanReverseProxyView,
-    NeshanSearchProxyView,
+    MapDivisionsCitiesView,
+    MapDivisionsProvincesView,
+    MapGeocodeProxyView,
+    MapMeasureView,
+    MapReverseProxyView,
+    MapRouteProxyView,
+    MapSearchProxyView,
+    MapServiceStatusView,
     PublicCategoryListView,
     PublicFeaturedPropertyListView,
+    PublicMapConfigView,
     PublicPropertyDetailView,
     PublicPropertyFilterRangesView,
     PublicPropertyListView,
     PublicPropertyLocationView,
+    SharedConfidentialMapVerifyView,
+    SharedConfidentialMapView,
 )
 
 urlpatterns = [
@@ -109,6 +127,31 @@ urlpatterns = [
         name="admin-property-confidential",
     ),
     path(
+        "admin/properties/<uuid:property_id>/confidential-map/",
+        AdminPropertyConfidentialMapView.as_view(),
+        name="admin-property-confidential-map",
+    ),
+    path(
+        "admin/properties/<uuid:property_id>/confidential-map/shares/",
+        AdminPropertyConfidentialMapShareCreateView.as_view(),
+        name="admin-property-confidential-map-shares",
+    ),
+    path(
+        "admin/confidential-map-shares/<uuid:share_id>/",
+        AdminConfidentialMapShareDetailView.as_view(),
+        name="admin-confidential-map-share-detail",
+    ),
+    path(
+        "shared-confidential-map/<str:token>/",
+        SharedConfidentialMapView.as_view(),
+        name="shared-confidential-map",
+    ),
+    path(
+        "shared-confidential-map/<str:token>/verify/",
+        SharedConfidentialMapVerifyView.as_view(),
+        name="shared-confidential-map-verify",
+    ),
+    path(
         "admin/properties/<uuid:property_id>/location/",
         AdminPropertyLocationView.as_view(),
         name="admin-property-location",
@@ -134,9 +177,38 @@ urlpatterns = [
         AdminDynamicFieldOptionDetailView.as_view(),
         name="admin-dynamic-field-option-detail",
     ),
-    # Neshan search & reverse geocoding proxy + independent admin saved locations
-    path("neshan/search/", NeshanSearchProxyView.as_view(), name="neshan-search"),
-    path("neshan/reverse/", NeshanReverseProxyView.as_view(), name="neshan-reverse"),
+    # OpenFreeMap + MapLibre config, styles, Nominatim/Photon geocoding, OSRM routing, geodesic measure, divisions
+    path("map/config/", PublicMapConfigView.as_view(), name="public-map-config"),
+    path("admin/map/config/", AdminMapConfigView.as_view(), name="admin-map-config"),
+    path("admin/map/config/reset/", AdminMapConfigResetView.as_view(), name="admin-map-config-reset"),
+    path("admin/map/styles/", AdminMapStyleCollectionView.as_view(), name="admin-map-styles"),
+    path("admin/map/styles/test/", AdminMapStyleTestView.as_view(), name="admin-map-styles-test"),
+    path(
+        "admin/map/styles/<str:style_id>/activate/",
+        AdminMapStyleActivateView.as_view(),
+        name="admin-map-style-activate",
+    ),
+    path(
+        "admin/map/styles/<str:style_id>/",
+        AdminMapStyleDeleteView.as_view(),
+        name="admin-map-style-delete",
+    ),
+    path("map/status/", MapServiceStatusView.as_view(), name="map-status"),
+    path("map/search/", MapSearchProxyView.as_view(), name="map-search"),
+    path("map/reverse/", MapReverseProxyView.as_view(), name="map-reverse"),
+    path("map/geocode/", MapGeocodeProxyView.as_view(), name="map-geocode"),
+    path("map/route/", MapRouteProxyView.as_view(), name="map-route"),
+    path("map/measure/", MapMeasureView.as_view(), name="map-measure"),
+    path(
+        "map/divisions/provinces/",
+        MapDivisionsProvincesView.as_view(),
+        name="map-divisions-provinces",
+    ),
+    path(
+        "map/divisions/provinces/<str:province_id>/cities/",
+        MapDivisionsCitiesView.as_view(),
+        name="map-divisions-cities",
+    ),
     path(
         "admin/saved-locations/",
         AdminSavedLocationCollectionView.as_view(),

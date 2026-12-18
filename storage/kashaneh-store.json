@@ -33,10 +33,127 @@
       "passwordHash": "43d354018b6efd1e6c1793d2dfef66e7:1a5b8ac3a2e2e8ff905fc8fd2d5d6792e66d6102b417454dcf04bc6ff2a79fb6379340fa74c20c0d762b6e154d891ea6e1aafee37873eca960b5fd33cf752ee0",
       "isActive": true,
       "joinedAt": "2026-12-06T15:19:53.590Z",
-      "lastLoginAt": "2026-12-16T08:46:51.145Z"
+      "lastLoginAt": "2026-12-17T08:49:38.628Z"
     }
   ],
   "adminSessions": [
+    {
+      "id": "sess-a6205fb7-6ab",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:49:38.628Z",
+      "lastActiveAt": "2026-12-17T08:49:38.641Z",
+      "createdAt": "2026-12-17T08:49:38.628Z"
+    },
+    {
+      "id": "sess-5da17a44-ec9",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:49:26.495Z",
+      "lastActiveAt": "2026-12-17T08:49:26.504Z",
+      "createdAt": "2026-12-17T08:49:26.495Z"
+    },
+    {
+      "id": "sess-4b94e6f0-ad5",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:49:08.157Z",
+      "lastActiveAt": "2026-12-17T08:49:08.169Z",
+      "createdAt": "2026-12-17T08:49:08.157Z"
+    },
+    {
+      "id": "sess-7404f53e-dba",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:48:55.043Z",
+      "lastActiveAt": "2026-12-17T08:48:55.047Z",
+      "createdAt": "2026-12-17T08:48:55.042Z"
+    },
+    {
+      "id": "sess-ad7184f7-dfe",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:48:41.604Z",
+      "lastActiveAt": "2026-12-17T08:48:41.851Z",
+      "createdAt": "2026-12-17T08:48:41.604Z"
+    },
+    {
+      "id": "sess-173dea88-4d1",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:48:08.720Z",
+      "lastActiveAt": "2026-12-17T08:48:08.726Z",
+      "createdAt": "2026-12-17T08:48:08.720Z"
+    },
+    {
+      "id": "sess-38a6113f-945",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:47:59.879Z",
+      "lastActiveAt": "2026-12-17T08:47:59.884Z",
+      "createdAt": "2026-12-17T08:47:59.879Z"
+    },
+    {
+      "id": "sess-ab4c3686-66f",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "Python-urllib/3.11",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": false,
+      "expiresAt": "2026-12-24T08:47:45.263Z",
+      "lastActiveAt": "2026-12-17T08:47:45.263Z",
+      "createdAt": "2026-12-17T08:47:45.263Z"
+    },
+    {
+      "id": "sess-af683237-22c",
+      "adminId": "usr-admin-1",
+      "username": "admin",
+      "fullName": "مدیر اصلی کاشانه",
+      "role": "super_admin",
+      "deviceLabel": "node",
+      "ipMasked": "127.0.*.*",
+      "isRevoked": true,
+      "expiresAt": "2026-12-24T08:34:36.474Z",
+      "lastActiveAt": "2026-12-17T08:34:36.997Z",
+      "createdAt": "2026-12-17T08:34:36.474Z"
+    },
     {
       "id": "sess-58453a40-39a",
       "adminId": "usr-admin-1",
@@ -351,6 +468,7 @@
       "امکانات و مزایای شاخص",
       "فراخوان تماس با دفتر املاک کاشانه"
     ],
+    "divarPromptMaster": "متن آگهی ملک را با رعایت استانداردهای انتشار آگهی در پلتفرم دیوار بازنویسی کن: عنوان کوتاه، شفاف و دقیق (شامل نوع ملک، متراژ و محله)، متن بدنه خلاصه و ساختارمند بدون لینک کانال یا ربات، و حفظ دقیق تمام اعداد، قیمت، متراژ، طبقه، کد ملک و شرایط معامله بدون تغییر یا حذف.",
     "lastConnectionStatus": "not_tested",
     "lastTestedAt": null,
     "lastErrorMessage": "",
@@ -428,6 +546,19 @@
       "autoShareFeatured": false,
       "notifyOnPriceChange": false,
       "includePriceInCaption": true,
+      "addToChannelEnabled": true,
+      "connectedChannels": [
+        {
+          "chat_id": "@kashaneh_test_verify",
+          "title": "@kashaneh_test_verify",
+          "username": "@kashaneh_test_verify",
+          "status": "error",
+          "permissions": {},
+          "last_verified_at": "2026-12-17T08:34:36.575Z",
+          "added_via": "manual",
+          "error": "توکن ربات تنظیم نشده است."
+        }
+      ],
       "allowedAdminIds": [],
       "commands": [
         {
@@ -478,7 +609,7 @@
       "lastErrorAt": "2026-12-05T09:38:21.716Z",
       "lastErrorMessage": "توکن ربات در فایل env تنظیم نشده یا دارای مقدار نمونه است.",
       "updateOffset": "",
-      "updatedAt": "2026-12-05T09:38:21.718Z"
+      "updatedAt": "2026-12-17T08:34:36.575Z"
     },
     "telegram_supplemental": {
       "id": "bot-telegram-supplemental",
@@ -491,6 +622,8 @@
       "autoShareFeatured": false,
       "notifyOnPriceChange": false,
       "includePriceInCaption": true,
+      "addToChannelEnabled": true,
+      "connectedChannels": [],
       "allowedAdminIds": [],
       "commands": [
         {
@@ -572,6 +705,8 @@
       "autoShareFeatured": false,
       "notifyOnPriceChange": false,
       "includePriceInCaption": true,
+      "addToChannelEnabled": true,
+      "connectedChannels": [],
       "allowedAdminIds": [],
       "commands": [
         {
@@ -622,7 +757,7 @@
       "lastErrorAt": null,
       "lastErrorMessage": "",
       "updateOffset": "",
-      "updatedAt": "2026-12-05T09:38:15.309Z"
+      "updatedAt": "2026-12-17T08:34:36.513Z"
     }
   },
   "botPublicationJobs": [],
@@ -3692,7 +3827,7 @@
       "category": "apartment",
       "title": "آپارتمان",
       "digitsCount": 4,
-      "nextSequence": 1045,
+      "nextSequence": 1047,
       "separator": "-",
       "pattern": "{PREFIX}{SEP}{SEQ}",
       "suffix": "",
@@ -3701,7 +3836,7 @@
       "templateId": "tmpl-sys-standard",
       "isActive": true,
       "createdAt": "2026-12-11T09:22:25.394Z",
-      "updatedAt": "2026-12-14T09:13:05.809Z"
+      "updatedAt": "2026-12-17T08:48:41.620Z"
     },
     {
       "id": "cat-2",
@@ -3888,6 +4023,26 @@
   ],
   "codeHistory": [
     {
+      "id": "ch-8f57202d",
+      "code": "APT-1046",
+      "prefix": "APT",
+      "sequenceNumber": 1046,
+      "propertyId": "prop-b8d8aca8",
+      "propertyTitle": "ملک آزمایشی نقشه 2",
+      "createdAt": "2026-12-17T08:48:41.620Z",
+      "createdBy": "مدیر اصلی کاشانه"
+    },
+    {
+      "id": "ch-97aeff97",
+      "code": "APT-1045",
+      "prefix": "APT",
+      "sequenceNumber": 1045,
+      "propertyId": "prop-bf7d843b",
+      "propertyTitle": "ملک آزمایشی نقشه 1",
+      "createdAt": "2026-12-17T08:48:41.611Z",
+      "createdBy": "مدیر اصلی کاشانه"
+    },
+    {
       "id": "ch-646cbdfb",
       "code": "APT-1044",
       "prefix": "APT",
@@ -3927,7 +4082,72 @@
   ],
   "properties": [],
   "propertyConfidentials": {},
-  "confidentialAccessLogs": [],
+  "confidentialMapShares": [],
+  "confidentialAccessLogs": [
+    {
+      "id": "clog-4edf9ec4",
+      "timestamp": "2026-12-17T08:48:41.839Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "حذف دائمی لینک اشتراک نقشه محرمانه"
+    },
+    {
+      "id": "clog-fb1f27ce",
+      "timestamp": "2026-12-17T08:48:41.835Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "حذف دائمی لینک اشتراک نقشه محرمانه"
+    },
+    {
+      "id": "clog-fb82cfde",
+      "timestamp": "2026-12-17T08:48:41.828Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "لغو دسترسی لینک اشتراک نقشه محرمانه"
+    },
+    {
+      "id": "clog-5d9a3b53",
+      "timestamp": "2026-12-17T08:48:41.823Z",
+      "actor": "دریافت کننده لینک رمزدار",
+      "propertyCode": "APT-1045",
+      "action": "مشاهده نقشه محرمانه با کد دسترسی (لینک تست کد)"
+    },
+    {
+      "id": "clog-a369dd79",
+      "timestamp": "2026-12-17T08:48:41.705Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "ایجاد لینک اشتراک گذاری رمزدار نقشه محرمانه"
+    },
+    {
+      "id": "clog-55325627",
+      "timestamp": "2026-12-17T08:48:41.648Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "مشاهده نقشه محرمانه از طریق لینک اشتراک مدیریتی"
+    },
+    {
+      "id": "clog-034a4d28",
+      "timestamp": "2026-12-17T08:48:41.642Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "ایجاد لینک اشتراک گذاری ویژه مدیران نقشه محرمانه"
+    },
+    {
+      "id": "clog-a7b9729b",
+      "timestamp": "2026-12-17T08:48:41.637Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "مشاهده اطلاعات محرمانه مالک"
+    },
+    {
+      "id": "clog-750adbff",
+      "timestamp": "2026-12-17T08:48:41.630Z",
+      "actor": "مدیر اصلی کاشانه",
+      "propertyCode": "APT-1045",
+      "action": "بروزرسانی و قفل موقعیت نقشه و اطلاعات ثبتی محرمانه"
+    }
+  ],
   "customerRequests": [],
   "idempotencyRecords": [
     {
@@ -3990,6 +4210,92 @@
     }
   ],
   "dataPurgeAuditLogs": [
+    {
+      "id": "dplog-c625b29d-3",
+      "entityType": "property",
+      "entityId": "prop-bf7d843b",
+      "entityLabel": "APT-1045 - ملک آزمایشی نقشه 1",
+      "actionType": "permanent_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "تکمیل حذف ۲۴ ساعته از مدیریت املاک",
+      "secondaryConfirmed": true,
+      "confirmationPhrase": "CONFIRM_PERMANENT_DELETE",
+      "beforeSnapshot": {
+        "id": "prop-bf7d843b",
+        "code": "APT-1045",
+        "title": "ملک آزمایشی نقشه 1",
+        "category": "apartment"
+      },
+      "afterSnapshot": null,
+      "removedFiles": [],
+      "status": "success",
+      "errorMessage": "",
+      "createdAt": "2026-12-17T08:49:38.641Z"
+    },
+    {
+      "id": "dplog-d5466661-9",
+      "entityType": "property",
+      "entityId": "prop-b8d8aca8",
+      "entityLabel": "APT-1046 - ملک آزمایشی نقشه 2",
+      "actionType": "permanent_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "تکمیل حذف ۲۴ ساعته از مدیریت املاک",
+      "secondaryConfirmed": true,
+      "confirmationPhrase": "CONFIRM_PERMANENT_DELETE",
+      "beforeSnapshot": {
+        "id": "prop-b8d8aca8",
+        "code": "APT-1046",
+        "title": "ملک آزمایشی نقشه 2",
+        "category": "apartment"
+      },
+      "afterSnapshot": null,
+      "removedFiles": [],
+      "status": "success",
+      "errorMessage": "",
+      "createdAt": "2026-12-17T08:49:38.635Z"
+    },
+    {
+      "id": "dplog-dafbdcda-c",
+      "entityType": "property",
+      "entityId": "prop-bf7d843b",
+      "entityLabel": "APT-1045 - ملک آزمایشی نقشه 1",
+      "actionType": "permanent_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "پاکسازی پس از تست خودکار",
+      "secondaryConfirmed": true,
+      "confirmationPhrase": "CONFIRM_PERMANENT_DELETE",
+      "beforeSnapshot": null,
+      "afterSnapshot": null,
+      "removedFiles": [],
+      "status": "blocked",
+      "errorMessage": "حذف دائمی فقط برای رکوردهایی مجاز است که ابتدا به سطل بازیافت منتقل شده باشند.",
+      "createdAt": "2026-12-17T08:49:26.506Z"
+    },
+    {
+      "id": "dplog-5956d2b0-7",
+      "entityType": "property",
+      "entityId": "prop-b8d8aca8",
+      "entityLabel": "APT-1046 - ملک آزمایشی نقشه 2",
+      "actionType": "permanent_delete",
+      "actorId": "usr-admin-1",
+      "actorUsername": "admin",
+      "actorLabel": "مدیر اصلی کاشانه",
+      "reason": "پاکسازی پس از تست خودکار",
+      "secondaryConfirmed": true,
+      "confirmationPhrase": "CONFIRM_PERMANENT_DELETE",
+      "beforeSnapshot": null,
+      "afterSnapshot": null,
+      "removedFiles": [],
+      "status": "blocked",
+      "errorMessage": "حذف دائمی فقط برای رکوردهایی مجاز است که ابتدا به سطل بازیافت منتقل شده باشند.",
+      "createdAt": "2026-12-17T08:49:26.506Z"
+    },
     {
       "id": "dplog-cc9584bf-6",
       "entityType": "property",

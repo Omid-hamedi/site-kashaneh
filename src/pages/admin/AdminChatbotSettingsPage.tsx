@@ -43,6 +43,9 @@ const DEFAULT_KASHANEH_SYSTEM_PROMPT =
 const DEFAULT_AD_PROMPT_MASTER =
   'متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن.';
 
+const DEFAULT_DIVAR_PROMPT_MASTER =
+  'متن آگهی را اختصاصا برای انتشار در پلتفرم دیوار آماده و بازنویسی کن: تیتر کوتاه، گویا و بدون اغراق، بندبندی شفاف با بولت های منظم، بدون ایموجی اضافی یا لینک و تبلیغات مزاحم، و با حفظ دقیق تمام اعداد، قیمت، متراژ و مشخصات فنی ملک.';
+
 const DEFAULT_AD_PROMPT_STRUCTURE = [
   'عنوان جذاب و معرفی کوتاه ملک',
   'کد ملک، نوع معامله و محدوده جغرافیایی',
@@ -87,6 +90,7 @@ export function AdminChatbotSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingAdPrompt, setSavingAdPrompt] = useState(false);
+  const [savingDivarPrompt, setSavingDivarPrompt] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ChatbotTestResult | null>(null);
 
@@ -154,6 +158,7 @@ export function AdminChatbotSettingsPage() {
         welcomeMessage: settings.welcomeMessage,
         systemPrompt: settings.systemPrompt,
         adPromptMaster: settings.adPromptMaster,
+        divarPromptMaster: settings.divarPromptMaster,
         adPromptEmojiLevel: settings.adPromptEmojiLevel,
         adPromptParagraphStyle: settings.adPromptParagraphStyle,
         adPromptToneStyle: settings.adPromptToneStyle,
@@ -201,6 +206,31 @@ export function AdminChatbotSettingsPage() {
       );
     } finally {
       setSavingAdPrompt(false);
+    }
+  };
+
+  const handleSaveDivarPrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSavingDivarPrompt(true);
+    try {
+      const updated = await kashanehApi.updateAdminChatbotSettings({
+        divarPromptMaster: settings.divarPromptMaster,
+      });
+      setSettings(updated);
+      showToast(
+        'پرامپت دیوار ذخیره شد',
+        'تنظیمات اختصاصی تولید آگهی «مخصوص دیوار» با موفقیت بروزرسانی گردید.',
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در ذخیره پرامپت دیوار',
+        err instanceof Error ? err.message : 'ذخیره تنظیمات با خطا مواجه شد.',
+        'error'
+      );
+    } finally {
+      setSavingDivarPrompt(false);
     }
   };
 
@@ -820,6 +850,50 @@ export function AdminChatbotSettingsPage() {
                 <Button type="submit" variant="gold" isLoading={savingAdPrompt}>
                   <Save className="h-4 w-4" />
                   ذخیره پرامپت تخصصی آگهی
+                </Button>
+              </div>
+            </AdminSection>
+          </form>
+
+          {/* Dedicated Divar Platform Prompt Drawer (Completely Independent from General Ad Prompt) */}
+          <form onSubmit={handleSaveDivarPrompt}>
+            <AdminSection
+              title="پرامپت دیوار (اختصاصی پلتفرم دیوار)"
+              description="دستورالعمل مستقل برای دکمه «مخصوص دیوار» در بخش قالب های آگهی؛ بدون تغییر یا تداخل با پرامپت عمومی بهینه سازی آگهی."
+              icon={<Sparkles className="h-4 w-4" />}
+              persistKey="chatbot_divar_prompt"
+              variant="sky"
+              bodyClassName="space-y-4"
+            >
+              <div className="space-y-2">
+                <Textarea
+                  label="پرامپت اختصاصی آماده سازی آگهی دیوار"
+                  rows={4}
+                  value={settings.divarPromptMaster}
+                  onChange={(e) => setSettings({ ...settings, divarPromptMaster: e.target.value })}
+                  placeholder="دستورالعمل اختصاصی نگارش تیتر، بندبندی و سبک مناسب آگهی در دیوار..."
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({ ...settings, divarPromptMaster: DEFAULT_DIVAR_PROMPT_MASTER })
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#C59B27] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    بازگردانی به حالت پیش فرض
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500">
+                  این پرامپت فقط هنگام کلیک بر دکمه «مخصوص دیوار» اعمال می شود و با سایر قالب ها تداخل ندارد.
+                </span>
+                <Button type="submit" variant="gold" isLoading={savingDivarPrompt}>
+                  <Save className="h-4 w-4" />
+                  ذخیره پرامپت دیوار
                 </Button>
               </div>
             </AdminSection>

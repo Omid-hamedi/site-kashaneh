@@ -1,15 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   Calendar,
   Download,
   Edit3,
   ExternalLink,
   Eye,
-  Film,
   Home,
   Image as ImageIcon,
   Lock,
@@ -17,9 +14,11 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Upload,
   User,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminMediaPreviewGrid } from '../../components/admin/AdminMediaPreviewGrid';
 import { AdminSection } from '../../components/admin/AdminSection';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
 import { StatusIndicator } from '../../components/property/StatusIndicator';
@@ -44,6 +43,7 @@ import {
 } from '../../lib/formatters';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
+  AdPreviewMediaItem,
   AdTemplate,
   BotPreviewResult,
   Property,
@@ -71,6 +71,7 @@ export function AdminPropertyDetailPage() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [botDestination, setBotDestination] = useState<string>('');
   const [botCaption, setBotCaption] = useState<string>('');
+  const [sendBotLocation, setSendBotLocation] = useState<boolean>(false);
   const [selectedBotMediaIds, setSelectedBotMediaIds] = useState<string[] | null>(null);
   const [botPreviewMeta, setBotPreviewMeta] = useState<BotPreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -80,6 +81,8 @@ export function AdminPropertyDetailPage() {
   const [polishBotMode, setPolishBotMode] = useState<'llm' | 'structured_fallback' | null>(null);
   const [downloadingBotZip, setDownloadingBotZip] = useState(false);
   const [publishingBot, setPublishingBot] = useState(false);
+  const [uploadingBotMedia, setUploadingBotMedia] = useState(false);
+  const [botUploadProgress, setBotUploadProgress] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -89,7 +92,7 @@ export function AdminPropertyDetailPage() {
       setError(null);
       try {
         const [propResult, jobsResult, locResult] = await Promise.allSettled([
-          kashanehApi.getPropertyById(id),
+          kashanehApi.getAdminPropertyById(id).catch(() => kashanehApi.getPropertyById(id)),
           kashanehApi.listPublicationHistory(),
           kashanehApi.getAdminPropertyLocation(id),
         ]);
@@ -186,6 +189,126 @@ export function AdminPropertyDetailPage() {
     const [removed] = cur.splice(idx, 1);
     cur.splice(target, 0, removed);
     setSelectedBotMediaIds(cur);
+  };
+
+  const handleUploadMediaInBotModal = async (files: FileList | null) => {
+    if (!property || !files || files.length === 0) return;
+    const list = Array.from(files);
+    setUploadingBotMedia(true);
+    setBotUploadProgress(0);
+
+    const uploadedItems: AdPreviewMediaItem[] = [];
+    const failedNames: string[] = [];
+
+    for (let idx = 0; idx < list.length; idx += 1) {
+      const file = list[idx];
+      const isVideo =
+        file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name || '');
+      try {
+        const asset = await kashanehApi.uploadMediaFile(
+          file,
+          {
+            scope: 'property',
+            propertyCode: property.code,
+            title: property.title || file.name,
+            alt: property.title || file.name,
+          },
+          (pct) => {
+            const overall = Math.round(((idx + pct / 100) / list.length) * 100);
+            setBotUploadProgress(overall);
+          }
+        );
+        uploadedItems.push({
+          id: asset.id,
+          title: asset.title || file.name,
+          altText: asset.alt || property.title || file.name,
+          url: asset.url,
+          thumbnailUrl: asset.url,
+          mediaType: asset.mediaType === 'video' || isVideo ? 'video' : 'image',
+          isPrimary: Boolean(asset.isPrimary),
+          sortOrder: asset.sortOrder ?? uploadedItems.length + 1,
+        });
+      } catch {
+        failedNames.push(file.name);
+      }
+    }
+
+    if (uploadedItems.length > 0) {
+      const uploadedIds = uploadedItems.map((m) => m.id);
+      const nextSelected = Array.from(
+        new Set([
+          ...(selectedBotMediaIds ?? (botPreviewMeta?.mediaItems ?? []).map((m) => m.id)),
+          ...uploadedIds,
+        ])
+      );
+      setSelectedBotMediaIds(nextSelected);
+      setBotPreviewMeta((prev) => {
+        if (!prev) {
+          return {
+            platform: botPlatform,
+            destination: botDestination,
+            caption: botCaption,
+            templateId: selectedTemplateId || '',
+            templateKey: '',
+            templateName: '',
+            usedFields: [],
+            skippedFields: [],
+            mediaCount: nextSelected.length,
+            availableMedia: uploadedItems,
+            mediaItems: uploadedItems,
+          };
+        }
+        const existingIds = new Set((prev.availableMedia ?? []).map((m) => m.id));
+        const mergedAvailable = [
+          ...(prev.availableMedia ?? []),
+          ...uploadedItems.filter((m) => !existingIds.has(m.id)),
+        ];
+        return {
+          ...prev,
+          availableMedia: mergedAvailable,
+          mediaItems: mergedAvailable.filter((m) => nextSelected.includes(m.id)),
+          mediaCount: nextSelected.length,
+        };
+      });
+
+      const uploadedImages = uploadedItems.filter((m) => m.mediaType === 'image');
+      const uploadedVideo = uploadedItems.find((m) => m.mediaType === 'video');
+      setProperty((prev) => {
+        if (!prev) return prev;
+        const currentImgUrls = new Set(prev.images.map((im) => im.url));
+        const newImages = uploadedImages
+          .filter((im) => !currentImgUrls.has(im.url))
+          .map((im, offset) => ({
+            id: im.id,
+            url: im.url,
+            alt: im.altText || prev.title,
+            isPrimary: prev.images.length === 0 && offset === 0,
+            sortOrder: prev.images.length + offset + 1,
+          }));
+        return {
+          ...prev,
+          images: [...prev.images, ...newImages],
+          ...(uploadedVideo ? { videoUrl: uploadedVideo.url, videoTitle: uploadedVideo.title } : {}),
+        };
+      });
+
+      showToast(
+        'فایل با موفقیت بارگذاری و پیوست شد',
+        `${toPersianDigits(uploadedItems.length)} فایل به فهرست ارسال ربات اضافه شد.`,
+        'success'
+      );
+    }
+
+    if (failedNames.length > 0) {
+      showToast(
+        'خطا در بارگذاری برخی فایل ها',
+        `بارگذاری فایل های زیر ناموفق بود: ${failedNames.join('، ')}`,
+        'error'
+      );
+    }
+
+    setUploadingBotMedia(false);
+    setBotUploadProgress(null);
   };
 
   const handleOpenBotModal = async () => {
@@ -287,6 +410,7 @@ export function AdminPropertyDetailPage() {
         ...(botCaption.trim() ? { captionOverride: botCaption.trim() } : {}),
         ...(botDestination.trim() ? { destination: botDestination.trim() } : {}),
         ...(selectedBotMediaIds !== null ? { mediaIds: selectedBotMediaIds } : {}),
+        ...(botPlatform === 'telegram' ? { sendLocation: sendBotLocation } : {}),
       });
       setPubJobs((prev) => [job, ...prev]);
       setBotModalOpen(false);
@@ -622,10 +746,15 @@ export function AdminPropertyDetailPage() {
               persistKey="prop_detail_map"
             >
               <InteractiveLocationMap
+                province={property.province}
                 city={property.city}
                 district={property.district}
                 address={property.confidential.exactAddress}
                 approximateMode={false}
+                boundaryPolygon={property.boundaryPolygon}
+                enableBoundaryOverlay={true}
+                allowMeasurement={true}
+                allowRouting={true}
                 locationSelected={
                   adminLocation
                     ? adminLocation.locationSelected
@@ -695,9 +824,13 @@ export function AdminPropertyDetailPage() {
                   <User className="h-3.5 w-3.5 text-[#C59B27]" />
                   مسئول فایل: <strong>{property.assigneeName ?? property.advisor.name}</strong>
                 </p>
-                <p>تاریخ ثبت: {formatDateTimeFa(property.createdAt)}</p>
+                <p>
+                  تاریخ ثبت ملک:{' '}
+                  {formatDateFa(
+                    property.registrationDate || property.expiresAt || property.createdAt
+                  )}
+                </p>
                 <p>آخرین بروزرسانی: {formatDateTimeFa(property.updatedAt)}</p>
-                <p>تاریخ انقضا: {property.expiresAt ? formatDateFa(property.expiresAt) : 'بدون انقضا'}</p>
                 <p>بازدید ثبت شده: {formatNumberFa(property.viewsCount)}</p>
               </div>
             </AdminSection>
@@ -750,14 +883,63 @@ export function AdminPropertyDetailPage() {
       )}
       <Dialog
         open={botModalOpen}
-        onClose={() => !publishingBot && setBotModalOpen(false)}
+        onClose={() => !publishingBot && !uploadingBotMedia && setBotModalOpen(false)}
         title="پیش نمایش و انتشار آگهی در ربات"
         description={
           property
-            ? `انتخاب قالب آگهی و بررسی متن نهایی برای ${property.code} پیش از ارسال به کانال.`
+            ? `انتخاب قالب آگهی، مدیریت رسانه ها و بررسی متن نهایی برای ${property.code} پیش از ارسال به کانال.`
             : undefined
         }
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-3xl"
+        footer={
+          property ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {botPreviewMeta && (
+                  <span>
+                    رسانه انتخاب شده برای ارسال:{' '}
+                    <strong className="text-[#0B1F3A] tabular-nums dark:text-[#E2C265]">
+                      {toPersianDigits(
+                        (
+                          selectedBotMediaIds ??
+                          (botPreviewMeta.mediaItems ?? []).map((m) => m.id)
+                        ).length
+                      )}
+                    </strong>{' '}
+                    مورد
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={publishingBot || uploadingBotMedia}
+                  onClick={() => setBotModalOpen(false)}
+                >
+                  انصراف
+                </Button>
+                <Button
+                  type="button"
+                  variant="gold"
+                  size="sm"
+                  isLoading={publishingBot}
+                  disabled={loadingPreview || uploadingBotMedia || !botCaption.trim()}
+                  onClick={() => void handlePublishToBot()}
+                >
+                  <Send className="h-4 w-4" />
+                  تایید و انتشار در{' '}
+                  {botPlatform === 'telegram'
+                    ? 'تلگرام'
+                    : botPlatform === 'telegram_supplemental'
+                      ? 'تلگرام مکمل (Telethon)'
+                      : 'روبیکا'}
+                </Button>
+              </div>
+            </div>
+          ) : null
+        }
       >
         {property && (
           <div className="space-y-4">
@@ -846,6 +1028,20 @@ export function AdminPropertyDetailPage() {
               </div>
             </div>
 
+            {botPlatform === 'telegram' && (
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={sendBotLocation}
+                  onChange={(e) => setSendBotLocation(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0B1F3A] focus:ring-[#C59B27]"
+                />
+                <span>
+                  ارسال پین موقعیت تقریبی روی نقشه به کانال تلگرام (بدون افشای مختصات دقیق)
+                </span>
+              </label>
+            )}
+
             {botPreviewMeta?.templateName && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-slate-500">
@@ -867,130 +1063,88 @@ export function AdminPropertyDetailPage() {
 
             <Textarea
               label="متن نهایی آگهی (قابل ویرایش پیش از انتشار)"
-              rows={8}
+              rows={7}
               value={botCaption}
               onChange={(e) => setBotCaption(e.target.value)}
             />
 
-            {botPreviewMeta && (botPreviewMeta.availableMedia?.length ?? 0) > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ImageIcon className="h-4 w-4 text-[#C59B27]" />
-                    رسانه های پیوست از آرشیو ملک (
-                    {toPersianDigits(
-                      (selectedBotMediaIds ?? (botPreviewMeta.mediaItems ?? []).map((m) => m.id)).length
-                    )}{' '}
-                    از {toPersianDigits(botPreviewMeta.availableMedia?.length ?? 0)})
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    isLoading={downloadingBotZip}
-                    disabled={downloadingBotZip}
-                    onClick={() => void handleDownloadBotMediaZip()}
+            {/* Direct File Upload & Bounded Media Selection for Bot Publishing */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#0B1F3A] dark:text-[#E2C265]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ImageIcon className="h-4 w-4 text-[#C59B27]" />
+                  رسانه های پیوست برای ارسال در ربات (
+                  {toPersianDigits(
+                    (selectedBotMediaIds ?? (botPreviewMeta?.mediaItems ?? []).map((m) => m.id)).length
+                  )}{' '}
+                  از {toPersianDigits(botPreviewMeta?.availableMedia?.length ?? 0)})
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#0B1F3A]/25 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0B1F3A] transition hover:bg-slate-100 dark:border-[#C59B27]/40 dark:bg-[#0B172A] dark:text-[#E2C265] ${
+                      uploadingBotMedia ? 'pointer-events-none opacity-60' : ''
+                    }`}
                   >
-                    <Download className="h-3.5 w-3.5 text-[#C59B27]" />
-                    دانلود رسانه ها (ZIP)
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {(botPreviewMeta.availableMedia ?? []).map((media) => {
-                    const activeList =
-                      selectedBotMediaIds ?? (botPreviewMeta.mediaItems ?? []).map((m) => m.id);
-                    const selIdx = activeList.indexOf(media.id);
-                    const isChecked = selIdx >= 0;
-                    return (
-                      <div
-                        key={media.id}
-                        className={`rounded-lg border p-1.5 ${
-                          isChecked
-                            ? 'border-[#C59B27] bg-white dark:bg-[#0B172A]'
-                            : 'border-slate-200 bg-slate-100/60 opacity-60 dark:border-slate-800 dark:bg-[#0B172A]/40'
-                        }`}
-                      >
-                        <div className="relative aspect-[4/3] overflow-hidden rounded bg-slate-950">
-                          {media.mediaType === 'video' ? (
-                            <div className="flex h-full w-full items-center justify-center text-white">
-                              <Film className="h-5 w-5 text-[#C59B27]" />
-                            </div>
-                          ) : (
-                            <SafeImage src={media.thumbnailUrl || media.url} alt={media.altText || media.title} />
-                          )}
-                          {media.isPrimary && (
-                            <span className="absolute top-1 right-1 rounded bg-[#C59B27] px-1 py-0.5 text-[9px] font-bold text-[#060F1D]">
-                              اصلی
-                            </span>
-                          )}
-                          {isChecked && (
-                            <span className="absolute bottom-1 left-1 rounded bg-[#0B1F3A]/90 px-1 py-0.5 text-[9px] font-bold text-white tabular-nums">
-                              #{toPersianDigits(selIdx + 1)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 flex items-center justify-between">
-                          <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => handleToggleBotMedia(media.id)}
-                              className="h-3.5 w-3.5 accent-[#C59B27]"
-                            />
-                            <span>پیوست</span>
-                          </label>
-                          {isChecked && (
-                            <div className="flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                disabled={selIdx === 0}
-                                onClick={() => handleMoveBotMedia(media.id, -1)}
-                                className="cursor-pointer rounded border border-slate-200 p-0.5 disabled:opacity-35 dark:border-slate-700"
-                              >
-                                <ArrowUp className="h-2.5 w-2.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={selIdx === activeList.length - 1}
-                                onClick={() => handleMoveBotMedia(media.id, 1)}
-                                className="cursor-pointer rounded border border-slate-200 p-0.5 disabled:opacity-35 dark:border-slate-700"
-                              >
-                                <ArrowDown className="h-2.5 w-2.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                    <Upload className="h-3.5 w-3.5 text-[#C59B27]" />
+                    <span>{uploadingBotMedia ? 'در حال بارگذاری...' : 'افزودن تصویر یا ویدئو'}</span>
+                    <input
+                      type="file"
+                      multiple
+                      disabled={uploadingBotMedia}
+                      accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+                      onChange={(e) => {
+                        void handleUploadMediaInBotModal(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {(botPreviewMeta?.availableMedia?.length ?? 0) > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      isLoading={downloadingBotZip}
+                      disabled={downloadingBotZip}
+                      onClick={() => void handleDownloadBotMediaZip()}
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#C59B27]" />
+                      دانلود رسانه ها (ZIP)
+                    </Button>
+                  )}
                 </div>
               </div>
-            )}
 
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={publishingBot}
-                onClick={() => setBotModalOpen(false)}
-              >
-                انصراف
-              </Button>
-              <Button
-                variant="gold"
-                size="sm"
-                isLoading={publishingBot}
-                disabled={loadingPreview || !botCaption.trim()}
-                onClick={() => void handlePublishToBot()}
-              >
-                <Send className="h-4 w-4" />
-                تایید و انتشار در{' '}
-                {botPlatform === 'telegram'
-                  ? 'تلگرام'
-                  : botPlatform === 'telegram_supplemental'
-                    ? 'تلگرام مکمل (Telethon)'
-                    : 'روبیکا'}
-              </Button>
+              {botUploadProgress !== null && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-[#0B1F3A] dark:text-[#D4AF37]">
+                    <span>در حال بارگذاری و پیوست فایل روی سرور...</span>
+                    <span className="tabular-nums">{formatNumberFa(botUploadProgress)}٪</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                    <div
+                      className="h-full bg-[#C59B27] transition-all"
+                      style={{ width: `${botUploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {(botPreviewMeta?.availableMedia?.length ?? 0) > 0 ? (
+                <AdminMediaPreviewGrid
+                  items={botPreviewMeta?.availableMedia ?? []}
+                  selectedIds={
+                    selectedBotMediaIds ?? (botPreviewMeta?.mediaItems ?? []).map((m) => m.id)
+                  }
+                  onToggle={handleToggleBotMedia}
+                  onMove={handleMoveBotMedia}
+                  maxHeightClass="max-h-[260px] sm:max-h-[300px]"
+                />
+              ) : (
+                <p className="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-[#0B172A]/40 dark:text-slate-400">
+                  هنوز تصویری برای این ملک پیوست نشده است. از دکمه «افزودن تصویر یا ویدئو» می توانید مستقیم فایل انتخاب و ارسال کنید.
+                </p>
+              )}
             </div>
           </div>
         )}

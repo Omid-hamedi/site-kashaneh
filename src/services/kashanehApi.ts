@@ -49,11 +49,13 @@ import type {
   AdTemplatePreviewResult,
   AdTemplateWritePayload,
   AdminCrudAction,
+  AdminMapSettings,
   AdminOverviewStats,
   AdminPanelPreferences,
   AdminPermissionKey,
   AdminSecuritySession,
   AdminStandaloneActionKey,
+  AdTemplateLocationDisplayMode,
   AndroidAppDownloadConfig,
   AndroidAppDownloadStats,
   AndroidAppTrackAction,
@@ -68,6 +70,9 @@ import type {
   AnnouncementAppearanceTheme,
   AnnouncementWritePayload,
   AuthSession,
+  BotAddToChannelGuide,
+  BotConnectedChannel,
+  BotConnectedChannelStatus,
   BotConnectionCheckResult,
   BotPlatform,
   BotPreviewResult,
@@ -91,6 +96,11 @@ import type {
   CodingDependencyInfo,
   CodingTemplate,
   ConfidentialAccessLog,
+  ConfidentialMapData,
+  ConfidentialMapSavePayload,
+  ConfidentialMapShareCreatePayload,
+  ConfidentialMapShareLink,
+  ConfidentialSecondaryMarker,
   CrudGrantMap,
   CustomAdminRole,
   CustomerAdRequest,
@@ -109,16 +119,26 @@ import type {
   ExternalConnectionEvent,
   ExternalConnectionsOverview,
   ExternalServiceProfile,
+  GeoDivisionItem,
+  GeoGeocodeResult,
+  GeoReverseResult,
+  GeoSearchResult,
+  GeocodingProviderKey,
   GranularPermissionsPayload,
   HomepageConfig,
+  LatLngPoint,
   LocationItem,
+  MapMeasureResult,
+  MapRouteResult,
+  MapServiceStatus,
+  MapStyleCapabilities,
+  MapStyleItem,
+  MapStyleTestResult,
   MediaAsset,
   MediaBatchActionResult,
   MediaDependencyInfo,
   MediaLinkedProperty,
   MtprotoSupportInfo,
-  NeshanReverseResult,
-  NeshanSearchResult,
   NextPropertyCodePreview,
   PaginatedResponse,
   PanelLayoutGroup,
@@ -132,12 +152,15 @@ import type {
   PropertyTypePrefixConfig,
   ProxyProtocolCapability,
   PublicationHistoryItem,
+  PublicMapConfig,
   PublishJobStatus,
   RoleAuditLogItem,
+  RoutingProviderKey,
   SavedLocationItem,
   SeoAnalysisResult,
   SeoSettings,
   SeoSuggestionResult,
+  SharedConfidentialMapPayload,
   SiteSettings,
   SmsIrEnvironment,
   SmsIrMessageLog,
@@ -269,6 +292,194 @@ const EMPTY_CONFIDENTIAL = {
   internalNotes: '',
   negotiationHistory: [],
 };
+
+const MAP_CLIENT_CACHE_TTL_MS = 30 * 60 * 1000;
+const mapClientCache = new Map<string, { expiresAt: number; data: unknown }>();
+function getMapCached<T>(key: string): T | null {
+  const hit = mapClientCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    mapClientCache.delete(key);
+    return null;
+  }
+  return hit.data as T;
+}
+function setMapCached(key: string, data: unknown): void {
+  mapClientCache.set(key, { expiresAt: Date.now() + MAP_CLIENT_CACHE_TTL_MS, data });
+}
+function clearMapCached(prefix?: string): void {
+  if (!prefix) {
+    mapClientCache.clear();
+    return;
+  }
+  for (const key of mapClientCache.keys()) {
+    if (key.startsWith(prefix)) {
+      mapClientCache.delete(key);
+    }
+  }
+}
+
+function normalizeLatLngPointList(rawList: unknown): LatLngPoint[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: LatLngPoint[] = [];
+  for (const item of rawList) {
+    if (Array.isArray(item) && item.length >= 2) {
+      const lat = Number(item[0]);
+      const lng = Number(item[1]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        out.push({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+      }
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const lat = Number(rec.lat ?? rec.latitude);
+      const lng = Number(rec.lng ?? rec.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        out.push({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeSecondaryMarkersList(rawList: unknown): ConfidentialSecondaryMarker[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: ConfidentialSecondaryMarker[] = [];
+  for (let idx = 0; idx < rawList.length; idx += 1) {
+    const entry = rawList[idx];
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const lat = Number(rec.lat ?? rec.latitude);
+    const lng = Number(rec.lng ?? rec.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    out.push({
+      id: String(rec.id ?? `m-${idx + 1}`),
+      title: String(rec.title ?? '').trim() || `نقطه ${idx + 1}`,
+      note: rec.note ? String(rec.note) : undefined,
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6)),
+    });
+  }
+  return out;
+}
+
+function normalizeMapStyleCapabilities(rawObj: unknown): MapStyleCapabilities {
+  const raw = rawObj && typeof rawObj === 'object' ? (rawObj as Record<string, unknown>) : {};
+  return {
+    supports3dBuildings: Boolean(raw.supports3dBuildings ?? raw.supports_3d_buildings),
+    supportsStreetLabels: Boolean(raw.supportsStreetLabels ?? raw.supports_street_labels ?? true),
+    supportsPlaceLabels: Boolean(raw.supportsPlaceLabels ?? raw.supports_place_labels ?? true),
+    layerCount: Number(raw.layerCount ?? raw.layer_count ?? 0) || 0,
+    sourceCount: Number(raw.sourceCount ?? raw.source_count ?? 0) || 0,
+  };
+}
+
+function normalizeMapStyleItem(rawObj: Record<string, unknown>): MapStyleItem {
+  const statusRaw = String(rawObj.testStatus ?? rawObj.test_status ?? 'not_tested');
+  const testStatus: MapStyleItem['testStatus'] =
+    statusRaw === 'ok' || statusRaw === 'error' ? statusRaw : 'not_tested';
+  return {
+    id: String(rawObj.id ?? 'liberty'),
+    name: String(rawObj.name ?? 'OpenFreeMap'),
+    description: String(rawObj.description ?? ''),
+    styleUrl: String(rawObj.styleUrl ?? rawObj.style_url ?? 'https://tiles.openfreemap.org/styles/liberty'),
+    isBuiltIn: Boolean(rawObj.isBuiltIn ?? rawObj.is_built_in),
+    isOpenFreeMap: Boolean(rawObj.isOpenFreeMap ?? rawObj.is_openfreemap),
+    isActive: Boolean(rawObj.isActive ?? rawObj.is_active),
+    lastTestedAt: rawObj.lastTestedAt ? String(rawObj.lastTestedAt) : rawObj.last_tested_at ? String(rawObj.last_tested_at) : null,
+    testStatus,
+    testError: String(rawObj.testError ?? rawObj.test_error ?? ''),
+    capabilities: normalizeMapStyleCapabilities(rawObj.capabilities),
+    updatedAt: String(rawObj.updatedAt ?? rawObj.updated_at ?? new Date().toISOString()),
+  };
+}
+
+function normalizePublicMapConfig(raw: Record<string, unknown>): PublicMapConfig {
+  const centerObj = (raw.defaultCenter ?? raw.default_center) as Record<string, unknown> | undefined;
+  const centerLat = Number(centerObj?.lat ?? 38.0792);
+  const centerLng = Number(centerObj?.lng ?? 46.2887);
+  const styles = Array.isArray(raw.styles)
+    ? (raw.styles as Array<Record<string, unknown>>).map(normalizeMapStyleItem)
+    : [];
+  const activeStyleId = String(raw.activeStyleId ?? raw.active_style_id ?? 'liberty');
+  const activeMatch = styles.find((s) => s.id === activeStyleId) ?? styles[0];
+  return {
+    engine: 'openfreemap-maplibre',
+    activeStyleId,
+    activeStyleUrl: String(
+      raw.activeStyleUrl ??
+        raw.active_style_url ??
+        activeMatch?.styleUrl ??
+        'https://tiles.openfreemap.org/styles/liberty'
+    ),
+    styles,
+    defaultCenter: {
+      lat: Number.isFinite(centerLat) ? centerLat : 38.0792,
+      lng: Number.isFinite(centerLng) ? centerLng : 46.2887,
+    },
+    defaultZoom: Number(raw.defaultZoom ?? raw.default_zoom ?? 13) || 13,
+    minZoom: Number(raw.minZoom ?? raw.min_zoom ?? 4) || 4,
+    maxZoom: Number(raw.maxZoom ?? raw.max_zoom ?? 19) || 19,
+    defaultPitch: Number(raw.defaultPitch ?? raw.default_pitch ?? 0) || 0,
+    defaultBearing: Number(raw.defaultBearing ?? raw.default_bearing ?? 0) || 0,
+    allowRotation: raw.allowRotation !== undefined ? Boolean(raw.allowRotation) : Boolean(raw.allow_rotation ?? true),
+    allowPitch: raw.allowPitch !== undefined ? Boolean(raw.allowPitch) : Boolean(raw.allow_pitch ?? true),
+    showLabels: raw.showLabels !== undefined ? Boolean(raw.showLabels) : Boolean(raw.show_labels ?? true),
+    showStreetNames:
+      raw.showStreetNames !== undefined ? Boolean(raw.showStreetNames) : Boolean(raw.show_street_names ?? true),
+    showPlaceNames:
+      raw.showPlaceNames !== undefined ? Boolean(raw.showPlaceNames) : Boolean(raw.show_place_names ?? true),
+    show3dBuildings: Boolean(raw.show3dBuildings ?? raw.show_3d_buildings ?? false),
+    showMarkers: raw.showMarkers !== undefined ? Boolean(raw.showMarkers) : Boolean(raw.show_markers ?? true),
+    showControls: raw.showControls !== undefined ? Boolean(raw.showControls) : Boolean(raw.show_controls ?? true),
+    showZoomControl:
+      raw.showZoomControl !== undefined ? Boolean(raw.showZoomControl) : Boolean(raw.show_zoom_control ?? true),
+    showCompassControl:
+      raw.showCompassControl !== undefined
+        ? Boolean(raw.showCompassControl)
+        : Boolean(raw.show_compass_control ?? true),
+    showFullscreenControl:
+      raw.showFullscreenControl !== undefined
+        ? Boolean(raw.showFullscreenControl)
+        : Boolean(raw.show_fullscreen_control ?? true),
+    showScaleControl:
+      raw.showScaleControl !== undefined ? Boolean(raw.showScaleControl) : Boolean(raw.show_scale_control ?? true),
+    enableGeolocation:
+      raw.enableGeolocation !== undefined ? Boolean(raw.enableGeolocation) : Boolean(raw.enable_geolocation ?? true),
+    enableRouting: raw.enableRouting !== undefined ? Boolean(raw.enableRouting) : Boolean(raw.enable_routing ?? true),
+    enableMeasurement:
+      raw.enableMeasurement !== undefined ? Boolean(raw.enableMeasurement) : Boolean(raw.enable_measurement ?? true),
+    enablePolygonDraw:
+      raw.enablePolygonDraw !== undefined ? Boolean(raw.enablePolygonDraw) : Boolean(raw.enable_polygon_draw ?? true),
+    enableBoundaryOverlay:
+      raw.enableBoundaryOverlay !== undefined
+        ? Boolean(raw.enableBoundaryOverlay)
+        : Boolean(raw.enable_boundary_overlay ?? true),
+    mobileDefaultZoom: Number(raw.mobileDefaultZoom ?? raw.mobile_default_zoom ?? 12) || 12,
+    mobileCompactControls:
+      raw.mobileCompactControls !== undefined
+        ? Boolean(raw.mobileCompactControls)
+        : Boolean(raw.mobile_compact_controls ?? true),
+    mobileShowTools:
+      raw.mobileShowTools !== undefined ? Boolean(raw.mobileShowTools) : Boolean(raw.mobile_show_tools ?? true),
+    updatedAt: String(raw.updatedAt ?? raw.updated_at ?? new Date().toISOString()),
+  };
+}
+
+function normalizeAdminMapSettings(raw: Record<string, unknown>): AdminMapSettings {
+  const base = normalizePublicMapConfig(raw);
+  const geoProvRaw = String(raw.geocodingProvider ?? raw.geocoding_provider ?? 'nominatim');
+  const routeProvRaw = String(raw.routingProvider ?? raw.routing_provider ?? 'osrm');
+  return {
+    ...base,
+    geocodingProvider: (geoProvRaw === 'photon' || geoProvRaw === 'custom' ? geoProvRaw : 'nominatim') as GeocodingProviderKey,
+    customGeocodingUrl: String(raw.customGeocodingUrl ?? raw.custom_geocoding_url ?? ''),
+    routingProvider: (routeProvRaw === 'custom' || routeProvRaw === 'none' ? routeProvRaw : 'osrm') as RoutingProviderKey,
+    customRoutingUrl: String(raw.customRoutingUrl ?? raw.custom_routing_url ?? ''),
+    updatedAt: base.updatedAt || new Date().toISOString(),
+  };
+}
 
 function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
   const pricing = (raw.pricing as Record<string, unknown> | undefined) ?? {};
@@ -441,6 +652,7 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
     locationSelected,
     publicLatitude: locationSelected ? parsedPubLat : null,
     publicLongitude: locationSelected ? parsedPubLng : null,
+    boundaryPolygon: normalizeLatLngPointList(raw.boundaryPolygon ?? raw.boundary_polygon),
     coordinates:
       locationSelected && parsedPubLat !== null && parsedPubLng !== null
         ? { lat: parsedPubLat, lng: parsedPubLng }
@@ -475,10 +687,83 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
       : raw.assignee_username
       ? String(raw.assignee_username)
       : undefined,
-    confidential: (raw.confidential as Property['confidential']) ?? EMPTY_CONFIDENTIAL,
+    confidential: (() => {
+      const rawConf = (raw.confidential as Record<string, unknown> | undefined) ?? undefined;
+      if (!rawConf) return EMPTY_CONFIDENTIAL;
+      const rawMeta = rawConf.geoMetadata ?? rawConf.geo_metadata;
+      return {
+        ownerName: String(rawConf.ownerName ?? rawConf.owner_name ?? ''),
+        ownerPhone: String(rawConf.ownerPhone ?? rawConf.owner_phone ?? ''),
+        exactAddress: String(rawConf.exactAddress ?? rawConf.exact_address ?? ''),
+        plaqueNumber:
+          rawConf.plaqueNumber !== undefined || rawConf.plaque_number !== undefined
+            ? String(rawConf.plaqueNumber ?? rawConf.plaque_number ?? '')
+            : undefined,
+        registrySection:
+          rawConf.registrySection !== undefined || rawConf.registry_section !== undefined
+            ? String(rawConf.registrySection ?? rawConf.registry_section ?? '')
+            : undefined,
+        postalCode:
+          rawConf.postalCode !== undefined || rawConf.postal_code !== undefined
+            ? String(rawConf.postalCode ?? rawConf.postal_code ?? '')
+            : undefined,
+        mapAddress:
+          rawConf.mapAddress !== undefined || rawConf.map_address !== undefined
+            ? String(rawConf.mapAddress ?? rawConf.map_address ?? '')
+            : undefined,
+        mapNotes:
+          rawConf.mapNotes !== undefined || rawConf.map_notes !== undefined
+            ? String(rawConf.mapNotes ?? rawConf.map_notes ?? '')
+            : undefined,
+        latitude:
+          typeof (rawConf.latitude ?? rawConf.lat) === 'number'
+            ? Number(rawConf.latitude ?? rawConf.lat)
+            : rawConf.latitude === null
+            ? null
+            : undefined,
+        longitude:
+          typeof (rawConf.longitude ?? rawConf.lng) === 'number'
+            ? Number(rawConf.longitude ?? rawConf.lng)
+            : rawConf.longitude === null
+            ? null
+            : undefined,
+        parcelPolygon: normalizeLatLngPointList(rawConf.parcelPolygon ?? rawConf.parcel_polygon),
+        secondaryMarkers: normalizeSecondaryMarkersList(
+          rawConf.secondaryMarkers ?? rawConf.secondary_markers
+        ),
+        geoMetadata:
+          rawMeta && typeof rawMeta === 'object' ? (rawMeta as GeoReverseResult) : undefined,
+        mapUpdatedAt: rawConf.mapUpdatedAt
+          ? String(rawConf.mapUpdatedAt)
+          : rawConf.map_updated_at
+          ? String(rawConf.map_updated_at)
+          : undefined,
+        internalNotes: String(rawConf.internalNotes ?? rawConf.internal_notes ?? ''),
+        negotiationHistory: Array.isArray(rawConf.negotiationHistory ?? rawConf.negotiation_history)
+          ? ((rawConf.negotiationHistory ?? rawConf.negotiation_history) as Property['confidential']['negotiationHistory'])
+          : [],
+      };
+    })(),
     isFeatured: Boolean(raw.is_featured ?? raw.isFeatured),
     viewsCount: Number(raw.views_count ?? raw.viewsCount ?? 0) || 0,
-    expiresAt: raw.expires_at ? String(raw.expires_at) : raw.expiresAt ? String(raw.expiresAt) : undefined,
+    registrationDate: raw.registration_date
+      ? String(raw.registration_date)
+      : raw.registrationDate
+      ? String(raw.registrationDate)
+      : raw.expires_at
+      ? String(raw.expires_at)
+      : raw.expiresAt
+      ? String(raw.expiresAt)
+      : undefined,
+    expiresAt: raw.expires_at
+      ? String(raw.expires_at)
+      : raw.expiresAt
+      ? String(raw.expiresAt)
+      : raw.registration_date
+      ? String(raw.registration_date)
+      : raw.registrationDate
+      ? String(raw.registrationDate)
+      : undefined,
     seoTitle: raw.seo_title ? String(raw.seo_title) : raw.seoTitle ? String(raw.seoTitle) : undefined,
     seoDescription: raw.seo_description
       ? String(raw.seo_description)
@@ -567,12 +852,27 @@ function normalizeAdTemplateMediaPolicy(rawObj: unknown): AdTemplateMediaPolicy 
   };
 }
 
+function normalizeAdTemplateLocationDisplayMode(rawVal: unknown): AdTemplateLocationDisplayMode {
+  const val = String(rawVal ?? '').trim().toLowerCase();
+  if (
+    val === 'none' ||
+    val === 'city_neighbourhood' ||
+    val === 'approximate' ||
+    val === 'link_only' ||
+    val === 'exact_internal'
+  ) {
+    return val;
+  }
+  return 'approximate';
+}
+
 function normalizeAdTemplate(raw: Record<string, unknown>): AdTemplate {
   const rawFields = Array.isArray(raw.fields_config ?? raw.fieldsConfig)
     ? ((raw.fields_config ?? raw.fieldsConfig) as Array<Record<string, unknown>>)
     : [];
   const rawIncludeMedia = raw.include_media ?? raw.includeMedia;
   const rawMaxImages = raw.max_images ?? raw.maxImages;
+  const rawIncludeMapLink = raw.include_map_link ?? raw.includeMapLink;
   return {
     id: String(raw.id ?? ''),
     key: String(raw.key ?? ''),
@@ -596,6 +896,10 @@ function normalizeAdTemplate(raw: Record<string, unknown>): AdTemplate {
         : 5,
     includeVideo: Boolean(raw.include_video ?? raw.includeVideo),
     mediaOrder: normalizeAdTemplateMediaOrder(raw.media_order ?? raw.mediaOrder),
+    locationDisplayMode: normalizeAdTemplateLocationDisplayMode(
+      raw.location_display_mode ?? raw.locationDisplayMode
+    ),
+    includeMapLink: rawIncludeMapLink !== undefined ? Boolean(rawIncludeMapLink) : true,
     fieldsConfig: rawFields.map(normalizeAdTemplateField),
     sortOrder: Number(raw.sort_order ?? raw.sortOrder ?? 100) || 100,
     createdByLabel: String(raw.created_by_label ?? raw.createdByLabel ?? 'system'),
@@ -624,6 +928,8 @@ function toAdTemplateSnakePayload(payload: Partial<AdTemplateWritePayload>): Rec
   if (payload.maxImages !== undefined) out.max_images = payload.maxImages;
   if (payload.includeVideo !== undefined) out.include_video = payload.includeVideo;
   if (payload.mediaOrder !== undefined) out.media_order = payload.mediaOrder;
+  if (payload.locationDisplayMode !== undefined) out.location_display_mode = payload.locationDisplayMode;
+  if (payload.includeMapLink !== undefined) out.include_map_link = payload.includeMapLink;
   if (payload.sortOrder !== undefined) out.sort_order = payload.sortOrder;
   if (payload.fieldsConfig !== undefined) {
     out.fields_config = payload.fieldsConfig.map((f) => ({
@@ -816,6 +1122,19 @@ function buildPropertyQueryParams(filters: PropertyFilters): URLSearchParams {
   if (filters.onlyWithPhotos) params.set('has_photos', 'true');
   if (filters.onlySpecial === true) params.set('is_featured', 'true');
   else if (filters.onlySpecial === false) params.set('is_featured', 'false');
+  if (filters.bbox) params.set('bbox', filters.bbox);
+  if (typeof filters.nearLat === 'number' && Number.isFinite(filters.nearLat)) {
+    params.set('near_lat', String(filters.nearLat));
+  }
+  if (typeof filters.nearLng === 'number' && Number.isFinite(filters.nearLng)) {
+    params.set('near_lng', String(filters.nearLng));
+  }
+  if (typeof filters.radiusKm === 'number' && Number.isFinite(filters.radiusKm) && filters.radiusKm > 0) {
+    params.set('radius_km', String(filters.radiusKm));
+  }
+  if (Array.isArray(filters.polygon) && filters.polygon.length >= 3) {
+    params.set('polygon', JSON.stringify(filters.polygon));
+  }
   if (filters.sort) params.set('sort', filters.sort);
   if (filters.page) params.set('page', String(filters.page));
   if (filters.pageSize) params.set('page_size', String(filters.pageSize));
@@ -947,6 +1266,15 @@ export const kashanehApi = {
     }
   },
 
+  async getAdminPropertyById(idOrSlug: string): Promise<Property> {
+    const fetchJson = <T,>(url: string) =>
+      isRemoteBackendConfigured() ? drfFetch<T>(url) : sameOriginFetch<T>(url);
+    const raw = await fetchJson<Record<string, unknown>>(
+      `/api/v1/admin/properties/${encodeURIComponent(idOrSlug)}/`
+    );
+    return normalizeRemoteProperty(raw);
+  },
+
   async getPublicPropertyLocation(idOrSlug: string): Promise<PropertyLocationPublic> {
     const endpoint = `/api/v1/properties/${encodeURIComponent(idOrSlug)}/location/`;
     const raw = isRemoteBackendConfigured()
@@ -1072,10 +1400,129 @@ export const kashanehApi = {
     };
   },
 
-  async searchNeshanPlaces(
+  async getMapConfig(): Promise<PublicMapConfig> {
+    const cached = getMapCached<PublicMapConfig>('map:public_config');
+    if (cached) return cached;
+    const endpoint = '/api/v1/map/config/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const cfg = normalizePublicMapConfig(raw);
+    setMapCached('map:public_config', cfg);
+    return cfg;
+  },
+
+  async getAdminMapConfig(): Promise<AdminMapSettings> {
+    const endpoint = '/api/v1/admin/map/config/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async updateAdminMapConfig(payload: Partial<AdminMapSettings>): Promise<AdminMapSettings> {
+    const endpoint = '/api/v1/admin/map/config/';
+    const body = JSON.stringify(payload);
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PUT', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PUT', body });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async resetAdminMapConfig(): Promise<AdminMapSettings> {
+    const endpoint = '/api/v1/admin/map/config/reset/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async addAdminMapStyle(payload: {
+    name: string;
+    styleUrl: string;
+    description?: string;
+    activate?: boolean;
+  }): Promise<{ style: MapStyleItem; config: AdminMapSettings }> {
+    const endpoint = '/api/v1/admin/map/styles/';
+    const body = JSON.stringify({
+      name: payload.name.trim(),
+      styleUrl: payload.styleUrl.trim(),
+      description: payload.description?.trim() ?? '',
+      activate: Boolean(payload.activate),
+    });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return {
+      style: normalizeMapStyleItem((raw.style as Record<string, unknown>) ?? {}),
+      config: normalizeAdminMapSettings((raw.config as Record<string, unknown>) ?? raw),
+    };
+  },
+
+  async activateAdminMapStyle(styleId: string): Promise<AdminMapSettings> {
+    const endpoint = `/api/v1/admin/map/styles/${encodeURIComponent(styleId)}/activate/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async deleteAdminMapStyle(styleId: string): Promise<AdminMapSettings> {
+    const endpoint = `/api/v1/admin/map/styles/${encodeURIComponent(styleId)}/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'DELETE' });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async testAdminMapStyle(payload: { styleId?: string; styleUrl?: string }): Promise<MapStyleTestResult> {
+    const endpoint = '/api/v1/admin/map/styles/test/';
+    const body = JSON.stringify({
+      ...(payload.styleId ? { styleId: payload.styleId } : {}),
+      ...(payload.styleUrl ? { styleUrl: payload.styleUrl.trim() } : {}),
+    });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    clearMapCached('map:');
+    return {
+      ok: Boolean(raw.ok),
+      styleId: raw.styleId ? String(raw.styleId) : raw.style_id ? String(raw.style_id) : null,
+      styleUrl: String(raw.styleUrl ?? raw.style_url ?? payload.styleUrl ?? ''),
+      statusCode:
+        typeof (raw.statusCode ?? raw.status_code) === 'number'
+          ? Number(raw.statusCode ?? raw.status_code)
+          : null,
+      error: String(raw.error ?? ''),
+      capabilities: normalizeMapStyleCapabilities(raw.capabilities),
+      testedAt: String(raw.testedAt ?? raw.tested_at ?? new Date().toISOString()),
+    };
+  },
+
+  async searchMapPlaces(
     query: string,
     biasCoords?: { lat: number; lng: number }
-  ): Promise<NeshanSearchResult[]> {
+  ): Promise<GeoSearchResult[]> {
     const cleanQuery = query.trim();
     if (cleanQuery.length < 2) {
       throw new ApiRequestError('برای جستجوی مکان حداقل ۲ کاراکتر وارد کنید.', 400);
@@ -1089,15 +1536,16 @@ export const kashanehApi = {
       params.set('lat', biasCoords.lat.toFixed(6));
       params.set('lng', biasCoords.lng.toFixed(6));
     }
-    const endpoint = `/api/v1/neshan/search/?${params.toString()}`;
+    const endpoint = `/api/v1/map/search/?${params.toString()}`;
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint)
       : await sameOriginFetch<Record<string, unknown>>(endpoint);
-    const rawItems = Array.isArray(raw?.results)
-      ? (raw.results as Array<Record<string, unknown>>)
+    const rawListSource = raw?.items ?? raw?.results;
+    const rawItems = Array.isArray(rawListSource)
+      ? (rawListSource as Array<Record<string, unknown>>)
       : [];
     return rawItems
-      .map((item): NeshanSearchResult | null => {
+      .map((item): GeoSearchResult | null => {
         const lat = Number(item.lat);
         const lng = Number(item.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -1105,18 +1553,43 @@ export const kashanehApi = {
           title: String(item.title ?? '').trim() || 'مکان بدون عنوان',
           address: String(item.address ?? '').trim(),
           neighbourhood: String(item.neighbourhood ?? '').trim(),
-          region: String(item.region ?? '').trim(),
-          type: String(item.type ?? '').trim(),
+          city: String(item.city ?? '').trim(),
+          state: String(item.state ?? '').trim(),
+          country: String(item.country ?? '').trim(),
           category: String(item.category ?? '').trim(),
-          poiHash: String(item.poiHash ?? '').trim() || undefined,
+          type: String(item.type ?? '').trim(),
+          provider: String(item.provider ?? raw?.provider ?? 'nominatim').trim(),
           lat: Number(lat.toFixed(6)),
           lng: Number(lng.toFixed(6)),
         };
       })
-      .filter((x): x is NeshanSearchResult => x !== null);
+      .filter((x): x is GeoSearchResult => x !== null);
   },
 
-  async reverseGeocodeNeshan(lat: number, lng: number): Promise<NeshanReverseResult> {
+  async getMapServiceStatus(): Promise<MapServiceStatus> {
+    const cached = getMapCached<MapServiceStatus>('map:status');
+    if (cached) return cached;
+    const endpoint = '/api/v1/map/status/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const status: MapServiceStatus = {
+      engine: 'openfreemap-maplibre',
+      activeStyleId: String(raw.activeStyleId ?? raw.active_style_id ?? 'liberty'),
+      activeStyleName: String(raw.activeStyleName ?? raw.active_style_name ?? 'OpenFreeMap Liberty'),
+      styleReachable: Boolean(raw.styleReachable ?? raw.style_reachable),
+      styleError: String(raw.styleError ?? raw.style_error ?? ''),
+      geocodingProvider: String(raw.geocodingProvider ?? raw.geocoding_provider ?? 'nominatim'),
+      geocodingReachable: Boolean(raw.geocodingReachable ?? raw.geocoding_reachable),
+      routingProvider: String(raw.routingProvider ?? raw.routing_provider ?? 'osrm'),
+      routingReachable: Boolean(raw.routingReachable ?? raw.routing_reachable),
+      message: String(raw.message ?? '').trim(),
+    };
+    setMapCached('map:status', status);
+    return status;
+  },
+
+  async reverseGeocodeMap(lat: number, lng: number): Promise<GeoReverseResult> {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       throw new ApiRequestError('مختصات جغرافیایی نامعتبر است.', 400);
     }
@@ -1124,19 +1597,196 @@ export const kashanehApi = {
       lat: lat.toFixed(6),
       lng: lng.toFixed(6),
     });
-    const endpoint = `/api/v1/neshan/reverse/?${params.toString()}`;
+    const endpoint = `/api/v1/map/reverse/?${params.toString()}`;
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint)
       : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const mainStreet = String(raw.mainStreet ?? raw.main_street ?? raw.routeName ?? raw.route_name ?? '').trim();
     return {
       formattedAddress: String(raw.formattedAddress ?? raw.formatted_address ?? '').trim(),
-      neighbourhood: String(raw.neighbourhood ?? '').trim(),
-      routeName: String(raw.routeName ?? raw.route_name ?? '').trim(),
-      city: String(raw.city ?? '').trim(),
+      country: String(raw.country ?? '').trim(),
       state: String(raw.state ?? '').trim(),
+      county: String(raw.county ?? '').trim(),
+      city: String(raw.city ?? '').trim(),
+      municipalityZone: String(raw.municipalityZone ?? raw.municipality_zone ?? '').trim(),
+      neighbourhood: String(raw.neighbourhood ?? '').trim(),
+      mainStreet,
+      secondaryStreet: String(raw.secondaryStreet ?? raw.secondary_street ?? '').trim(),
+      alley: String(raw.alley ?? '').trim(),
+      houseNumber: String(raw.houseNumber ?? raw.house_number ?? '').trim(),
+      postalCode: String(raw.postalCode ?? raw.postal_code ?? '').trim(),
+      placeName: String(raw.placeName ?? raw.place_name ?? '').trim(),
+      routeName: String(raw.routeName ?? raw.route_name ?? mainStreet).trim(),
+      provider: String(raw.provider ?? 'nominatim').trim(),
       lat: Number(raw.lat ?? lat),
       lng: Number(raw.lng ?? lng),
     };
+  },
+
+  async geocodeMapAddress(payload: {
+    address: string;
+    province?: string;
+    city?: string;
+  }): Promise<GeoGeocodeResult[]> {
+    const cleanAddress = payload.address.trim();
+    if (cleanAddress.length < 3) {
+      throw new ApiRequestError('برای تبدیل آدرس متنی به مختصات حداقل ۳ کاراکتر وارد کنید.', 400);
+    }
+    const params = new URLSearchParams({ address: cleanAddress });
+    if (payload.province?.trim()) params.set('province', payload.province.trim());
+    if (payload.city?.trim()) params.set('city', payload.city.trim());
+    const endpoint = `/api/v1/map/geocode/?${params.toString()}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const rawSource = raw?.items ?? raw?.results;
+    const rawItems = Array.isArray(rawSource) ? (rawSource as Array<Record<string, unknown>>) : [];
+    return rawItems
+      .slice(0, 5)
+      .map((item): GeoGeocodeResult | null => {
+        const coords = (item.coordinates as Record<string, unknown> | undefined) ?? {};
+        const lat = Number(coords.lat ?? item.lat);
+        const lng = Number(coords.lng ?? item.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        return {
+          province: String(item.province ?? item.state ?? '').trim(),
+          city: String(item.city ?? '').trim(),
+          neighbourhood: String(item.neighbourhood ?? '').trim(),
+          address: String(item.address ?? cleanAddress).trim(),
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
+          coordinates: { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) },
+        };
+      })
+      .filter((x): x is GeoGeocodeResult => x !== null);
+  },
+
+  async getMapRoute(
+    from: LatLngPoint,
+    to: LatLngPoint
+  ): Promise<MapRouteResult> {
+    const params = new URLSearchParams({
+      fromLat: from.lat.toFixed(6),
+      fromLng: from.lng.toFixed(6),
+      toLat: to.lat.toFixed(6),
+      toLng: to.lng.toFixed(6),
+    });
+    const endpoint = `/api/v1/map/route/?${params.toString()}`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const geom = (raw.geometry as Record<string, unknown> | undefined) ?? { type: 'LineString', coordinates: [] };
+    const coords = Array.isArray(geom.coordinates) ? (geom.coordinates as [number, number][]) : [];
+    return {
+      available: Boolean(raw.available ?? true),
+      provider: String(raw.provider ?? 'osrm'),
+      distanceMeters: Number(raw.distanceMeters ?? raw.distance_meters ?? 0) || 0,
+      distanceLabel: String(raw.distanceLabel ?? raw.distance_label ?? ''),
+      durationSeconds: Number(raw.durationSeconds ?? raw.duration_seconds ?? 0) || 0,
+      geometry: { type: 'LineString', coordinates: coords },
+    };
+  },
+
+  async measureMapGeometry(
+    mode: 'distance' | 'area',
+    points: LatLngPoint[]
+  ): Promise<MapMeasureResult> {
+    const endpoint = '/api/v1/map/measure/';
+    const body = JSON.stringify({ mode, points });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return {
+      mode: raw.mode === 'area' ? 'area' : 'distance',
+      pointsCount: Number(raw.pointsCount ?? raw.points_count ?? points.length) || points.length,
+      distanceMeters:
+        raw.distanceMeters !== undefined || raw.distance_meters !== undefined
+          ? Number(raw.distanceMeters ?? raw.distance_meters)
+          : undefined,
+      distanceLabel:
+        raw.distanceLabel !== undefined || raw.distance_label !== undefined
+          ? String(raw.distanceLabel ?? raw.distance_label)
+          : undefined,
+      areaSquareMeters:
+        raw.areaSquareMeters !== undefined ||
+        raw.area_square_meters !== undefined ||
+        raw.areaSqMeters !== undefined ||
+        raw.area_sq_meters !== undefined
+          ? Number(
+              raw.areaSquareMeters ??
+                raw.area_square_meters ??
+                raw.areaSqMeters ??
+                raw.area_sq_meters
+            )
+          : undefined,
+      areaLabel:
+        raw.areaLabel !== undefined || raw.area_label !== undefined
+          ? String(raw.areaLabel ?? raw.area_label)
+          : undefined,
+      perimeterMeters:
+        raw.perimeterMeters !== undefined || raw.perimeter_meters !== undefined
+          ? Number(raw.perimeterMeters ?? raw.perimeter_meters)
+          : undefined,
+      perimeterLabel:
+        raw.perimeterLabel !== undefined || raw.perimeter_label !== undefined
+          ? String(raw.perimeterLabel ?? raw.perimeter_label)
+          : undefined,
+    };
+  },
+
+  async listIranProvinces(): Promise<GeoDivisionItem[]> {
+    const cacheKey = 'map:divisions:provinces';
+    const cached = getMapCached<GeoDivisionItem[]>(cacheKey);
+    if (cached) return cached;
+    const endpoint = '/api/v1/map/divisions/provinces/';
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const itemsSource = raw?.items ?? raw?.results;
+    const items = Array.isArray(itemsSource) ? (itemsSource as Array<Record<string, unknown>>) : [];
+    const normalized = items
+      .map((row): GeoDivisionItem | null => {
+        const name = String(row.name ?? '').trim();
+        if (!name) return null;
+        return {
+          id: String(row.id ?? name).trim(),
+          name,
+          lat: typeof row.lat === 'number' ? row.lat : undefined,
+          lng: typeof row.lng === 'number' ? row.lng : undefined,
+        };
+      })
+      .filter((x): x is GeoDivisionItem => x !== null);
+    if (normalized.length > 0) setMapCached(cacheKey, normalized);
+    return normalized;
+  },
+
+  async listIranCities(provinceIdOrName: string): Promise<GeoDivisionItem[]> {
+    const clean = provinceIdOrName.trim();
+    if (!clean) return [];
+    const cacheKey = `map:divisions:cities:${clean}`;
+    const cached = getMapCached<GeoDivisionItem[]>(cacheKey);
+    if (cached) return cached;
+    const endpoint = `/api/v1/map/divisions/provinces/${encodeURIComponent(clean)}/cities/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    const itemsSource = raw?.items ?? raw?.results;
+    const items = Array.isArray(itemsSource) ? (itemsSource as Array<Record<string, unknown>>) : [];
+    const normalized = items
+      .map((row): GeoDivisionItem | null => {
+        const name = String(row.name ?? '').trim();
+        if (!name) return null;
+        return {
+          id: String(row.id ?? name).trim(),
+          name,
+          parentId: row.parentId ? String(row.parentId) : undefined,
+          lat: typeof row.lat === 'number' ? row.lat : undefined,
+          lng: typeof row.lng === 'number' ? row.lng : undefined,
+        };
+      })
+      .filter((x): x is GeoDivisionItem => x !== null);
+    if (normalized.length > 0) setMapCached(cacheKey, normalized);
+    return normalized;
   },
 
   async listAdminSavedLocations(search?: string): Promise<SavedLocationItem[]> {
@@ -1156,15 +1806,21 @@ export const kashanehApi = {
 
   async createAdminSavedLocation(payload: {
     name: string;
+    category?: string;
+    address?: string;
     latitude: number;
     longitude: number;
+    polygon?: LatLngPoint[];
     description?: string;
   }): Promise<SavedLocationItem> {
     const endpoint = '/api/v1/admin/saved-locations/';
     const body = JSON.stringify({
       name: payload.name.trim(),
+      category: payload.category?.trim() ?? '',
+      address: payload.address?.trim() ?? '',
       latitude: Number(payload.latitude.toFixed(6)),
       longitude: Number(payload.longitude.toFixed(6)),
+      polygon: Array.isArray(payload.polygon) ? payload.polygon : [],
       description: payload.description?.trim() ?? '',
     });
     const raw = isRemoteBackendConfigured()
@@ -1177,16 +1833,22 @@ export const kashanehApi = {
     id: string,
     payload: {
       name: string;
+      category?: string;
+      address?: string;
       latitude: number;
       longitude: number;
+      polygon?: LatLngPoint[];
       description?: string;
     }
   ): Promise<SavedLocationItem> {
     const endpoint = `/api/v1/admin/saved-locations/${encodeURIComponent(id)}/`;
     const body = JSON.stringify({
       name: payload.name.trim(),
+      category: payload.category?.trim() ?? '',
+      address: payload.address?.trim() ?? '',
       latitude: Number(payload.latitude.toFixed(6)),
       longitude: Number(payload.longitude.toFixed(6)),
+      polygon: Array.isArray(payload.polygon) ? payload.polygon : [],
       description: payload.description?.trim() ?? '',
     });
     const raw = isRemoteBackendConfigured()
@@ -1637,6 +2299,7 @@ export const kashanehApi = {
         location_selected: hasPickedCoords,
         latitude: hasPickedCoords ? payload.coordinates!.lat : null,
         longitude: hasPickedCoords ? payload.coordinates!.lng : null,
+        boundary_polygon: Array.isArray(payload.boundaryPolygon) ? payload.boundaryPolygon : [],
         description: payload.description ?? '',
         video_url: payload.videoUrl ?? '',
         video_title: payload.videoTitle ?? '',
@@ -1670,7 +2333,27 @@ export const kashanehApi = {
             ? { equipment: payload.equipment }
             : {}),
         },
-        expires_at: payload.expiresAt ?? null,
+        registration_date: payload.registrationDate ?? payload.expiresAt ?? null,
+        expires_at: payload.expiresAt ?? payload.registrationDate ?? null,
+        ...(payload.confidential
+          ? {
+              confidential: {
+                owner_name: payload.confidential.ownerName,
+                owner_phone: payload.confidential.ownerPhone,
+                exact_address: payload.confidential.exactAddress,
+                internal_notes: payload.confidential.internalNotes,
+                ...(Array.isArray(payload.confidential.parcelPolygon)
+                  ? { parcel_polygon: payload.confidential.parcelPolygon }
+                  : {}),
+                ...(Array.isArray(payload.confidential.secondaryMarkers)
+                  ? { secondary_markers: payload.confidential.secondaryMarkers }
+                  : {}),
+                ...(payload.confidential.geoMetadata
+                  ? { geo_metadata: payload.confidential.geoMetadata }
+                  : {}),
+              },
+            }
+          : {}),
         slug: payload.slug ?? '',
         seo_title: payload.seoTitle ?? '',
         seo_description: payload.seoDescription ?? '',
@@ -1707,6 +2390,7 @@ export const kashanehApi = {
       coordinates: hasPickedCoords ? payload.coordinates : undefined,
       latitude: hasPickedCoords ? payload.coordinates!.lat : undefined,
       longitude: hasPickedCoords ? payload.coordinates!.lng : undefined,
+      boundaryPolygon: Array.isArray(payload.boundaryPolygon) ? payload.boundaryPolygon : [],
       assigneeName: payload.assigneeName || actor,
       ...(typeof payload.version === 'number' ? { expectedVersion: payload.version } : {}),
     };
@@ -1857,6 +2541,151 @@ export const kashanehApi = {
       propertyCode: String(row.property_code ?? row.propertyCode ?? ''),
       action: String(row.action ?? ''),
     }));
+  },
+
+  // ---------------- CONFIDENTIAL DOSSIER MAP & SECURE SHARING ----------------
+  async getAdminConfidentialMap(propertyId: string): Promise<ConfidentialMapData> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/confidential-map/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return normalizeConfidentialMapData(raw);
+  },
+
+  async saveAdminConfidentialMap(
+    propertyId: string,
+    payload: ConfidentialMapSavePayload
+  ): Promise<ConfidentialMapData> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/confidential-map/`;
+    const useRemote = isRemoteBackendConfigured();
+    const body = useRemote
+      ? {
+          latitude: payload.latitude ?? null,
+          longitude: payload.longitude ?? null,
+          clear_location: Boolean(payload.clearLocation),
+          plaque_number: payload.plaqueNumber ?? '',
+          registry_section: payload.registrySection ?? '',
+          postal_code: payload.postalCode ?? '',
+          map_address: payload.mapAddress ?? '',
+          map_notes: payload.mapNotes ?? '',
+          ...(Array.isArray(payload.parcelPolygon) ? { parcel_polygon: payload.parcelPolygon } : {}),
+          ...(Array.isArray(payload.secondaryMarkers)
+            ? { secondary_markers: payload.secondaryMarkers }
+            : {}),
+          ...(payload.geoMetadata ? { geo_metadata: payload.geoMetadata } : {}),
+        }
+      : {
+          latitude: payload.latitude ?? null,
+          longitude: payload.longitude ?? null,
+          clearLocation: Boolean(payload.clearLocation),
+          plaqueNumber: payload.plaqueNumber ?? '',
+          registrySection: payload.registrySection ?? '',
+          postalCode: payload.postalCode ?? '',
+          mapAddress: payload.mapAddress ?? '',
+          mapNotes: payload.mapNotes ?? '',
+          ...(Array.isArray(payload.parcelPolygon) ? { parcelPolygon: payload.parcelPolygon } : {}),
+          ...(Array.isArray(payload.secondaryMarkers)
+            ? { secondaryMarkers: payload.secondaryMarkers }
+            : {}),
+          ...(payload.geoMetadata ? { geoMetadata: payload.geoMetadata } : {}),
+        };
+    const raw = useRemote
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+    return normalizeConfidentialMapData(raw);
+  },
+
+  async createConfidentialMapShare(
+    propertyId: string,
+    payload: ConfidentialMapShareCreatePayload
+  ): Promise<ConfidentialMapShareLink> {
+    const endpoint = `/api/v1/admin/properties/${encodeURIComponent(propertyId)}/confidential-map/shares/`;
+    const useRemote = isRemoteBackendConfigured();
+    const body = useRemote
+      ? {
+          access_mode: payload.accessMode,
+          passcode: payload.passcode ?? '',
+          expires_in_days: payload.expiresInDays ?? null,
+          label: payload.label ?? '',
+        }
+      : {
+          accessMode: payload.accessMode,
+          passcode: payload.passcode ?? '',
+          expiresInDays: payload.expiresInDays ?? null,
+          label: payload.label ?? '',
+        };
+    const raw = useRemote
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+    return normalizeConfidentialMapShareLink(raw);
+  },
+
+  async toggleConfidentialMapShare(
+    shareId: string,
+    patch: { isActive?: boolean; label?: string }
+  ): Promise<ConfidentialMapShareLink> {
+    const endpoint = `/api/v1/admin/confidential-map-shares/${encodeURIComponent(shareId)}/`;
+    const useRemote = isRemoteBackendConfigured();
+    const body = useRemote
+      ? {
+          ...(typeof patch.isActive === 'boolean' ? { is_active: patch.isActive } : {}),
+          ...(typeof patch.label === 'string' ? { label: patch.label } : {}),
+        }
+      : {
+          ...(typeof patch.isActive === 'boolean' ? { isActive: patch.isActive } : {}),
+          ...(typeof patch.label === 'string' ? { label: patch.label } : {}),
+        };
+    const raw = useRemote
+      ? await drfFetch<Record<string, unknown>>(endpoint, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+    return normalizeConfidentialMapShareLink(raw);
+  },
+
+  async deleteConfidentialMapShare(
+    shareId: string
+  ): Promise<{ deleted: boolean; id: string }> {
+    const endpoint = `/api/v1/admin/confidential-map-shares/${encodeURIComponent(shareId)}/`;
+    return isRemoteBackendConfigured()
+      ? drfFetch<{ deleted: boolean; id: string }>(endpoint, { method: 'DELETE' })
+      : sameOriginFetch<{ deleted: boolean; id: string }>(endpoint, { method: 'DELETE' });
+  },
+
+  async getSharedConfidentialMap(token: string): Promise<SharedConfidentialMapPayload> {
+    const endpoint = `/api/v1/shared-confidential-map/${encodeURIComponent(token.trim())}/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint)
+      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+    return normalizeSharedConfidentialMap(raw);
+  },
+
+  async verifySharedConfidentialMapPasscode(
+    token: string,
+    passcode: string
+  ): Promise<SharedConfidentialMapPayload> {
+    const endpoint = `/api/v1/shared-confidential-map/${encodeURIComponent(token.trim())}/verify/`;
+    const body = JSON.stringify({ passcode });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return normalizeSharedConfidentialMap(raw);
   },
 
   // ---------------- CODING, PREFIXES & TEMPLATES ----------------
@@ -2823,6 +3652,9 @@ export const kashanehApi = {
     if (patch.includePriceInCaption !== undefined) {
       body.include_price_in_caption = patch.includePriceInCaption;
     }
+    if (patch.addToChannelEnabled !== undefined) {
+      body.add_to_channel_enabled = patch.addToChannelEnabled;
+    }
     if (patch.allowedAdminIds !== undefined) {
       body.allowed_admin_ids = patch.allowedAdminIds
         .map((item) => String(item || '').trim())
@@ -2949,6 +3781,82 @@ export const kashanehApi = {
           ? normalizeRemoteBotChannel(raw.bot as Record<string, unknown>)
           : undefined,
     };
+  },
+
+  async verifyBotChannelConnection(
+    platform: BotPlatform,
+    payload: { channelRef: string; setAsDestination?: boolean }
+  ): Promise<{
+    ok: boolean;
+    channel?: BotConnectedChannel;
+    error?: string;
+    bot?: SocialChannelConfig;
+  }> {
+    const body = JSON.stringify({
+      channel_ref: payload.channelRef.trim(),
+      set_as_destination: Boolean(payload.setAsDestination),
+    });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(`/api/v1/admin/bots/${platform}/channels/verify/`, {
+          method: 'POST',
+          body,
+        })
+      : await sameOriginFetch<Record<string, unknown>>(
+          `/api/v1/admin/bots/${platform}/channels/verify/`,
+          {
+            method: 'POST',
+            body,
+          }
+        );
+
+    return {
+      ok: Boolean(raw.ok),
+      channel:
+        raw.channel && typeof raw.channel === 'object'
+          ? normalizeBotConnectedChannel(raw.channel as Record<string, unknown>)
+          : undefined,
+      error: raw.error ? String(raw.error) : undefined,
+      bot:
+        raw.bot && typeof raw.bot === 'object'
+          ? normalizeRemoteBotChannel(raw.bot as Record<string, unknown>)
+          : undefined,
+    };
+  },
+
+  async selectBotChannelDestination(
+    platform: BotPlatform,
+    chatId: string
+  ): Promise<SocialChannelConfig> {
+    const body = JSON.stringify({ chat_id: chatId.trim() });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(
+          `/api/v1/admin/bots/${platform}/channels/select-destination/`,
+          { method: 'POST', body }
+        )
+      : await sameOriginFetch<Record<string, unknown>>(
+          `/api/v1/admin/bots/${platform}/channels/select-destination/`,
+          { method: 'POST', body }
+        );
+    const botObj = raw.bot && typeof raw.bot === 'object' ? (raw.bot as Record<string, unknown>) : raw;
+    return normalizeRemoteBotChannel(botObj);
+  },
+
+  async disconnectBotChannel(
+    platform: BotPlatform,
+    channelId: string
+  ): Promise<SocialChannelConfig> {
+    const encodedId = encodeURIComponent(channelId.trim());
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(
+          `/api/v1/admin/bots/${platform}/channels/${encodedId}/`,
+          { method: 'DELETE' }
+        )
+      : await sameOriginFetch<Record<string, unknown>>(
+          `/api/v1/admin/bots/${platform}/channels/${encodedId}/`,
+          { method: 'DELETE' }
+        );
+    const botObj = raw.bot && typeof raw.bot === 'object' ? (raw.bot as Record<string, unknown>) : raw;
+    return normalizeRemoteBotChannel(botObj);
   },
 
   // ---------------- EXTERNAL CONNECTIONS & TELEGRAM PROXY MANAGER ----------------
@@ -3947,6 +4855,9 @@ export const kashanehApi = {
           ...(patch.welcomeMessage !== undefined ? { welcome_message: patch.welcomeMessage } : {}),
           ...(patch.systemPrompt !== undefined ? { system_prompt: patch.systemPrompt } : {}),
           ...(patch.adPromptMaster !== undefined ? { ad_prompt_master: patch.adPromptMaster } : {}),
+          ...(patch.divarPromptMaster !== undefined
+            ? { divar_prompt_master: patch.divarPromptMaster }
+            : {}),
           ...(patch.adPromptEmojiLevel !== undefined
             ? { ad_prompt_emoji_level: patch.adPromptEmojiLevel }
             : {}),
@@ -4429,6 +5340,7 @@ export const kashanehApi = {
       captionOverride?: string;
       destination?: string;
       mediaIds?: string[];
+      sendLocation?: boolean;
     }
   ): Promise<PublicationHistoryItem> {
     const endpoint = `/api/v1/admin/bots/${platform}/publish/`;
@@ -4439,6 +5351,7 @@ export const kashanehApi = {
       ...(payload.captionOverride ? { caption_override: payload.captionOverride } : {}),
       ...(payload.destination ? { destination: payload.destination } : {}),
       ...(Array.isArray(payload.mediaIds) ? { media_ids: payload.mediaIds } : {}),
+      ...(typeof payload.sendLocation === 'boolean' ? { send_location: payload.sendLocation } : {}),
     });
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
@@ -4582,10 +5495,13 @@ export const kashanehApi = {
     renderedText: string;
     propertyId?: string;
     propertyCode?: string;
+    targetPlatform?: 'standard' | 'divar';
   }): Promise<AdPolishResult> {
     const endpoint = '/api/v1/admin/ad-templates/polish-with-ai/';
+    const targetPlatform = payload.targetPlatform === 'divar' ? 'divar' : 'standard';
     const body = {
       rendered_text: payload.renderedText,
+      target_platform: targetPlatform,
       ...(payload.propertyId ? { property_id: payload.propertyId } : {}),
       ...(payload.propertyCode ? { property_code: payload.propertyCode } : {}),
     };
@@ -4601,6 +5517,10 @@ export const kashanehApi = {
       mode:
         (raw.mode === 'llm' ? 'llm' : 'structured_fallback') as 'llm' | 'structured_fallback',
       notice: String(raw.notice ?? ''),
+      targetPlatform:
+        String(raw.target_platform ?? raw.targetPlatform ?? targetPlatform) === 'divar'
+          ? 'divar'
+          : 'standard',
     };
   },
 
@@ -5405,11 +6325,35 @@ function normalizeRemoteAdminOverview(raw: Record<string, unknown>): AdminOvervi
 function normalizeRemoteConfidential(raw: Record<string, unknown>): PropertyConfidentialInfo {
   const negotiations = Array.isArray(raw.negotiations)
     ? (raw.negotiations as Array<Record<string, unknown>>)
-    : [];
+    : Array.isArray(raw.negotiationHistory)
+      ? (raw.negotiationHistory as Array<Record<string, unknown>>)
+      : [];
+  const latNum = raw.latitude !== null && raw.latitude !== undefined && raw.latitude !== '' ? Number(raw.latitude) : null;
+  const lngNum = raw.longitude !== null && raw.longitude !== undefined && raw.longitude !== '' ? Number(raw.longitude) : null;
   return {
     ownerName: String(raw.owner_name ?? raw.ownerName ?? ''),
     ownerPhone: String(raw.owner_phone ?? raw.ownerPhone ?? ''),
     exactAddress: String(raw.exact_address ?? raw.exactAddress ?? ''),
+    plaqueNumber: String(raw.plaqueNumber ?? raw.alley_plaque ?? ''),
+    registrySection: String(raw.registrySection ?? raw.registry_section ?? ''),
+    postalCode: String(raw.postalCode ?? raw.postal_code ?? ''),
+    mapAddress: String(raw.mapAddress ?? raw.map_address ?? ''),
+    mapNotes: String(raw.mapNotes ?? raw.map_notes ?? ''),
+    latitude: latNum !== null && Number.isFinite(latNum) ? latNum : null,
+    longitude: lngNum !== null && Number.isFinite(lngNum) ? lngNum : null,
+    parcelPolygon: normalizeLatLngPointList(raw.parcelPolygon ?? raw.parcel_polygon),
+    secondaryMarkers: normalizeSecondaryMarkersList(raw.secondaryMarkers ?? raw.secondary_markers),
+    geoMetadata:
+      raw.geoMetadata && typeof raw.geoMetadata === 'object'
+        ? (raw.geoMetadata as Record<string, unknown>)
+        : raw.geo_metadata && typeof raw.geo_metadata === 'object'
+          ? (raw.geo_metadata as Record<string, unknown>)
+          : undefined,
+    mapUpdatedAt: raw.mapUpdatedAt
+      ? String(raw.mapUpdatedAt)
+      : raw.map_updated_at
+        ? String(raw.map_updated_at)
+        : null,
     internalNotes: String(raw.internal_notes ?? raw.internalNotes ?? ''),
     negotiationHistory: negotiations.map((item, idx) => ({
       id: String(item.id ?? `neg-${idx}`),
@@ -5417,6 +6361,96 @@ function normalizeRemoteConfidential(raw: Record<string, unknown>): PropertyConf
       summary: String(item.summary ?? ''),
       by: String(item.actor_username ?? item.by ?? 'admin'),
     })),
+  };
+}
+
+function normalizeConfidentialMapShareLink(raw: Record<string, unknown>): ConfidentialMapShareLink {
+  const mode = String(raw.accessMode ?? raw.access_mode ?? 'authorized_admin');
+  return {
+    id: String(raw.id ?? ''),
+    propertyId: String(raw.propertyId ?? raw.property_id ?? ''),
+    accessMode: mode === 'passcode_protected' ? 'passcode_protected' : 'authorized_admin',
+    label: String(raw.label ?? ''),
+    isActive: Boolean(raw.isActive ?? raw.is_active ?? true),
+    isExpired: Boolean(raw.isExpired ?? raw.is_expired ?? false),
+    expiresAt: raw.expiresAt ? String(raw.expiresAt) : raw.expires_at ? String(raw.expires_at) : null,
+    viewCount: Number(raw.viewCount ?? raw.view_count ?? 0) || 0,
+    lastAccessedAt: raw.lastAccessedAt
+      ? String(raw.lastAccessedAt)
+      : raw.last_accessed_at
+        ? String(raw.last_accessed_at)
+        : null,
+    revokedAt: raw.revokedAt ? String(raw.revokedAt) : raw.revoked_at ? String(raw.revoked_at) : null,
+    createdByName: String(raw.createdByName ?? raw.created_by_name ?? ''),
+    createdAt: raw.createdAt ? String(raw.createdAt) : raw.created_at ? String(raw.created_at) : null,
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : raw.updated_at ? String(raw.updated_at) : null,
+    sharePath: String(raw.sharePath ?? raw.share_path ?? ''),
+  };
+}
+
+function normalizeConfidentialMapData(raw: Record<string, unknown>): ConfidentialMapData {
+  const latRaw = raw.latitude !== null && raw.latitude !== undefined && raw.latitude !== '' ? Number(raw.latitude) : null;
+  const lngRaw = raw.longitude !== null && raw.longitude !== undefined && raw.longitude !== '' ? Number(raw.longitude) : null;
+  const hasCoords = latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
+  const rawShares = Array.isArray(raw.shareLinks) ? raw.shareLinks : [];
+  const rawGeo = raw.geoMetadata ?? raw.geo_metadata;
+  return {
+    propertyId: String(raw.propertyId ?? raw.property_id ?? ''),
+    propertyCode: String(raw.propertyCode ?? raw.property_code ?? ''),
+    propertyTitle: String(raw.propertyTitle ?? raw.property_title ?? ''),
+    province: String(raw.province ?? 'آذربایجان شرقی'),
+    city: String(raw.city ?? 'تبریز'),
+    district: String(raw.district ?? ''),
+    locationSelected: Boolean(raw.locationSelected ?? raw.location_selected ?? hasCoords) && hasCoords,
+    latitude: hasCoords ? latRaw : null,
+    longitude: hasCoords ? lngRaw : null,
+    plaqueNumber: String(raw.plaqueNumber ?? raw.plaque_number ?? ''),
+    registrySection: String(raw.registrySection ?? raw.registry_section ?? ''),
+    postalCode: String(raw.postalCode ?? raw.postal_code ?? ''),
+    mapAddress: String(raw.mapAddress ?? raw.map_address ?? ''),
+    mapNotes: String(raw.mapNotes ?? raw.map_notes ?? ''),
+    parcelPolygon: normalizeLatLngPointList(raw.parcelPolygon ?? raw.parcel_polygon),
+    secondaryMarkers: normalizeSecondaryMarkersList(raw.secondaryMarkers ?? raw.secondary_markers),
+    geoMetadata: rawGeo && typeof rawGeo === 'object' ? (rawGeo as Record<string, unknown>) : {},
+    mapUpdatedAt: raw.mapUpdatedAt ? String(raw.mapUpdatedAt) : null,
+    shareLinks: rawShares.map((s) => normalizeConfidentialMapShareLink(s as Record<string, unknown>)),
+  };
+}
+
+function normalizeSharedConfidentialMap(raw: Record<string, unknown>): SharedConfidentialMapPayload {
+  const propObj = (raw.property && typeof raw.property === 'object' ? raw.property : {}) as Record<string, unknown>;
+  const mapObj = (raw.map && typeof raw.map === 'object' ? raw.map : {}) as Record<string, unknown>;
+  const latRaw = mapObj.latitude !== null && mapObj.latitude !== undefined && mapObj.latitude !== '' ? Number(mapObj.latitude) : null;
+  const lngRaw = mapObj.longitude !== null && mapObj.longitude !== undefined && mapObj.longitude !== '' ? Number(mapObj.longitude) : null;
+  const hasCoords = latRaw !== null && lngRaw !== null && Number.isFinite(latRaw) && Number.isFinite(lngRaw);
+  const rawGeo = mapObj.geoMetadata ?? mapObj.geo_metadata;
+  return {
+    shareId: String(raw.shareId ?? ''),
+    accessMode: raw.accessMode === 'passcode_protected' ? 'passcode_protected' : 'authorized_admin',
+    label: String(raw.label ?? ''),
+    expiresAt: raw.expiresAt ? String(raw.expiresAt) : null,
+    property: {
+      id: String(propObj.id ?? ''),
+      code: String(propObj.code ?? ''),
+      title: String(propObj.title ?? ''),
+      province: String(propObj.province ?? 'آذربایجان شرقی'),
+      city: String(propObj.city ?? 'تبریز'),
+      district: String(propObj.district ?? ''),
+    },
+    map: {
+      locationSelected: Boolean(mapObj.locationSelected) && hasCoords,
+      latitude: hasCoords ? latRaw : null,
+      longitude: hasCoords ? lngRaw : null,
+      plaqueNumber: String(mapObj.plaqueNumber ?? ''),
+      registrySection: String(mapObj.registrySection ?? ''),
+      postalCode: String(mapObj.postalCode ?? ''),
+      mapAddress: String(mapObj.mapAddress ?? ''),
+      mapNotes: String(mapObj.mapNotes ?? ''),
+      parcelPolygon: normalizeLatLngPointList(mapObj.parcelPolygon ?? mapObj.parcel_polygon),
+      secondaryMarkers: normalizeSecondaryMarkersList(mapObj.secondaryMarkers ?? mapObj.secondary_markers),
+      geoMetadata: rawGeo && typeof rawGeo === 'object' ? (rawGeo as Record<string, unknown>) : {},
+      mapUpdatedAt: mapObj.mapUpdatedAt ? String(mapObj.mapUpdatedAt) : null,
+    },
   };
 }
 
@@ -5562,6 +6596,17 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
       : [];
   const tokenConfiguredVal =
     raw.token_configured !== undefined ? Boolean(raw.token_configured) : undefined;
+  const connectedRaw = Array.isArray(raw.connected_channels)
+    ? (raw.connected_channels as Array<Record<string, unknown>>)
+    : Array.isArray(raw.connectedChannels)
+      ? (raw.connectedChannels as Array<Record<string, unknown>>)
+      : [];
+  const guideRaw =
+    raw.add_to_channel_guide && typeof raw.add_to_channel_guide === 'object'
+      ? (raw.add_to_channel_guide as Record<string, unknown>)
+      : raw.addToChannelGuide && typeof raw.addToChannelGuide === 'object'
+        ? (raw.addToChannelGuide as Record<string, unknown>)
+        : null;
   return {
     id: String(raw.id ?? platform),
     platform,
@@ -5597,6 +6642,16 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
     autoShareFeatured: Boolean(raw.auto_share_featured ?? raw.autoShareFeatured),
     notifyOnPriceChange: Boolean(raw.notify_on_price_change ?? raw.notifyOnPriceChange),
     includePriceInCaption: Boolean(raw.include_price_in_caption ?? raw.includePriceInCaption ?? true),
+    addToChannelEnabled:
+      raw.add_to_channel_enabled !== undefined
+        ? Boolean(raw.add_to_channel_enabled)
+        : raw.addToChannelEnabled !== undefined
+          ? Boolean(raw.addToChannelEnabled)
+          : true,
+    connectedChannels: connectedRaw
+      .filter((item) => item && typeof item === 'object')
+      .map(normalizeBotConnectedChannel),
+    addToChannelGuide: guideRaw ? normalizeBotAddToChannelGuide(guideRaw) : null,
     commands: commandsRaw.map((cmd, idx) => ({
       id: String(cmd.id ?? `cmd-${idx}`),
       command: String(cmd.command ?? ''),
@@ -5620,6 +6675,75 @@ function normalizeRemoteBotChannel(raw: Record<string, unknown>): SocialChannelC
       platform === 'telegram_supplemental'
         ? normalizeTelethonChannelConfig(telethonRaw)
         : null,
+  };
+}
+
+function normalizeBotConnectedChannel(raw: Record<string, unknown>): BotConnectedChannel {
+  const permsRaw =
+    raw.permissions && typeof raw.permissions === 'object'
+      ? (raw.permissions as Record<string, unknown>)
+      : {};
+  const statusVal = String(raw.status ?? 'connected');
+  const status: BotConnectedChannelStatus =
+    statusVal === 'missing_permissions' || statusVal === 'removed' || statusVal === 'error'
+      ? statusVal
+      : 'connected';
+  const addedRaw = String(raw.added_via ?? raw.addedVia ?? 'manual');
+  const addedVia: BotConnectedChannel['addedVia'] =
+    addedRaw === 'bot_invite' || addedRaw === 'bot_command' ? addedRaw : 'manual';
+  return {
+    chatId: String(raw.chat_id ?? raw.chatId ?? ''),
+    title: String(raw.title ?? raw.chat_id ?? raw.username ?? 'کانال متصل'),
+    username: String(raw.username ?? ''),
+    status,
+    permissions: {
+      canPostMessages:
+        permsRaw.canPostMessages !== undefined
+          ? Boolean(permsRaw.canPostMessages)
+          : permsRaw.can_post_messages !== undefined
+            ? Boolean(permsRaw.can_post_messages)
+            : undefined,
+      canEditMessages:
+        permsRaw.canEditMessages !== undefined
+          ? Boolean(permsRaw.canEditMessages)
+          : permsRaw.can_edit_messages !== undefined
+            ? Boolean(permsRaw.can_edit_messages)
+            : undefined,
+      canDeleteMessages:
+        permsRaw.canDeleteMessages !== undefined
+          ? Boolean(permsRaw.canDeleteMessages)
+          : permsRaw.can_delete_messages !== undefined
+            ? Boolean(permsRaw.can_delete_messages)
+            : undefined,
+      canManageChat:
+        permsRaw.canManageChat !== undefined
+          ? Boolean(permsRaw.canManageChat)
+          : permsRaw.can_manage_chat !== undefined
+            ? Boolean(permsRaw.can_manage_chat)
+            : undefined,
+    },
+    lastVerifiedAt: String(raw.last_verified_at ?? raw.lastVerifiedAt ?? ''),
+    addedVia,
+    error: raw.error ? String(raw.error) : '',
+  };
+}
+
+function normalizeBotAddToChannelGuide(raw: Record<string, unknown>): BotAddToChannelGuide {
+  const reqPerms = Array.isArray(raw.required_permissions)
+    ? raw.required_permissions
+    : Array.isArray(raw.requiredPermissions)
+      ? raw.requiredPermissions
+      : [];
+  const instr = Array.isArray(raw.instructions) ? raw.instructions : [];
+  return {
+    enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
+    supportsDirectDeepLink: Boolean(
+      raw.supports_direct_deep_link ?? raw.supportsDirectDeepLink ?? false
+    ),
+    deepLinkUrl: String(raw.deep_link_url ?? raw.deepLinkUrl ?? ''),
+    botUsername: String(raw.bot_username ?? raw.botUsername ?? ''),
+    requiredPermissions: reqPerms.map((x) => String(x || '')).filter(Boolean),
+    instructions: instr.map((x) => String(x || '')).filter(Boolean),
   };
 }
 
@@ -5842,6 +6966,8 @@ const DEFAULT_CHATBOT_ADMIN_SETTINGS: ChatbotAdminSettings = {
   adPromptParagraphStyle: 'balanced',
   adPromptToneStyle: 'formal',
   adPromptStructure: ['عنوان جذاب', 'مشخصات فنی', 'شرایط مالی', 'اطلاعات تماس'],
+  divarPromptMaster:
+    'متن آگهی ملک را با رعایت استانداردهای انتشار آگهی در پلتفرم دیوار بازنویسی کن: عنوان کوتاه، شفاف و دقیق (شامل نوع ملک، متراژ و محله)، متن بدنه خلاصه و ساختارمند بدون لینک کانال یا ربات، و حفظ دقیق تمام اعداد، قیمت، متراژ، طبقه، کد ملک و شرایط معامله بدون تغییر یا حذف.',
   lastConnectionStatus: 'not_tested',
   lastTestedAt: null,
   lastErrorMessage: '',
@@ -5906,6 +7032,11 @@ function normalizeRemoteChatbotAdminSettings(raw: Record<string, unknown>): Chat
       raw.ad_prompt_master ??
         raw.adPromptMaster ??
         'متن آگهی ملک را با لحن حرفه ای، خوانا و منظم بازنویسی کن. تمام اعداد، قیمت ها، متراژ، تعداد اتاق، طبقه، کد ملک، آدرس محدوده و شماره تماس را دقیقا بدون تغییر یا حذف حفظ کن.'
+    ),
+    divarPromptMaster: String(
+      raw.divar_prompt_master ??
+        raw.divarPromptMaster ??
+        'متن آگهی را اختصاصا برای انتشار در پلتفرم دیوار آماده و بازنویسی کن: تیتر کوتاه، گویا و بدون اغراق، بندبندی شفاف با بولت های منظم، بدون ایموجی اضافی یا لینک و تبلیغات مزاحم، و با حفظ دقیق تمام اعداد، قیمت، متراژ و مشخصات فنی ملک.'
     ),
     adPromptEmojiLevel: ((): ChatbotAdEmojiLevel => {
       const val = String(raw.ad_prompt_emoji_level ?? raw.adPromptEmojiLevel ?? 'balanced');
@@ -6163,8 +7294,11 @@ function normalizeSavedLocation(raw: Record<string, unknown>): SavedLocationItem
   return {
     id: String(raw.id ?? ''),
     name: String(raw.name ?? ''),
+    category: String(raw.category ?? ''),
+    address: String(raw.address ?? ''),
     latitude: Number(raw.latitude ?? 0),
     longitude: Number(raw.longitude ?? 0),
+    polygon: normalizeLatLngPointList(raw.polygon),
     description: String(raw.description ?? ''),
     createdByUsername: String(raw.createdByUsername ?? raw.created_by_username ?? raw.createdBy ?? ''),
     createdAt: String(raw.createdAt ?? raw.created_at ?? new Date().toISOString()),

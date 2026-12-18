@@ -25,6 +25,7 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
     polling_active = serializers.SerializerMethodField()
     capabilities = serializers.SerializerMethodField()
     telethon = serializers.SerializerMethodField()
+    add_to_channel_guide = serializers.SerializerMethodField()
     bot_token = serializers.CharField(
         max_length=256, required=False, allow_blank=True, write_only=True
     )
@@ -64,6 +65,9 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "last_error_message",
             "capabilities",
             "telethon",
+            "add_to_channel_enabled",
+            "connected_channels",
+            "add_to_channel_guide",
             "bot_token",
             "clear_bot_token",
             "updated_at",
@@ -90,6 +94,8 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
             "last_error_at",
             "last_error_message",
             "telethon",
+            "connected_channels",
+            "add_to_channel_guide",
             "updated_at",
         )
 
@@ -220,6 +226,20 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
         telethon_cfg = getattr(obj, "telethon_config", None)
         return mask_telethon_config_for_admin(telethon_cfg, cfg.telegram_supplemental)
 
+    def get_add_to_channel_guide(self, obj: BotChannelConfig) -> dict:
+        from .services import build_add_to_channel_guide
+
+        auth_mode = None
+        if obj.platform == BotChannelConfig.Platform.TELEGRAM_SUPPLEMENTAL:
+            t_cfg = getattr(obj, "telethon_config", None)
+            auth_mode = getattr(t_cfg, "auth_mode", None) or "bot_token"
+        return build_add_to_channel_guide(
+            platform=obj.platform,
+            bot_username=obj.bot_username,
+            add_to_channel_enabled=bool(getattr(obj, "add_to_channel_enabled", True)),
+            telethon_auth_mode=auth_mode,
+        )
+
 
 class TelethonCredentialsUpdateSerializer(serializers.Serializer):
     auth_mode = serializers.ChoiceField(choices=["bot_token", "user_session"], required=False)
@@ -278,6 +298,7 @@ class BotPropertyActionSerializer(serializers.Serializer):
     media_ids = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=True, max_length=15
     )
+    send_location = serializers.BooleanField(required=False, default=False)
 
 
 class BotInternalCommandSerializer(serializers.Serializer):

@@ -36,6 +36,7 @@ from apps.audit.models import AuditLog
 
 from .command_handler import handle_incoming_bot_event
 from .models import BotChannelConfig
+from .services import handle_telegram_my_chat_member
 from .status_service import resolve_bot_runtime_token
 from .templates import CUSTOMER_BOT_MENU
 
@@ -324,9 +325,13 @@ class BotPollingRunner:
             adapter.clear_webhook(drop_pending_updates=False)
 
         info = adapter.check_connection()
-        adapter.set_commands(
-            [{"command": "/start", "description": "شروع و نمایش منوی اصلی"}, *CUSTOMER_BOT_MENU]
-        )
+        cmd_list = [
+            {"command": "/start", "description": "شروع و نمایش منوی اصلی"},
+            *CUSTOMER_BOT_MENU,
+        ]
+        if getattr(cfg, "add_to_channel_enabled", True):
+            cmd_list.append({"command": "/add_channel", "description": "افزودن ربات به کانال"})
+        adapter.set_commands(cmd_list)
 
         now_ok = timezone.now()
         cfg.polling_active = True
@@ -442,6 +447,18 @@ class BotPollingRunner:
                 continue
 
             try:
+                if ev.get("kind") == "my_chat_member":
+                    mcm_res = handle_telegram_my_chat_member(platform=self.platform, event=ev)
+                    notify_chat = str(mcm_res.get("notify_chat_id") or "").strip()
+                    notify_msg = str(mcm_res.get("message") or "").strip()
+                    if notify_chat and notify_msg:
+                        try:
+                            adapter.send_reply(chat_id=notify_chat, text=notify_msg)
+                        except Exception:
+                            pass
+                    handled_any = True
+                    continue
+
                 handled = handle_incoming_bot_event(platform=self.platform, event=ev)
                 adapter.send_reply(
                     chat_id=chat_id,

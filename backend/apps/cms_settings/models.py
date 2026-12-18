@@ -195,6 +195,13 @@ class ChatbotSettings(UUIDTimeStampedModel):
         default=list,
         blank=True,
     )
+    divar_prompt_master = models.TextField(
+        default=(
+            "متن آگهی ملک را با رعایت استانداردهای انتشار آگهی در پلتفرم دیوار بازنویسی کن: "
+            "عنوان کوتاه، شفاف و دقیق (شامل نوع ملک، متراژ و محله)، متن بدنه خلاصه و ساختارمند بدون لینک کانال یا ربات، "
+            "و حفظ دقیق تمام اعداد، قیمت، متراژ، طبقه، کد ملک و شرایط معامله بدون تغییر یا حذف."
+        )
+    )
     last_connection_status = models.CharField(
         max_length=24, choices=ConnectionStatus.choices, default=ConnectionStatus.NOT_TESTED
     )
@@ -507,6 +514,8 @@ class AdTemplate(UUIDTimeStampedModel):
     max_images = models.PositiveSmallIntegerField(default=5)
     include_video = models.BooleanField(default=False)
     media_order = models.CharField(max_length=24, default="primary_first")
+    location_display_mode = models.CharField(max_length=24, default="approximate")
+    include_map_link = models.BooleanField(default=True)
     fields_config = models.JSONField(default=list, blank=True)
     sort_order = models.PositiveSmallIntegerField(default=100, db_index=True)
     created_by_label = models.CharField(max_length=120, blank=True)

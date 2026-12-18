@@ -565,19 +565,21 @@ export function SubmitAdPage() {
                 district={district || 'انتخاب موقعیت'}
                 approximateMode={false}
                 pickerMode={true}
+                searchable={true}
+                autoReverseOnPick={true}
                 locationSelected={Boolean(coordinates)}
                 coordinates={coordinates ?? null}
                 onPickCoordinates={setCoordinates}
                 onClearLocation={() => setCoordinates(undefined)}
                 onReverseAddressResolved={(res) => {
-                  if (res.formattedAddress) {
+                  if (res.formattedAddress && !exactAddress.trim()) {
                     setExactAddress(res.formattedAddress);
                   }
                   if (!district.trim() && res.neighbourhood) {
                     setDistrict(res.neighbourhood);
                   }
                   showToast(
-                    'نشانی از نقشه نشان دریافت شد',
+                    'نشانی از سرویس نقشه دریافت شد',
                     res.formattedAddress || res.neighbourhood || 'نشانی از مختصات استخراج شد.',
                     'success'
                   );

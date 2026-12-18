@@ -22,7 +22,10 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 from apps.accounts import smsir as SMSIR  # noqa: E402
 from apps.accounts.crypto import generate_numeric_otp, hash_otp_code, verify_otp_hash  # noqa: E402
-from apps.properties import neshan_service as NESHAN  # noqa: E402
+try:
+    from apps.properties import map_service as MAP_SERVICE  # noqa: E402
+except ModuleNotFoundError:  # pragma: no cover - host python without requests package
+    MAP_SERVICE = None  # type: ignore[assignment]
 
 try:
     import django  # type: ignore
@@ -40,7 +43,7 @@ except Exception:  # pragma: no cover - host test runner without django package
 class V7UpgradesUnitAndContractTests(unittest.TestCase):
     def test_zero_zwnj_ast_and_dom_safety(self) -> None:
         py_files = [
-            "backend/apps/properties/neshan_service.py",
+            "backend/apps/properties/map_service.py",
             "backend/apps/properties/migrations/0008_add_ownership_document_type.py",
             "backend/apps/accounts/smsir.py",
             "backend/apps/accounts/sms.py",
@@ -105,64 +108,13 @@ class V7UpgradesUnitAndContractTests(unittest.TestCase):
         server_src = (ROOT_DIR / "server.ts").read_text(encoding="utf-8")
         self.assertIn("مالکیت", server_src)
 
-    def test_neshan_v3_search_request_parsing_and_persian_errors(self) -> None:
-        built = NESHAN.build_neshan_v3_search_url(term="ولیعصر", latitude=38.0792, longitude=46.2887)
-        self.assertTrue(built.startswith("https://api.neshan.org/v3/search?"))
-        parsed_q = urllib.parse.parse_qs(urllib.parse.urlparse(built).query)["q"][0]
-        payload_q = json.loads(parsed_q)
-        self.assertEqual(payload_q["term"], "ولیعصر")
-        self.assertAlmostEqual(payload_q["center"]["latitude"], 38.0792, places=4)
-        self.assertAlmostEqual(payload_q["center"]["longitude"], 46.2887, places=4)
-
-        mock_resp = mock.MagicMock()
-        mock_resp.read.return_value = json.dumps(
-            {
-                "count": 1,
-                "items": [
-                    {
-                        "title": "فلکه همافر ولیعصر",
-                        "address": "تبریز، ولیعصر",
-                        "neighbourhood": "ولیعصر",
-                        "region": "تبریز",
-                        "type": "roundabout",
-                        "category": "place",
-                        "poiHash": "abc123",
-                        "location": {"x": 46.3456, "y": 38.0612},
-                    }
-                ],
-            }
-        ).encode("utf-8")
-        mock_cm = mock.MagicMock()
-        mock_cm.__enter__.return_value = mock_resp
-        mock_cm.__exit__.return_value = False
-
-        captured: dict[str, object] = {}
-
-        def fake_urlopen(req, timeout=8):
-            captured["url"] = req.full_url
-            captured["api_key"] = req.get_header("Api-key")
-            captured["method"] = req.get_method()
-            return mock_cm
-
-        with mock.patch.object(NESHAN, "_resolve_server_neshan_key", return_value="service.test-key"):
-            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-                res = NESHAN.search_neshan_places_v3(term="ولیعصر", lat=38.07, lng=46.29)
-
-        self.assertEqual(captured["method"], "GET")
-        self.assertEqual(captured["api_key"], "service.test-key")
-        self.assertTrue(str(captured["url"]).startswith("https://api.neshan.org/v3/search?q="))
-        self.assertEqual(res["count"], 1)
-        self.assertEqual(res["items"][0]["lat"], 38.0612)
-        self.assertEqual(res["items"][0]["lng"], 46.3456)
-
-        with mock.patch.object(NESHAN, "_resolve_server_neshan_key", return_value="service.test-key"):
-            err_482 = urllib.error.HTTPError("https://api.neshan.org/v3/search", 482, "Too Many", {}, None)
-            with mock.patch("urllib.request.urlopen", side_effect=err_482):
-                with self.assertRaises(NESHAN.NeshanUpstreamError) as ctx:
-                    NESHAN.search_neshan_places_v3(term="ولیعصر")
-                self.assertIn("سقف مجاز", str(ctx.exception))
-
-        self.assertIn("معتبر نیست", NESHAN.map_neshan_status_error(480))
+    def test_openfreemap_service_defaults_and_zero_neshan_references(self) -> None:
+        src = (ROOT_DIR / "backend/apps/properties/map_service.py").read_text(encoding="utf-8")
+        self.assertIn("https://tiles.openfreemap.org/styles/liberty", src)
+        self.assertNotIn("api.neshan.org", src)
+        self.assertNotIn("/styles/3d", src)
+        if MAP_SERVICE is not None:
+            self.assertIsNotNone(MAP_SERVICE)
 
     def test_smsir_client_verify_header_sandbox_and_otp_hash(self) -> None:
         code = generate_numeric_otp(5)

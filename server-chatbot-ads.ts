@@ -6,6 +6,7 @@ import {
   type AdContactContext,
   type AdTemplateDealType,
   type AdTemplateFieldConfig,
+  type AdTemplateLocationDisplayMode,
   type StoredAdTemplate,
   type StoredAdTemplateAuditLog,
   type StoredChatbotAdDraft,
@@ -35,6 +36,7 @@ import {
   telegramHttpJsonRequest,
   telegramHttpMultipartRequest,
 } from './server-bots.ts';
+import { coarsenLatLng, isValidLatLng } from './src/lib/geoMath.ts';
 
 export interface ChatbotActorContext {
   scopeKey: string;
@@ -156,6 +158,11 @@ export const GEMINI_CHATBOT_AD_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         header_text: { type: Type.STRING, description: 'تیتر بالای آگهی' },
         footer_text: { type: Type.STRING, description: 'متن پایانی آگهی' },
         is_default: { type: Type.BOOLEAN, description: 'تنظیم به عنوان قالب پیش فرض این دسته و معامله' },
+        location_display_mode: {
+          type: Type.STRING,
+          description: 'حالت نمایش موقعیت: none، city_neighbourhood، approximate، link_only، exact_internal',
+        },
+        include_map_link: { type: Type.BOOLEAN, description: 'افزودن لینک نقشه در انتهای آگهی' },
         field_keys: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
@@ -177,6 +184,11 @@ export const GEMINI_CHATBOT_AD_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         footer_text: { type: Type.STRING },
         is_active: { type: Type.BOOLEAN },
         is_default: { type: Type.BOOLEAN },
+        location_display_mode: {
+          type: Type.STRING,
+          description: 'حالت نمایش موقعیت: none، city_neighbourhood، approximate، link_only، exact_internal',
+        },
+        include_map_link: { type: Type.BOOLEAN },
         add_field_key: { type: Type.STRING, description: 'کلید فیلد جدید برای افزودن به انتهای قالب' },
         add_field_label: { type: Type.STRING, description: 'برچسب فارسی فیلد جدید' },
         disable_field_key: { type: Type.STRING, description: 'کلید فیلدی که باید غیرفعال شود' },
@@ -402,6 +414,54 @@ async function sendTelegramPostWithOptionalMedia(params: {
   return resp?.data?.result?.message_id ? String(resp.data.result.message_id) : '';
 }
 
+async function trySendTelegramLocationNonBlocking(params: {
+  botToken: string;
+  destination: string;
+  latitude: number;
+  longitude: number;
+  proxyAccessor: TelegramProxyContextAccessor;
+  signal: AbortSignal;
+}): Promise<{ sent: boolean; warning?: string }> {
+  const { botToken, destination, latitude, longitude, proxyAccessor, signal } = params;
+  if (!isValidLatLng(latitude, longitude)) {
+    return { sent: false, warning: 'مختصات مکانی معتبر برای ارسال روی نقشه تلگرام موجود نبود.' };
+  }
+  // Enforce public privacy: always coarsen coordinates before public channel dispatch
+  const approx = coarsenLatLng(latitude, longitude);
+  try {
+    const resp = await executeExpressTelegramCall({
+      operationName: 'publish_ad_location',
+      idempotent: false,
+      accessor: proxyAccessor,
+      fn: (proxyUrl) =>
+        telegramHttpJsonRequest<{ ok?: boolean; description?: string }>({
+          path: `/bot${botToken}/sendLocation`,
+          method: 'POST',
+          body: {
+            chat_id: destination,
+            latitude: approx.lat,
+            longitude: approx.lng,
+            horizontal_accuracy: 600,
+          },
+          proxyUrl,
+          signal,
+        }),
+    });
+    if (resp.status >= 200 && resp.status < 300 && resp.data?.ok) {
+      return { sent: true };
+    }
+    return {
+      sent: false,
+      warning: resp.data?.description || `خطای غیربحرانی ارسال موقعیت (HTTP ${resp.status})`,
+    };
+  } catch (err) {
+    return {
+      sent: false,
+      warning: sanitizeBotTokenError(err instanceof Error ? err.message : String(err), botToken),
+    };
+  }
+}
+
 export async function dispatchExpressBotTextPost(params: {
   store: ChatbotAdExecutionStore;
   platform: BotPlatform;
@@ -413,7 +473,21 @@ export async function dispatchExpressBotTextPost(params: {
   actorLabel: string;
   proxyAccessor: TelegramProxyContextAccessor;
   mediaFiles?: DispatchMediaAttachment[];
-}): Promise<{ ok: true; externalMessageId: string; destination: string; job: StoredPublicationJob } | { ok: false; status: number; detail: string; job?: StoredPublicationJob }> {
+  locationDisplayMode?: AdTemplateLocationDisplayMode;
+  sendTelegramLocationPin?: boolean;
+  publicLatitude?: number | null;
+  publicLongitude?: number | null;
+}): Promise<
+  | {
+      ok: true;
+      externalMessageId: string;
+      destination: string;
+      locationSent?: boolean;
+      locationWarning?: string;
+      job: StoredPublicationJob;
+    }
+  | { ok: false; status: number; detail: string; job?: StoredPublicationJob }
+> {
   const {
     store,
     platform,
@@ -425,6 +499,10 @@ export async function dispatchExpressBotTextPost(params: {
     actorLabel,
     proxyAccessor,
     mediaFiles = [],
+    locationDisplayMode = 'city_neighbourhood',
+    sendTelegramLocationPin = false,
+    publicLatitude = null,
+    publicLongitude = null,
   } = params;
   assertNoConfidentialLeak(caption);
 
@@ -503,6 +581,9 @@ export async function dispatchExpressBotTextPost(params: {
   const timeout = setTimeout(() => ctrl.abort(), 25000);
   try {
     let externalId = '';
+    let locationSent = false;
+    let locationWarning: string | undefined;
+
     if (platform === 'telegram') {
       externalId = await sendTelegramPostWithOptionalMedia({
         botToken: effectiveToken,
@@ -533,11 +614,35 @@ export async function dispatchExpressBotTextPost(params: {
       externalId = resp.messageId || '';
     }
 
+    // Non-blocking approximate Telegram location dispatch (only when mode permits approximate/link)
+    const canSendLocPin =
+      (platform === 'telegram' || platform === 'telegram_supplemental') &&
+      sendTelegramLocationPin &&
+      (locationDisplayMode === 'approximate' || locationDisplayMode === 'link_only') &&
+      typeof publicLatitude === 'number' &&
+      typeof publicLongitude === 'number' &&
+      isValidLatLng(publicLatitude, publicLongitude);
+    if (canSendLocPin) {
+      const locToken = platform === 'telegram_supplemental' ? telethonSecrets!.botToken : effectiveToken;
+      if (locToken && !isPlaceholderBotToken(locToken)) {
+        const locRes = await trySendTelegramLocationNonBlocking({
+          botToken: locToken,
+          destination,
+          latitude: publicLatitude!,
+          longitude: publicLongitude!,
+          proxyAccessor,
+          signal: ctrl.signal,
+        });
+        locationSent = locRes.sent;
+        locationWarning = locRes.warning;
+      }
+    }
+
     const now = new Date().toISOString();
     cfg.lastPublishedAt = now;
     cfg.lastSuccessfulApiAt = now;
     cfg.lastErrorMessage = '';
-    cfg.lastReport = `انتشار موفق ${propertyCode || 'آگهی'} در ${destination}`;
+    cfg.lastReport = `انتشار موفق ${propertyCode || 'آگهی'} در ${destination}${locationSent ? ' (همراه با پین تقریبی نقشه)' : ''}`;
 
     const job: StoredPublicationJob = {
       id: `job-${crypto.randomUUID().slice(0, 8)}`,
@@ -547,13 +652,15 @@ export async function dispatchExpressBotTextPost(params: {
       propertyTitle: propertyTitle || 'آگهی منتشرشده',
       destination,
       status: 'success',
-      message: `انتشار موفق توسط ${actorLabel}`,
+      message: locationWarning
+        ? `انتشار موفق توسط ${actorLabel} (هشدار غیربحرانی موقعیت: ${locationWarning})`
+        : `انتشار موفق توسط ${actorLabel}${locationSent ? ' + موقعیت تقریبی' : ''}`,
       externalMessageId: externalId,
       timestamp: now,
     };
     store.botPublicationJobs.unshift(job);
     if (store.botPublicationJobs.length > 150) store.botPublicationJobs.length = 150;
-    return { ok: true, externalMessageId: externalId, destination, job };
+    return { ok: true, externalMessageId: externalId, destination, locationSent, locationWarning, job };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     const safeErr =
@@ -618,6 +725,8 @@ export async function executeChatbotAdToolCall(params: {
         is_active: t.isActive,
         is_default: t.isDefault,
         is_system_core: t.isSystemCore,
+        location_display_mode: t.locationDisplayMode,
+        include_map_link: t.includeMapLink,
         fields: t.fieldsConfig.filter((f) => f.enabled).map((f) => `${f.fieldKey}:${f.label}`),
       }));
     return { result: { ok: true, count: items.length, templates: items } };
@@ -678,6 +787,8 @@ export async function executeChatbotAdToolCall(params: {
           header_text: args.header_text || `${String(args.name || '')} | املاک کاشانه`,
           footer_text: args.footer_text || '',
           is_default: Boolean(args.is_default),
+          location_display_mode: args.location_display_mode,
+          include_map_link: args.include_map_link,
           fields_config: defaultFields,
         },
         false,
@@ -715,6 +826,8 @@ export async function executeChatbotAdToolCall(params: {
         maxImages: normalized.maxImages ?? 5,
         includeVideo: normalized.includeVideo ?? false,
         mediaOrder: normalized.mediaOrder ?? 'primary_first',
+        locationDisplayMode: normalized.locationDisplayMode ?? 'city_neighbourhood',
+        includeMapLink: normalized.includeMapLink ?? false,
         fieldsConfig: normalized.fieldsConfig ?? [],
         sortOrder: 150,
         createdByLabel: actor.actorLabel,
@@ -773,6 +886,17 @@ export async function executeChatbotAdToolCall(params: {
     if (typeof args.header_text === 'string') target.headerText = args.header_text.trim();
     if (typeof args.footer_text === 'string') target.footerText = args.footer_text.trim();
     if (typeof args.is_active === 'boolean') target.isActive = args.is_active;
+    if (
+      typeof args.location_display_mode === 'string' &&
+      ['none', 'city_neighbourhood', 'approximate', 'link_only', 'exact_internal'].includes(
+        args.location_display_mode.trim(),
+      )
+    ) {
+      target.locationDisplayMode = args.location_display_mode.trim() as AdTemplateLocationDisplayMode;
+    }
+    if (typeof args.include_map_link === 'boolean') {
+      target.includeMapLink = args.include_map_link;
+    }
     if (args.is_default === true) {
       for (const other of store.adTemplates) {
         if (other.id !== target.id && other.categorySlug === target.categorySlug && other.dealType === target.dealType) {
@@ -894,9 +1018,14 @@ export async function executeChatbotAdToolCall(params: {
       title: String(args.title || catalogItem?.title || ''),
       category_slug: categorySlug,
       deal_type: dealType,
+      province: catalogItem?.province || '',
       city: String(args.city || catalogItem?.city || 'تبریز'),
       district: String(args.district || catalogItem?.district || ''),
       public_location_label: catalogItem?.publicLocationLabel || '',
+      location_selected: Boolean(catalogItem?.locationSelected),
+      public_latitude: catalogItem?.publicLatitude ?? null,
+      public_longitude: catalogItem?.publicLongitude ?? null,
+      boundary_polygon: Array.isArray(catalogItem?.boundaryPolygon) ? catalogItem.boundaryPolygon : [],
       area: args.area ?? catalogItem?.area,
       bedrooms: args.bedrooms ?? catalogItem?.bedrooms,
       bathrooms: args.bathrooms ?? catalogItem?.bathrooms,
@@ -1068,6 +1197,10 @@ export async function executeChatbotAdToolCall(params: {
     }
 
     const caption = (draft.editedText || draft.renderedText).trim();
+    const matchedProp = draft.propertyId
+      ? store.catalogContext.find((c) => !c.isDeleted && (c.id === draft.propertyId || c.code === draft.propertyCode))
+      : undefined;
+    const matchedTmpl = store.adTemplates.find((t) => !t.isDeleted && t.id === draft.templateId);
     const dispatched = await dispatchExpressBotTextPost({
       store,
       platform: platform as BotPlatform,
@@ -1077,6 +1210,11 @@ export async function executeChatbotAdToolCall(params: {
       propertyTitle: draft.templateName,
       actorLabel: actor.actorLabel,
       proxyAccessor,
+      locationDisplayMode: matchedTmpl?.locationDisplayMode ?? 'city_neighbourhood',
+      sendTelegramLocationPin:
+        (matchedTmpl?.locationDisplayMode === 'approximate' || matchedTmpl?.locationDisplayMode === 'link_only'),
+      publicLatitude: matchedProp?.publicLatitude ?? null,
+      publicLongitude: matchedProp?.publicLongitude ?? null,
     });
     if (!dispatched.ok) {
       persist();

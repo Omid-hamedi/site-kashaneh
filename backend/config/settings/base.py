@@ -142,7 +142,7 @@ REST_FRAMEWORK = {
         "user": "240/minute",
         "otp_request": "5/15minute",
         "admin_login": "10/15minute",
-        "neshan_search": "30/minute",
+        "map_search": "30/minute",
     },
 }
 

@@ -22,6 +22,7 @@ export interface FilterPanelState {
   code: string;
   category: PropertyCategorySlug | 'all';
   dealType: DealType | 'all';
+  province?: string;
   city: string;
   district: string;
   minPrice: number;
@@ -67,6 +68,7 @@ export function createDefaultFilterState(): FilterPanelState {
     code: '',
     category: 'all',
     dealType: 'all',
+    province: 'آذربایجان شرقی',
     city: 'تبریز',
     district: '',
     minPrice: FILTER_BOUNDS.priceMin,
@@ -118,6 +120,7 @@ interface PropertyFilterSidebarProps {
   onChange: (patch: Partial<FilterPanelState>) => void;
   onApply: () => void;
   onReset: () => void;
+  availableProvinces?: string[];
   availableCities: string[];
   availableDistricts: string[];
   hideSpecialToggle?: boolean;
@@ -129,6 +132,7 @@ export function PropertyFilterSidebar({
   onChange,
   onApply,
   onReset,
+  availableProvinces = ['آذربایجان شرقی'],
   availableCities,
   availableDistricts,
   hideSpecialToggle = false,
@@ -254,17 +258,31 @@ export function PropertyFilterSidebar({
         ))}
       </Select>
 
-      {/* Location: East Azerbaijan, Tabriz default, only real data locations */}
+      {/* Location: OpenFreeMap / Iran Administrative Divisions Province -> City cascade */}
       <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
         <p className="text-xs font-bold text-[#0B1F3A] dark:text-[#D4AF37]">
-          موقعیت (استان آذربایجان شرقی)
+          موقعیت مکانی (استان و شهر)
         </p>
+        {availableProvinces.length > 0 && (
+          <Select
+            label="استان"
+            value={state.province || 'آذربایجان شرقی'}
+            onChange={(e) => onChange({ province: e.target.value, city: 'all', district: '' })}
+          >
+            <option value="all">همه استان ها</option>
+            {availableProvinces.map((provName) => (
+              <option key={provName} value={provName}>
+                {provName}
+              </option>
+            ))}
+          </Select>
+        )}
         <Select
           label="شهر"
           value={state.city}
           onChange={(e) => onChange({ city: e.target.value, district: '' })}
         >
-          <option value="all">همه شهرهای دارای فایل</option>
+          <option value="all">همه شهرها</option>
           {availableCities.map((cityName) => (
             <option key={cityName} value={cityName}>
               {cityName}

@@ -86,6 +86,7 @@ class Property(UUIDTimeStampedModel):
     public_longitude = models.DecimalField(max_digits=7, decimal_places=3, null=True, blank=True)
     approx_lat = models.DecimalField(max_digits=7, decimal_places=3, null=True, blank=True)
     approx_lng = models.DecimalField(max_digits=7, decimal_places=3, null=True, blank=True)
+    boundary_polygon = models.JSONField(default=list, blank=True)
 
     description = models.TextField(blank=True)
     seo_title = models.CharField(max_length=160, blank=True)
@@ -102,6 +103,7 @@ class Property(UUIDTimeStampedModel):
     video_url = models.CharField(max_length=500, blank=True, default="")
     video_title = models.CharField(max_length=220, blank=True, default="")
     expires_at = models.DateField(null=True, blank=True)
+    registration_date = models.DateField(null=True, blank=True)
     pending_deletion_at = models.DateTimeField(null=True, blank=True)
     scheduled_purge_at = models.DateTimeField(null=True, blank=True, db_index=True)
     is_deleted = models.BooleanField(default=False, db_index=True)
@@ -169,10 +171,18 @@ class PropertyConfidential(UUIDTimeStampedModel):
     owner_phone = models.CharField(max_length=32)
     exact_address = models.TextField()
     alley_plaque = models.CharField(max_length=160, blank=True)
+    registry_section = models.CharField(max_length=160, blank=True, default="")
+    postal_code = models.CharField(max_length=32, blank=True, default="")
+    map_address = models.CharField(max_length=500, blank=True, default="")
+    map_notes = models.TextField(blank=True, default="")
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     exact_lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     exact_lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    geo_metadata = models.JSONField(default=dict, blank=True)
+    parcel_polygon = models.JSONField(default=list, blank=True)
+    secondary_markers = models.JSONField(default=list, blank=True)
+    map_updated_at = models.DateTimeField(null=True, blank=True)
     internal_notes = models.TextField(blank=True)
 
     class Meta:
@@ -312,8 +322,11 @@ class SavedLocation(UUIDTimeStampedModel):
     """Independent administrative saved locations table (never coupled to Property rows)."""
 
     name = models.CharField(max_length=160, db_index=True)
+    category = models.CharField(max_length=80, blank=True, default="")
+    address = models.CharField(max_length=300, blank=True, default="")
     latitude = models.DecimalField(max_digits=9, decimal_places=6)
     longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    polygon = models.JSONField(default=list, blank=True)
     description = models.TextField(blank=True)
     created_by = models.ForeignKey(
         "accounts.AdminUser",
@@ -336,4 +349,95 @@ class SavedLocation(UUIDTimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.latitude}, {self.longitude})"
+
+
+class ConfidentialMapShareLink(UUIDTimeStampedModel):
+    """Access-controlled confidential map sharing links scoped strictly to one Property dossier."""
+
+    class AccessMode(models.TextChoices):
+        AUTHORIZED_ADMIN = "authorized_admin", "فقط مدیران مجاز"
+        PASSCODE_PROTECTED = "passcode_protected", "لینک رمزدار با کد دسترسی"
+
+    property = models.ForeignKey(
+        Property, on_delete=models.CASCADE, related_name="confidential_map_shares"
+    )
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    token_encrypted = models.TextField(blank=True, default="")
+    access_mode = models.CharField(
+        max_length=32, choices=AccessMode.choices, default=AccessMode.AUTHORIZED_ADMIN
+    )
+    passcode_hash = models.CharField(max_length=255, blank=True, default="")
+    label = models.CharField(max_length=140, blank=True, default="")
+    is_active = models.BooleanField(default=True, db_index=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    view_count = models.PositiveIntegerField(default=0)
+    last_accessed_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "accounts.AdminUser",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="confidential_map_shares",
+    )
+    created_by_name = models.CharField(max_length=120, blank=True, default="")
+
+    class Meta:
+        db_table = "kashaneh_confidential_map_shares"
+        ordering = ["-created_at"]
+        verbose_name = "لینک اشتراک نقشه محرمانه"
+        verbose_name_plural = "لینک های اشتراک نقشه محرمانه"
+
+    def __str__(self) -> str:
+        return f"MapShare({self.property.code}, {self.access_mode})"
+
+
+class MapSettingsConfig(UUIDTimeStampedModel):
+    """Singleton OpenFreeMap + MapLibre GL JS configuration managed from Admin Map Settings."""
+
+    singleton_key = models.CharField(max_length=32, unique=True, default="default")
+    active_style_id = models.CharField(max_length=80, default="liberty")
+    styles = models.JSONField(default=list, blank=True)
+    default_center_lat = models.FloatField(default=38.0792)
+    default_center_lng = models.FloatField(default=46.2887)
+    default_zoom = models.PositiveSmallIntegerField(default=12)
+    min_zoom = models.PositiveSmallIntegerField(default=3)
+    max_zoom = models.PositiveSmallIntegerField(default=19)
+    default_pitch = models.FloatField(default=0.0)
+    default_bearing = models.FloatField(default=0.0)
+    allow_rotation = models.BooleanField(default=True)
+    allow_pitch = models.BooleanField(default=True)
+    show_labels = models.BooleanField(default=True)
+    show_street_names = models.BooleanField(default=True)
+    show_place_names = models.BooleanField(default=True)
+    show_3d_buildings = models.BooleanField(default=True)
+    show_markers = models.BooleanField(default=True)
+    show_controls = models.BooleanField(default=True)
+    show_zoom_control = models.BooleanField(default=True)
+    show_compass_control = models.BooleanField(default=True)
+    show_fullscreen_control = models.BooleanField(default=True)
+    show_scale_control = models.BooleanField(default=True)
+    enable_geolocation = models.BooleanField(default=True)
+    enable_routing = models.BooleanField(default=True)
+    enable_measurement = models.BooleanField(default=True)
+    enable_polygon_draw = models.BooleanField(default=True)
+    enable_boundary_overlay = models.BooleanField(default=True)
+    mobile_default_zoom = models.PositiveSmallIntegerField(default=11)
+    mobile_compact_controls = models.BooleanField(default=True)
+    mobile_show_tools = models.BooleanField(default=True)
+    geocoding_provider = models.CharField(max_length=24, default="nominatim")
+    custom_geocoding_url = models.CharField(max_length=400, blank=True, default="")
+    routing_provider = models.CharField(max_length=24, default="osrm")
+    custom_routing_url = models.CharField(max_length=400, blank=True, default="")
+    updated_by_label = models.CharField(max_length=120, blank=True, default="")
+
+    class Meta:
+        db_table = "kashaneh_map_settings_config"
+        verbose_name = "تنظیمات نقشه OpenFreeMap"
+        verbose_name_plural = "تنظیمات نقشه OpenFreeMap"
+
+    def __str__(self) -> str:
+        return f"MapSettingsConfig({self.active_style_id})"
+
+
 

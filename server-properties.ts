@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
 import type { CatalogSummaryItem } from './server.ts';
+import {
+  type LatLngPoint,
+  haversineMeters,
+  isPointInBbox,
+  isPointInPolygon,
+  isValidLatLng,
+  sanitizePolygonPoints,
+} from './src/lib/geoMath.ts';
 
 export type ExpressDealType = 'sale' | 'presale' | 'mortgage' | 'rent' | 'partnership';
 export type ExpressPropertyStatus =
@@ -17,12 +25,52 @@ export interface StoredNegotiationEntry {
   by: string;
 }
 
+export interface StoredConfidentialMarker {
+  id: string;
+  label: string;
+  title?: string;
+  kind?: 'entrance' | 'parking' | 'meter' | 'warehouse' | 'custom';
+  note?: string;
+  lat: number;
+  lng: number;
+}
+
 export interface StoredPropertyConfidential {
   ownerName: string;
   ownerPhone: string;
   exactAddress: string;
+  plaqueNumber?: string;
+  registrySection?: string;
+  postalCode?: string;
+  mapAddress?: string;
+  mapNotes?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  geoMetadata?: Record<string, unknown>;
+  parcelPolygon?: LatLngPoint[];
+  secondaryMarkers?: StoredConfidentialMarker[];
+  mapUpdatedAt?: string | null;
   internalNotes: string;
   negotiationHistory: StoredNegotiationEntry[];
+}
+
+export interface StoredConfidentialMapShareLink {
+  id: string;
+  propertyId: string;
+  tokenHash: string;
+  tokenEncrypted: string;
+  accessMode: 'authorized_admin' | 'passcode_protected';
+  passcodeHash: string;
+  label: string;
+  isActive: boolean;
+  expiresAt: string | null;
+  viewCount: number;
+  lastAccessedAt: string | null;
+  revokedAt: string | null;
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StoredPropertyImage {
@@ -73,6 +121,7 @@ export interface StoredPropertyRecord {
   locationSelected: boolean;
   publicLatitude: number | null;
   publicLongitude: number | null;
+  boundaryPolygon?: LatLngPoint[];
   description: string;
   features: string[];
   images: StoredPropertyImage[];
@@ -89,6 +138,7 @@ export interface StoredPropertyRecord {
   isFeatured: boolean;
   viewsCount: number;
   expiresAt?: string;
+  registrationDate?: string;
   seoTitle?: string;
   seoDescription?: string;
   seoKeywords?: string[];
@@ -195,6 +245,7 @@ export interface StoredDataPurgeAuditLog {
 export interface PropertyStoreSlice {
   properties: StoredPropertyRecord[];
   propertyConfidentials: Record<string, StoredPropertyConfidential>;
+  confidentialMapShares?: StoredConfidentialMapShareLink[];
   confidentialAccessLogs: StoredConfidentialAccessLog[];
   customerRequests: StoredCustomerRequest[];
   idempotencyRecords: StoredIdempotencyRecord[];
@@ -222,6 +273,17 @@ export const EMPTY_EXPRESS_CONFIDENTIAL: StoredPropertyConfidential = {
   ownerName: '',
   ownerPhone: '',
   exactAddress: '',
+  plaqueNumber: '',
+  registrySection: '',
+  postalCode: '',
+  mapAddress: '',
+  mapNotes: '',
+  latitude: null,
+  longitude: null,
+  geoMetadata: {},
+  parcelPolygon: [],
+  secondaryMarkers: [],
+  mapUpdatedAt: null,
   internalNotes: '',
   negotiationHistory: [],
 };
@@ -1006,6 +1068,18 @@ export function ensureSeededPropertiesAndRequests(
 
   if (!store.propertyConfidentials || typeof store.propertyConfidentials !== 'object') {
     store.propertyConfidentials = {};
+  } else {
+    // Preserve all stored geo metadata when migrating legacy keys
+    for (const conf of Object.values(store.propertyConfidentials)) {
+      if (!conf || typeof conf !== 'object') continue;
+      const legacy = conf as unknown as Record<string, unknown>;
+      if (!conf.geoMetadata && legacy.neshanMetadata && typeof legacy.neshanMetadata === 'object') {
+        conf.geoMetadata = legacy.neshanMetadata as Record<string, unknown>;
+      }
+      if ('neshanMetadata' in legacy) {
+        delete legacy.neshanMetadata;
+      }
+    }
   }
   if (!Array.isArray(store.confidentialAccessLogs)) {
     store.confidentialAccessLogs = buildSeedPropertiesWithConfidential().logs;
@@ -1144,9 +1218,10 @@ export function serializePublicProperty(p: StoredPropertyRecord) {
     locationSelected: hasPubCoords,
     publicLatitude: pubLat,
     publicLongitude: pubLng,
+    boundaryPolygon: Array.isArray(p.boundaryPolygon) ? p.boundaryPolygon : [],
     coordinates:
       hasPubCoords && pubLat !== null && pubLng !== null
-        ? { lat: pubLat, lng: pubLng }
+        ? { lat: pubLat, lng: pubLng, isApproximate: true, locationSelected: true }
         : undefined,
     description: p.description,
     features: p.features,
@@ -1156,7 +1231,6 @@ export function serializePublicProperty(p: StoredPropertyRecord) {
     advisor: p.advisor,
     isFeatured: p.isFeatured,
     viewsCount: p.viewsCount,
-    expiresAt: p.expiresAt,
     seoTitle: p.seoTitle,
     seoDescription: p.seoDescription,
     seoKeywords: p.seoKeywords,
@@ -1177,8 +1251,14 @@ export function serializeAdminProperty(
   includeConfidential: boolean,
 ) {
   const base = serializePublicProperty(p);
+  const regDate =
+    p.registrationDate ||
+    p.expiresAt ||
+    (p.createdAt ? p.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10));
   return {
     ...base,
+    expiresAt: regDate,
+    registrationDate: regDate,
     assigneeName: p.assigneeName,
     confidential: includeConfidential
       ? confidentialMap[p.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL }
@@ -1320,6 +1400,57 @@ export function searchAndFilterExpressProperties(
       : [];
   if (facs.length > 0) {
     list = list.filter((p) => facs.every((fac) => p.features.some((f) => f.includes(fac))));
+  }
+
+  // Spatial filter 1: Bounding Box (?bbox=west,south,east,north)
+  const rawBbox = String(query.bbox ?? '').trim();
+  if (rawBbox) {
+    const parts = rawBbox.split(',').map((v) => Number(v.trim()));
+    if (parts.length === 4 && parts.every((n) => Number.isFinite(n))) {
+      const [west, south, east, north] = parts;
+      list = list.filter((p) => {
+        if (!p.locationSelected || typeof p.publicLatitude !== 'number' || typeof p.publicLongitude !== 'number') {
+          return false;
+        }
+        return isPointInBbox({ lat: p.publicLatitude, lng: p.publicLongitude }, { south, west, north, east });
+      });
+    }
+  }
+
+  // Spatial filter 2: Radius around coordinates (?nearLat=..&nearLng=..&radiusKm=..)
+  const nearLat = Number(query.nearLat ?? query.near_lat);
+  const nearLng = Number(query.nearLng ?? query.near_lng);
+  const radiusKm = Number(query.radiusKm ?? query.radius_km);
+  if (isValidLatLng(nearLat, nearLng) && Number.isFinite(radiusKm) && radiusKm > 0) {
+    const maxMeters = radiusKm * 1000;
+    list = list.filter((p) => {
+      if (!p.locationSelected || typeof p.publicLatitude !== 'number' || typeof p.publicLongitude !== 'number') {
+        return false;
+      }
+      return haversineMeters({ lat: nearLat, lng: nearLng }, { lat: p.publicLatitude, lng: p.publicLongitude }) <= maxMeters;
+    });
+  }
+
+  // Spatial filter 3: Drawn search polygon (?polygon=[[lat,lng],...])
+  const rawPoly = query.polygon;
+  if (rawPoly) {
+    let parsedPoly: unknown = rawPoly;
+    if (typeof rawPoly === 'string' && rawPoly.trim()) {
+      try {
+        parsedPoly = JSON.parse(rawPoly);
+      } catch {
+        parsedPoly = [];
+      }
+    }
+    const polyPoints = sanitizePolygonPoints(parsedPoly);
+    if (polyPoints.length >= 3) {
+      list = list.filter((p) => {
+        if (!p.locationSelected || typeof p.publicLatitude !== 'number' || typeof p.publicLongitude !== 'number') {
+          return false;
+        }
+        return isPointInPolygon({ lat: p.publicLatitude, lng: p.publicLongitude }, polyPoints);
+      });
+    }
   }
 
   const sort = String(query.sort ?? 'newest').trim();

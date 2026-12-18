@@ -1407,8 +1407,24 @@ export function AdminMediaPage() {
           if (!uploading) closeUploadModal();
         }}
         title="بارگذاری فایل تصویر یا ویدئو از سیستم"
+        maxWidthClass="max-w-xl"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={uploading} onClick={closeUploadModal}>
+              انصراف
+            </Button>
+            <Button
+              type="submit"
+              form="admin-media-upload-form"
+              isLoading={uploading}
+              disabled={queuedFiles.length === 0}
+            >
+              شروع بارگذاری ({formatNumberFa(queuedFiles.length)})
+            </Button>
+          </div>
+        }
       >
-        <form onSubmit={handleUploadSubmit} className="space-y-4">
+        <form id="admin-media-upload-form" onSubmit={handleUploadSubmit} className="space-y-4">
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#0B1F3A]/30 bg-slate-50 p-6 text-center transition hover:border-[#C59B27] dark:border-slate-700 dark:bg-[#060F1D]">
             <Upload className="h-8 w-8 text-[#C59B27]" />
             <p className="mt-2 text-sm font-bold text-[#0B1F3A] dark:text-white">
@@ -1430,7 +1446,7 @@ export function AdminMediaPage() {
           </label>
 
           {queuedFiles.length > 0 && (
-            <div className="grid max-h-44 grid-cols-3 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-2 dark:border-slate-800">
+            <div className="grid max-h-52 grid-cols-2 gap-2 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 p-2 sm:grid-cols-3 dark:border-slate-800">
               {queuedFiles.map((qItem) => (
                 <div
                   key={qItem.id}
@@ -1506,15 +1522,6 @@ export function AdminMediaPage() {
               value={newCode}
               onChange={(e) => setNewCode(e.target.value)}
             />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" disabled={uploading} onClick={closeUploadModal}>
-              انصراف
-            </Button>
-            <Button type="submit" isLoading={uploading} disabled={queuedFiles.length === 0}>
-              شروع بارگذاری ({formatNumberFa(queuedFiles.length)})
-            </Button>
           </div>
         </form>
       </Dialog>

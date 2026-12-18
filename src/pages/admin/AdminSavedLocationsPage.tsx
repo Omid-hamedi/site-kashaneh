@@ -27,7 +27,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatDateFa, toPersianDigits } from '../../lib/formatters';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
-import type { SavedLocationItem } from '../../types/kashaneh';
+import type { LatLngPoint, SavedLocationItem } from '../../types/kashaneh';
 
 export function AdminSavedLocationsPage() {
   const { showToast } = useToast();
@@ -42,9 +42,12 @@ export function AdminSavedLocationsPage() {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [focusLabel, setFocusLabel] = useState<string | undefined>(undefined);
   const [name, setName] = useState('');
+  const [category, setCategory] = useState('مرجع');
+  const [address, setAddress] = useState('');
   const [description, setDescription] = useState('');
   const [latInput, setLatInput] = useState('');
   const [lngInput, setLngInput] = useState('');
+  const [polygon, setPolygon] = useState<LatLngPoint[]>([]);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -91,9 +94,12 @@ export function AdminSavedLocationsPage() {
     setFocusedId(null);
     setFocusLabel(undefined);
     setName('');
+    setCategory('مرجع');
+    setAddress('');
     setDescription('');
     setLatInput('');
     setLngInput('');
+    setPolygon([]);
     setFormErrors({});
   };
 
@@ -102,6 +108,7 @@ export function AdminSavedLocationsPage() {
     setFocusLabel(`نمایش روی نقشه: ${item.name}`);
     setLatInput(item.latitude.toFixed(6));
     setLngInput(item.longitude.toFixed(6));
+    setPolygon(Array.isArray(item.polygon) ? item.polygon : []);
     setFormErrors({});
     if (editingId && editingId !== item.id) {
       setEditingId(null);
@@ -113,9 +120,12 @@ export function AdminSavedLocationsPage() {
     setFocusedId(item.id);
     setFocusLabel(`در حال ویرایش: ${item.name}`);
     setName(item.name);
+    setCategory(item.category || 'مرجع');
+    setAddress(item.address || '');
     setDescription(item.description || '');
     setLatInput(item.latitude.toFixed(6));
     setLngInput(item.longitude.toFixed(6));
+    setPolygon(Array.isArray(item.polygon) ? item.polygon : []);
     setFormErrors({});
   };
 
@@ -130,7 +140,7 @@ export function AdminSavedLocationsPage() {
     }
 
     if (!latInput.trim() || !lngInput.trim()) {
-      errs.coords = 'لطفا نقطه مورد نظر را روی نقشه نشان انتخاب کنید یا مختصات معتبر وارد نمایید.';
+      errs.coords = 'لطفا نقطه مورد نظر را روی نقشه انتخاب کنید یا مختصات معتبر وارد نمایید.';
     } else if (!hasValidCoords) {
       errs.coords = 'عرض جغرافیایی باید بین ۹۰- تا ۹۰ و طول جغرافیایی بین ۱۸۰- تا ۱۸۰ باشد.';
     }
@@ -143,8 +153,11 @@ export function AdminSavedLocationsPage() {
       if (editingId) {
         const updated = await kashanehApi.updateAdminSavedLocation(editingId, {
           name: cleanName,
+          category: category.trim(),
+          address: address.trim(),
           latitude: parsedLat,
           longitude: parsedLng,
+          polygon,
           description: description.trim(),
         });
         setLocations((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
@@ -154,8 +167,11 @@ export function AdminSavedLocationsPage() {
       } else {
         const created = await kashanehApi.createAdminSavedLocation({
           name: cleanName,
+          category: category.trim(),
+          address: address.trim(),
           latitude: parsedLat,
           longitude: parsedLng,
+          polygon,
           description: description.trim(),
         });
         setLocations((prev) => [created, ...prev]);
@@ -163,7 +179,9 @@ export function AdminSavedLocationsPage() {
         setFocusLabel(`ثبت شد: ${created.name}`);
         showToast('مکان جدید ذخیره شد', created.name, 'success');
         setName('');
+        setAddress('');
         setDescription('');
+        setPolygon([]);
       }
       setEditingId(null);
     } catch (err) {
@@ -223,7 +241,7 @@ export function AdminSavedLocationsPage() {
     >
       <SeoHead
         title="مدیریت مکان های ذخیره شده | پنل مدیریت کاشانه"
-        description="جستجو روی نقشه نشان و مدیریت مکان های منتخب و پرکاربرد مدیران به صورت مستقل از موقعیت آگهی های املاک."
+        description="جستجو روی نقشه OpenFreeMap و مدیریت مکان های منتخب و محدوده های پرکاربرد مدیران به صورت مستقل از موقعیت آگهی های املاک."
       />
 
       <div className="mx-auto max-w-7xl space-y-6">
@@ -243,7 +261,7 @@ export function AdminSavedLocationsPage() {
           {/* Map & Create/Edit Form */}
           <div className="space-y-5 lg:col-span-7">
             <AdminSection
-              title="نقشه نشان و انتخاب مختصات"
+              title="نقشه تعاملی OpenFreeMap و انتخاب مختصات"
               icon={<MapPin className="h-4 w-4" />}
               variant="sky"
               persistKey="saved_loc_map"
@@ -252,9 +270,32 @@ export function AdminSavedLocationsPage() {
                 city="تبریز"
                 district={editingId ? 'ویرایش مکان ذخیره شده' : 'ثبت مکان جدید'}
                 focusLabel={focusLabel}
+                resolvedAddressLabel={address || description}
                 approximateMode={false}
                 pickerMode={true}
                 searchable={true}
+                autoReverseOnPick={true}
+                enableShareAndGeocode={true}
+                enableBoundaryOverlay={true}
+                allowPolygonDraw={true}
+                allowMeasurement={true}
+                boundaryPolygon={polygon}
+                onBoundaryPolygonChange={setPolygon}
+                polygonLabel={name || 'محدوده مکان ذخیره شده'}
+                multiMarkers={locations.map((loc) => ({
+                  id: loc.id,
+                  title: loc.name,
+                  subtitle: loc.address || loc.description || '',
+                  badge: loc.category || undefined,
+                  lat: loc.latitude,
+                  lng: loc.longitude,
+                  polygon: loc.polygon,
+                  isSelected: focusedId === loc.id,
+                }))}
+                onMarkerClick={(markerId) => {
+                  const found = locations.find((item) => item.id === markerId);
+                  if (found) handleFocusOnMap(found);
+                }}
                 mapHeightClass="h-72 sm:h-80 md:h-96"
                 coordinates={hasValidCoords ? { lat: parsedLat, lng: parsedLng } : null}
                 locationSelected={hasValidCoords}
@@ -276,8 +317,8 @@ export function AdminSavedLocationsPage() {
                   if (!name.trim()) {
                     setName(item.title);
                   }
-                  if (!description.trim() && item.address) {
-                    setDescription(item.address);
+                  if (!address.trim() && item.address) {
+                    setAddress(item.address);
                   }
                   setFocusLabel(`نقطه جستجو: ${item.title}`);
                 }}
@@ -285,12 +326,12 @@ export function AdminSavedLocationsPage() {
                   if (!name.trim()) {
                     setName(res.neighbourhood || res.routeName || res.city || 'مکان منتخب');
                   }
-                  if (res.formattedAddress) {
-                    setDescription(res.formattedAddress);
+                  if (res.formattedAddress && !address.trim()) {
+                    setAddress(res.formattedAddress);
                   }
                   showToast(
-                    'نشانی از نقشه نشان دریافت شد',
-                    res.formattedAddress || 'نشانی متنی در توضیحات درج شد.',
+                    'نشانی از سرویس نقشه دریافت شد',
+                    res.formattedAddress || 'نشانی متنی در فیلد آدرس درج شد.',
                     'success'
                   );
                 }}
@@ -317,19 +358,34 @@ export function AdminSavedLocationsPage() {
             >
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
 
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="نام مکان *"
+                  placeholder="مثال: دفتر مرکزی کاشانه یا پروژه برج سهند"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setFormErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.name;
+                      return next;
+                    });
+                  }}
+                  error={formErrors.name}
+                />
+                <Input
+                  label="دسته بندی مکان"
+                  placeholder="مثال: دفتر، پروژه، مرجع، محدوده"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                />
+              </div>
+
               <Input
-                label="نام مکان *"
-                placeholder="مثال: دفتر مرکزی کاشانه، تقاطع فلکه همافر یا پروژه برج سهند"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setFormErrors((prev) => {
-                    const next = { ...prev };
-                    delete next.name;
-                    return next;
-                  });
-                }}
-                error={formErrors.name}
+                label="نشانی یا آدرس مکان (اختیاری)"
+                placeholder="آدرس دقیق یا شناسایی شده از نقشه..."
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
               />
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -432,7 +488,7 @@ export function AdminSavedLocationsPage() {
                     description={
                       searchTerm.trim()
                         ? 'عبارت جستجو را تغییر دهید یا پاک کنید.'
-                        : 'با جستجو روی نقشه نشان یا کلیک روی نقشه سمت راست، اولین مکان مرجع خود را ذخیره کنید.'
+                        : 'با جستجو روی نقشه یا کلیک روی نقشه سمت راست، اولین مکان مرجع خود را ذخیره کنید.'
                     }
                   />
                 )}
@@ -475,8 +531,27 @@ export function AdminSavedLocationsPage() {
                           )}
                         </div>
 
+                        {(item.category || item.address || (item.polygon && item.polygon.length >= 3)) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {item.category && (
+                              <span className="rounded-md bg-[#0B1F3A]/10 px-2 py-0.5 font-semibold text-[#0B1F3A] dark:bg-[#C59B27]/15 dark:text-[#E2C265]">
+                                {item.category}
+                              </span>
+                            )}
+                            {item.polygon && item.polygon.length >= 3 && (
+                              <span className="rounded-md bg-sky-100 px-2 py-0.5 font-semibold text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                                محدوده {toPersianDigits(item.polygon.length)} نقطه ای
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {item.address && (
+                          <p className="mt-1.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+                            {item.address}
+                          </p>
+                        )}
                         {item.description && (
-                          <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">
+                          <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">
                             {item.description}
                           </p>
                         )}

@@ -7,6 +7,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { CompareProvider } from './contexts/CompareContext';
+import { MapConfigProvider } from './contexts/MapConfigContext';
 import { SiteExperienceProvider } from './contexts/SiteExperienceContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
@@ -102,6 +103,11 @@ const AdminPropertyFormPage = lazy(() =>
 const AdminConfidentialPage = lazy(() =>
   import('./pages/admin/AdminConfidentialPage').then((m) => ({ default: m.AdminConfidentialPage }))
 );
+const SharedConfidentialMapPage = lazy(() =>
+  import('./pages/shared/SharedConfidentialMapPage').then((m) => ({
+    default: m.SharedConfidentialMapPage,
+  }))
+);
 const AdminCodingPage = lazy(() =>
   import('./pages/admin/AdminCodingPage').then((m) => ({ default: m.AdminCodingPage }))
 );
@@ -158,6 +164,11 @@ const AdminChatbotSettingsPage = lazy(() =>
 const AdminSavedLocationsPage = lazy(() =>
   import('./pages/admin/AdminSavedLocationsPage').then((m) => ({
     default: m.AdminSavedLocationsPage,
+  }))
+);
+const AdminMapSettingsPage = lazy(() =>
+  import('./pages/admin/AdminMapSettingsPage').then((m) => ({
+    default: m.AdminMapSettingsPage,
   }))
 );
 const AdminUserLoginsPage = lazy(() =>
@@ -224,9 +235,10 @@ export default function App() {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <SiteExperienceProvider>
-            <CompareProvider>
-              <BrowserRouter>
+          <MapConfigProvider>
+            <SiteExperienceProvider>
+              <CompareProvider>
+                <BrowserRouter>
                 <ScrollToTop />
                 <Suspense fallback={<RouteLoadingFallback />}>
                 <Routes>
@@ -279,6 +291,7 @@ export default function App() {
                   <Route path="/admin/properties/:id/edit" element={<AdminPropertyFormPage />} />
                   <Route path="/admin/private-information" element={<AdminConfidentialPage />} />
                   <Route path="/admin/confidential" element={<AdminConfidentialPage />} />
+                  <Route path="/shared/confidential-map/:token" element={<SharedConfidentialMapPage />} />
                   <Route path="/admin/categories" element={<AdminCodingPage />} />
                   <Route path="/admin/coding" element={<AdminCodingPage />} />
                   <Route path="/admin/reports" element={<AdminReportsPage />} />
@@ -305,6 +318,7 @@ export default function App() {
 
                   {/* Supporting Admin Utility Routes */}
                   <Route path="/admin/chatbot" element={<AdminChatbotSettingsPage />} />
+                  <Route path="/admin/map-settings" element={<AdminMapSettingsPage />} />
                   <Route path="/admin/saved-locations" element={<AdminSavedLocationsPage />} />
                   <Route path="/admin/user-logins" element={<AdminUserLoginsPage />} />
                   <Route
@@ -330,6 +344,7 @@ export default function App() {
             </BrowserRouter>
           </CompareProvider>
           </SiteExperienceProvider>
+          </MapConfigProvider>
         </AuthProvider>
       </ToastProvider>
     </ThemeProvider>

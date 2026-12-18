@@ -49,6 +49,31 @@ export interface StoredBotCommand {
   enabled: boolean;
 }
 
+export interface StoredBotConnectedChannel {
+  chat_id: string;
+  title: string;
+  username: string;
+  status: 'connected' | 'missing_permissions' | 'removed' | 'error';
+  permissions: {
+    canPostMessages?: boolean;
+    canEditMessages?: boolean;
+    canDeleteMessages?: boolean;
+    canManageChat?: boolean;
+  };
+  last_verified_at: string;
+  added_via: 'bot_invite' | 'bot_command' | 'manual';
+  error?: string;
+}
+
+export interface BotAddToChannelGuide {
+  enabled: boolean;
+  supports_direct_deep_link: boolean;
+  deep_link_url: string;
+  bot_username: string;
+  required_permissions: string[];
+  instructions: string[];
+}
+
 export interface StoredBotRuntimeConfig {
   id: string;
   platform: BotPlatform;
@@ -61,6 +86,8 @@ export interface StoredBotRuntimeConfig {
   autoShareFeatured: boolean;
   notifyOnPriceChange: boolean;
   includePriceInCaption: boolean;
+  addToChannelEnabled?: boolean;
+  connectedChannels?: StoredBotConnectedChannel[];
   allowedAdminIds: string[];
   commands: StoredBotCommand[];
   lastPublishedAt: string;
@@ -123,6 +150,11 @@ export interface BotCatalogEntry {
   features?: string[];
   description?: string;
   publicLocationLabel?: string;
+  province?: string;
+  locationSelected?: boolean;
+  publicLatitude?: number | null;
+  publicLongitude?: number | null;
+  boundaryPolygon?: Array<{ lat: number; lng: number }>;
   hasElevator?: boolean;
   hasParking?: boolean;
   parkingCount?: number;
@@ -158,7 +190,7 @@ export interface BotEvaluationResult {
 
 export interface StoredExternalServiceProfile {
   id: string;
-  serviceKey: 'telegram' | 'ai_providers' | 'neshan' | 'other_messengers' | 'external_apis';
+  serviceKey: 'telegram' | 'ai_providers' | 'maps' | 'other_messengers' | 'external_apis';
   displayName: string;
   category: string;
   isManaged: boolean;
@@ -227,7 +259,8 @@ const DEFAULT_BOT_COMMANDS: StoredBotCommand[] = [
   { id: 'cmd-about', command: '/about', description: 'معرفی املاک کاشانه', enabled: true },
 ];
 
-export type BotMenuButtonRow = Array<{ text: string; callback_data: string; id?: string }>;
+export type BotInlineButton = { text: string; callback_data?: string; url?: string; id?: string };
+export type BotMenuButtonRow = Array<BotInlineButton>;
 
 export const BOT_INLINE_MENU_BUTTONS: Array<Array<{ text: string; callback_data: string }>> = [
   [
@@ -246,6 +279,10 @@ export const BOT_INLINE_MENU_BUTTONS: Array<Array<{ text: string; callback_data:
     { text: 'تماس با دفتر', callback_data: 'menu:/contact' },
     { text: 'درباره کاشانه', callback_data: 'menu:/about' },
   ],
+];
+
+export const BOT_ADD_CHANNEL_ROW: Array<{ text: string; callback_data: string }> = [
+  { text: 'افزودن به کانال', callback_data: 'menu:/add_channel' },
 ];
 
 export const BOT_ADMIN_ROW_BUTTONS: Array<{ text: string; callback_data: string }> = [
@@ -325,13 +362,15 @@ export const BOT_RESULT_ACTION_BUTTONS: Array<Array<{ text: string; callback_dat
 export function getBotMenuButtons(
   menuKey: 'main' | 'sale_menu' | 'rent_menu' | 'categories' | 'search_prompt' | 'results' = 'main',
   isAdmin = false,
-): Array<Array<{ text: string; callback_data: string }>> {
+  addToChannelEnabled = true,
+): Array<Array<BotInlineButton>> {
   if (menuKey === 'sale_menu') return BOT_SALE_SUBMENU_BUTTONS.map((r) => [...r]);
   if (menuKey === 'rent_menu') return BOT_RENT_SUBMENU_BUTTONS.map((r) => [...r]);
   if (menuKey === 'categories') return BOT_CATEGORIES_SUBMENU_BUTTONS.map((r) => [...r]);
   if (menuKey === 'search_prompt') return BOT_SEARCH_PROMPT_BUTTONS.map((r) => [...r]);
   if (menuKey === 'results') return BOT_RESULT_ACTION_BUTTONS.map((r) => [...r]);
-  const rows = BOT_INLINE_MENU_BUTTONS.map((r) => [...r]);
+  const rows: Array<Array<BotInlineButton>> = BOT_INLINE_MENU_BUTTONS.map((r) => [...r]);
+  if (addToChannelEnabled) rows.push([...BOT_ADD_CHANNEL_ROW]);
   if (isAdmin) rows.push([...BOT_ADMIN_ROW_BUTTONS]);
   return rows;
 }
@@ -407,6 +446,8 @@ export function createInitialBotRuntimeConfigs(created: string): Record<BotPlatf
       autoShareFeatured: false,
       notifyOnPriceChange: false,
       includePriceInCaption: true,
+      addToChannelEnabled: true,
+      connectedChannels: [],
       allowedAdminIds: [],
       commands: DEFAULT_BOT_COMMANDS.map((c) => ({ ...c, id: `tg-${c.id}` })),
       lastPublishedAt: created,
@@ -433,6 +474,8 @@ export function createInitialBotRuntimeConfigs(created: string): Record<BotPlatf
       autoShareFeatured: false,
       notifyOnPriceChange: false,
       includePriceInCaption: true,
+      addToChannelEnabled: true,
+      connectedChannels: [],
       allowedAdminIds: [],
       commands: DEFAULT_BOT_COMMANDS.map((c) => ({ ...c, id: `tgs-${c.id}` })),
       lastPublishedAt: created,
@@ -460,6 +503,8 @@ export function createInitialBotRuntimeConfigs(created: string): Record<BotPlatf
       autoShareFeatured: false,
       notifyOnPriceChange: false,
       includePriceInCaption: true,
+      addToChannelEnabled: true,
+      connectedChannels: [],
       allowedAdminIds: [],
       commands: DEFAULT_BOT_COMMANDS.map((c) => ({ ...c, id: `rbk-${c.id}` })),
       lastPublishedAt: created,
@@ -587,9 +632,9 @@ export function createInitialExternalConnectionsState(created: string): StoredEx
         updatedAt: created,
       },
       {
-        id: 'svc-neshan',
-        serviceKey: 'neshan',
-        displayName: 'سرویس نقشه و مسیریابی نشان',
+        id: 'svc-maps',
+        serviceKey: 'maps',
+        displayName: 'سرویس نقشه OpenFreeMap و ابزارهای مکانی',
         category: 'maps',
         isManaged: false,
         proxyEnabled: false,
@@ -602,7 +647,8 @@ export function createInitialExternalConnectionsState(created: string): StoredEx
         lastHealthCheckAt: null,
         lastErrorMessage: '',
         extraConfig: {
-          status_note: 'مسیر مستقیم فعلی حفظ شده است و آماده مدیریت وضعیت و سیاست اتصال در فازهای بعدی است.',
+          engine: 'openfreemap-maplibre',
+          status_note: 'موتور نقشه با OpenFreeMap و MapLibre GL JS بدون وابستگی به کلید اختصاصی فعال است.',
         },
         updatedAt: created,
       },
@@ -661,7 +707,24 @@ export function ensureExternalConnectionsState(
   const existingByKey = new Map<string, StoredExternalServiceProfile>();
   if (Array.isArray(raw.services)) {
     for (const s of raw.services) {
-      if (s && s.serviceKey) existingByKey.set(s.serviceKey, s);
+      if (!s) continue;
+      const rawKey = String((s as { serviceKey?: unknown }).serviceKey || '').trim();
+      const rawId = String((s as { id?: unknown }).id || '').trim();
+      if (rawKey === 'neshan' || rawId === 'svc-neshan') {
+        existingByKey.set('maps', {
+          ...s,
+          id: 'svc-maps',
+          serviceKey: 'maps',
+          displayName: 'سرویس نقشه OpenFreeMap و ابزارهای مکانی',
+          extraConfig: {
+            ...(s.extraConfig && typeof s.extraConfig === 'object' ? s.extraConfig : {}),
+            engine: 'openfreemap-maplibre',
+            status_note: 'موتور نقشه با OpenFreeMap و MapLibre GL JS منتقل و فعال شده است.',
+          },
+        });
+      } else if (rawKey) {
+        existingByKey.set(rawKey, s);
+      }
     }
   }
   const services = defaults.services.map((defSvc) => {
@@ -2220,6 +2283,107 @@ export function evaluateExpressBotState(
   };
 }
 
+export function buildExpressAddToChannelGuide(
+  cfg: StoredBotRuntimeConfig,
+): BotAddToChannelGuide {
+  const cleanUsername = String(cfg.botUsername || '').trim().replace(/^@+/, '');
+  const enabled = cfg.addToChannelEnabled !== false;
+  const isUserSession =
+    cfg.platform === 'telegram_supplemental' &&
+    normalizeTelethonAuthMode(cfg.telethon?.authMode || process.env.TELEGRAM_SUPPLEMENTAL_AUTH_MODE) ===
+      'user_session';
+
+  if (cfg.platform === 'rubika') {
+    return {
+      enabled,
+      supports_direct_deep_link: false,
+      deep_link_url: '',
+      bot_username: cleanUsername ? `@${cleanUsername}` : '',
+      required_permissions: [
+        'ارسال پیام در کانال (Send Message)',
+        'دسترسی مدیریت پست ها در کانال روبیکا',
+      ],
+      instructions: [
+        'در کانال روبیکا وارد تنظیمات کانال > مدیران (Admins) شوید.',
+        'ربات را با شناسه کاربری بالا به عنوان مدیر کانال اضافه و دسترسی ارسال پیام را فعال کنید.',
+        'سپس شناسه کانال یا آدرس @username را در ربات (/add_channel) یا فرم زیر تایید کنید.',
+      ],
+    };
+  }
+
+  const supportsDirectDeepLink = Boolean(!isUserSession && cleanUsername);
+  const adminRights = 'post_messages+edit_messages+delete_messages';
+  const deepLinkUrl = supportsDirectDeepLink
+    ? `https://t.me/${cleanUsername}?startchannel=true&admin=${adminRights}`
+    : '';
+  const instructions = isUserSession
+    ? [
+        'حساب تلگرام مکمل (حالت نشست کاربری) را در کانال هدف عضو و به عنوان مدیر با دسترسی ارسال پیام تنظیم کنید.',
+        'شناسه کانال (مثل @mychannel یا -100...) را در بخش بررسی و اتصال کانال ثبت نمایید.',
+      ]
+    : [
+        'روی دکمه «افزودن ربات به کانال تلگرام» کلیک کنید یا در تنظیمات کانال ربات را به عنوان Admin اضافه نمایید.',
+        'دسترسی های ارسال پیام (Post)، ویرایش (Edit) و حذف (Delete) را برای ربات فعال کنید.',
+        'پس از تایید تلگرام، کانال به صورت خودکار در فهرست کانال های متصل ثبت می شود (یا از طریق شناسه @username بررسی کنید).',
+      ];
+  return {
+    enabled,
+    supports_direct_deep_link: supportsDirectDeepLink,
+    deep_link_url: deepLinkUrl,
+    bot_username: cleanUsername ? `@${cleanUsername}` : '',
+    required_permissions: [
+      'ارسال پیام در کانال (Post Messages)',
+      'ویرایش پیام ها (Edit Messages)',
+      'حذف پیام ها (Delete Messages)',
+    ],
+    instructions,
+  };
+}
+
+export function upsertExpressConnectedChannel(
+  cfg: StoredBotRuntimeConfig,
+  record: Partial<StoredBotConnectedChannel> & { chat_id: string },
+): StoredBotConnectedChannel {
+  const rawUname = String(record.username || '').trim();
+  const normalizedUsername = rawUname ? `@${rawUname.replace(/^@+/, '')}` : '';
+  const normalized: StoredBotConnectedChannel = {
+    chat_id: String(record.chat_id || normalizedUsername).trim(),
+    title: String(record.title || record.chat_id || normalizedUsername || 'کانال متصل').trim().slice(0, 160),
+    username: normalizedUsername.slice(0, 120),
+    status: record.status || 'connected',
+    permissions: { ...(record.permissions || {}) },
+    last_verified_at: record.last_verified_at || new Date().toISOString(),
+    added_via: record.added_via || 'manual',
+    error: String(record.error || '').slice(0, 300),
+  };
+  const existing = Array.isArray(cfg.connectedChannels) ? cfg.connectedChannels : [];
+  const key = normalized.chat_id.toLowerCase();
+  const unameKey = normalized.username.toLowerCase();
+  const filtered = existing.filter((item) => {
+    if (!item) return false;
+    const idMatch = String(item.chat_id || '').trim().toLowerCase() === key;
+    const uMatch = unameKey && String(item.username || '').trim().toLowerCase() === unameKey;
+    return !idMatch && !uMatch;
+  });
+  cfg.connectedChannels = [normalized, ...filtered].slice(0, 50);
+  cfg.updatedAt = new Date().toISOString();
+  return normalized;
+}
+
+export function removeExpressConnectedChannel(cfg: StoredBotRuntimeConfig, channelId: string): boolean {
+  const target = String(channelId || '').trim().toLowerCase();
+  if (!target || !Array.isArray(cfg.connectedChannels)) return false;
+  const kept = cfg.connectedChannels.filter(
+    (item) =>
+      String(item.chat_id || '').trim().toLowerCase() !== target &&
+      String(item.username || '').trim().toLowerCase() !== target,
+  );
+  if (kept.length === cfg.connectedChannels.length) return false;
+  cfg.connectedChannels = kept;
+  cfg.updatedAt = new Date().toISOString();
+  return true;
+}
+
 export function serializeBotConfigForAdmin(
   cfg: StoredBotRuntimeConfig,
   encryptionSecret = '',
@@ -2238,6 +2402,9 @@ export function serializeBotConfigForAdmin(
     auto_share_featured: cfg.autoShareFeatured,
     notify_on_price_change: cfg.notifyOnPriceChange,
     include_price_in_caption: cfg.includePriceInCaption,
+    add_to_channel_enabled: cfg.addToChannelEnabled !== false,
+    connected_channels: Array.isArray(cfg.connectedChannels) ? cfg.connectedChannels : [],
+    add_to_channel_guide: buildExpressAddToChannelGuide(cfg),
     allowed_admin_ids: cfg.allowedAdminIds,
     commands_config: cfg.commands,
     last_published_at: cfg.lastPublishedAt,
@@ -2346,6 +2513,358 @@ export async function verifyRubikaBotApi(token: string): Promise<{
   };
 }
 
+export async function verifyExpressTelegramChannel(
+  token: string,
+  channelRef: string,
+  accessor?: TelegramProxyContextAccessor,
+): Promise<Omit<StoredBotConnectedChannel, 'last_verified_at' | 'added_via'>> {
+  let clean = String(channelRef || '').trim();
+  if (clean.includes('t.me/')) {
+    const slug = clean.split('t.me/', 2)[1].replace(/^\/+/, '').split('/')[0];
+    if (slug && !slug.startsWith('+')) {
+      clean = `@${slug.replace(/^@+/, '')}`;
+    }
+  }
+  if (!clean) {
+    throw new Error('شناسه یا نام کاربری کانال تلگرام را وارد کنید.');
+  }
+
+  return executeExpressTelegramCall({
+    operationName: 'verify_channel_access',
+    idempotent: true,
+    accessor,
+    fn: async (proxyUrl) => {
+      const meResp = await telegramHttpJsonRequest<{
+        ok?: boolean;
+        description?: string;
+        result?: { id?: number | string };
+      }>({
+        path: `/bot${token}/getMe`,
+        method: 'GET',
+        proxyUrl,
+        timeoutMs: 10000,
+      });
+      if (meResp.status < 200 || meResp.status >= 300 || !meResp.data?.ok || !meResp.data.result?.id) {
+        throw new Error(sanitizeBotTokenError(meResp.data?.description || `Telegram HTTP ${meResp.status}`, token));
+      }
+
+      const chatResp = await telegramHttpJsonRequest<{
+        ok?: boolean;
+        description?: string;
+        result?: { id?: number | string; title?: string; username?: string; type?: string };
+      }>({
+        path: `/bot${token}/getChat`,
+        method: 'POST',
+        body: { chat_id: clean },
+        proxyUrl,
+        timeoutMs: 10000,
+      });
+      if (chatResp.status < 200 || chatResp.status >= 300 || !chatResp.data?.ok || !chatResp.data.result) {
+        throw new Error(sanitizeBotTokenError(chatResp.data?.description || `Telegram HTTP ${chatResp.status}`, token));
+      }
+      const chat = chatResp.data.result;
+      const chatId = String(chat.id ?? clean);
+      const title = String(chat.title || clean);
+      const uname = String(chat.username || '').trim();
+      const username = uname ? `@${uname.replace(/^@+/, '')}` : '';
+      const chatType = String(chat.type || '').toLowerCase();
+      if (chatType && !['channel', 'supergroup', 'group'].includes(chatType)) {
+        return {
+          chat_id: chatId,
+          title,
+          username,
+          status: 'error',
+          permissions: {},
+          error: 'شناسه وارد شده متعلق به کانال یا گروه تلگرامی نیست.',
+        };
+      }
+
+      const memberResp = await telegramHttpJsonRequest<{
+        ok?: boolean;
+        description?: string;
+        result?: {
+          status?: string;
+          can_post_messages?: boolean;
+          can_edit_messages?: boolean;
+          can_delete_messages?: boolean;
+          can_manage_chat?: boolean;
+        };
+      }>({
+        path: `/bot${token}/getChatMember`,
+        method: 'POST',
+        body: { chat_id: chatId, user_id: meResp.data.result.id },
+        proxyUrl,
+        timeoutMs: 10000,
+      });
+      if (memberResp.status < 200 || memberResp.status >= 300 || !memberResp.data?.ok || !memberResp.data.result) {
+        return {
+          chat_id: chatId,
+          title,
+          username,
+          status: 'missing_permissions',
+          permissions: {},
+          error: sanitizeBotTokenError(memberResp.data?.description || 'ربات هنوز عضو یا مدیر این کانال نیست.', token),
+        };
+      }
+
+      const m = memberResp.data.result;
+      const mStatus = String(m.status || '').toLowerCase();
+      const isAdmin = mStatus === 'administrator' || mStatus === 'creator';
+      const canPost = mStatus === 'creator' || (isAdmin && m.can_post_messages !== false);
+      const permissions = {
+        canPostMessages: canPost,
+        canEditMessages: Boolean(mStatus === 'creator' || m.can_edit_messages),
+        canDeleteMessages: Boolean(mStatus === 'creator' || m.can_delete_messages),
+        canManageChat: Boolean(mStatus === 'creator' || m.can_manage_chat),
+      };
+      if (!isAdmin) {
+        return {
+          chat_id: chatId,
+          title,
+          username,
+          status: 'missing_permissions',
+          permissions,
+          error: 'ربات هنوز به عنوان مدیر (Admin) به این کانال اضافه نشده است.',
+        };
+      }
+      if (chatType === 'channel' && !canPost) {
+        return {
+          chat_id: chatId,
+          title,
+          username,
+          status: 'missing_permissions',
+          permissions,
+          error: 'ربات مدیر کانال است اما دسترسی ارسال پیام (Post Messages) برای آن فعال نیست.',
+        };
+      }
+      return {
+        chat_id: chatId,
+        title,
+        username,
+        status: 'connected',
+        permissions,
+        error: '',
+      };
+    },
+  });
+}
+
+export async function verifyExpressRubikaChannel(
+  token: string,
+  channelRef: string,
+): Promise<Omit<StoredBotConnectedChannel, 'last_verified_at' | 'added_via'>> {
+  let clean = String(channelRef || '').trim();
+  if (clean.includes('rubika.ir/')) {
+    clean = `@${clean.split('rubika.ir/', 2)[1].replace(/^\/+/, '').split('/')[0].replace(/^@+/, '')}`;
+  }
+  if (!clean) {
+    throw new Error('شناسه یا نام کاربری کانال روبیکا را وارد کنید.');
+  }
+  const resp = await fetch(`https://botapi.rubika.ir/v3/${token}/getChat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: clean }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const payload = (await resp.json().catch(() => ({}))) as {
+    status?: string;
+    status_det?: string;
+    message?: string;
+    data?: Record<string, unknown>;
+  };
+  const statusUpper = String(payload.status || '').toUpperCase();
+  if (!resp.ok || (statusUpper && statusUpper !== 'OK')) {
+    throw new Error(
+      sanitizeBotTokenError(String(payload.status_det || payload.message || `Rubika HTTP ${resp.status}`), token),
+    );
+  }
+  const rawData = payload.data || {};
+  const chat = (rawData.chat && typeof rawData.chat === 'object'
+    ? rawData.chat
+    : rawData) as Record<string, unknown>;
+  const chatId = String(chat.chat_id || chat.object_guid || clean).trim();
+  const title = String(chat.title || chat.chat_title || chat.name || clean).trim();
+  const uname = String(chat.username || chat.chat_username || '').trim();
+  return {
+    chat_id: chatId,
+    title,
+    username: uname ? `@${uname.replace(/^@+/, '')}` : '',
+    status: 'connected',
+    permissions: {
+      canPostMessages: true,
+      canEditMessages: false,
+      canDeleteMessages: false,
+      canManageChat: true,
+    },
+    error: '',
+  };
+}
+
+export async function verifyAndRecordExpressBotChannel(params: {
+  cfg: StoredBotRuntimeConfig;
+  channelRef: string;
+  setAsDestination?: boolean;
+  addedVia?: 'bot_invite' | 'bot_command' | 'manual';
+  encryptionSecret: string;
+  proxyAccessor?: TelegramProxyContextAccessor;
+}): Promise<{ ok: boolean; channel: StoredBotConnectedChannel; error: string }> {
+  const { cfg, channelRef, setAsDestination = false, addedVia = 'manual', encryptionSecret, proxyAccessor } =
+    params;
+  const cleanRef = String(channelRef || '').trim();
+  if (!cleanRef) {
+    throw new Error('شناسه یا نام کاربری کانال را وارد کنید.');
+  }
+
+  let effectiveToken = '';
+  if (cfg.platform === 'telegram_supplemental') {
+    const secrets = resolveTelethonRuntimeSecrets(cfg, encryptionSecret);
+    if (!secrets.credentialsReady) {
+      const err = 'اطلاعات احراز هویت Telethon هنوز تکمیل نشده است.';
+      const rec = upsertExpressConnectedChannel(cfg, {
+        chat_id: cleanRef,
+        title: cleanRef,
+        username: cleanRef.startsWith('@') ? cleanRef : '',
+        status: 'error',
+        permissions: {},
+        added_via: addedVia,
+        error: err,
+      });
+      return { ok: false, channel: rec, error: err };
+    }
+    if (secrets.authMode !== 'bot_token' || !secrets.botToken) {
+      const err =
+        'بررسی زنده کانال در حالت نشست کاربری Telethon تنها از طریق سرویس فعال پایتون (Telethon Worker) انجام می شود.';
+      const rec = upsertExpressConnectedChannel(cfg, {
+        chat_id: cleanRef,
+        title: cleanRef,
+        username: cleanRef.startsWith('@') ? cleanRef : '',
+        status: 'missing_permissions',
+        permissions: {},
+        added_via: addedVia,
+        error: err,
+      });
+      return { ok: false, channel: rec, error: err };
+    }
+    effectiveToken = secrets.botToken;
+  } else {
+    effectiveToken = resolveExpressBotToken(cfg, encryptionSecret).token;
+  }
+
+  if (!effectiveToken || isPlaceholderBotToken(effectiveToken)) {
+    const err = 'توکن ربات تنظیم نشده است.';
+    const rec = upsertExpressConnectedChannel(cfg, {
+      chat_id: cleanRef,
+      title: cleanRef,
+      username: cleanRef.startsWith('@') ? cleanRef : '',
+      status: 'error',
+      permissions: {},
+      added_via: addedVia,
+      error: err,
+    });
+    return { ok: false, channel: rec, error: err };
+  }
+
+  try {
+    const verified =
+      cfg.platform === 'rubika'
+        ? await verifyExpressRubikaChannel(effectiveToken, cleanRef)
+        : await verifyExpressTelegramChannel(effectiveToken, cleanRef, proxyAccessor);
+    const rec = upsertExpressConnectedChannel(cfg, {
+      ...verified,
+      added_via: addedVia,
+    });
+    const ok = rec.status === 'connected';
+    if (setAsDestination && ok) {
+      cfg.destination = rec.username || rec.chat_id;
+    }
+    return { ok, channel: rec, error: rec.error || '' };
+  } catch (err) {
+    const cleanErr = sanitizeBotTokenError(
+      err instanceof Error ? err.message : String(err),
+      effectiveToken,
+    );
+    const rec = upsertExpressConnectedChannel(cfg, {
+      chat_id: cleanRef,
+      title: cleanRef,
+      username: cleanRef.startsWith('@') ? cleanRef : '',
+      status: 'error',
+      permissions: {},
+      added_via: addedVia,
+      error: cleanErr,
+    });
+    return { ok: false, channel: rec, error: cleanErr };
+  }
+}
+
+export function handleExpressTelegramMyChatMember(
+  cfg: StoredBotRuntimeConfig,
+  mcm: Record<string, unknown>,
+): {
+  handled: boolean;
+  notifyChatId: string;
+  message: string;
+  channel?: StoredBotConnectedChannel;
+} {
+  const chat = (mcm.chat && typeof mcm.chat === 'object' ? mcm.chat : {}) as Record<string, unknown>;
+  const from = (mcm.from && typeof mcm.from === 'object' ? mcm.from : {}) as Record<string, unknown>;
+  const newMember = (mcm.new_chat_member && typeof mcm.new_chat_member === 'object'
+    ? mcm.new_chat_member
+    : {}) as Record<string, unknown>;
+
+  const chatId = String(chat.id ?? '').trim();
+  const senderId = String(from.id ?? '').trim();
+  if (!chatId) {
+    return { handled: false, notifyChatId: '', message: '' };
+  }
+  const title = String(chat.title || chatId || 'کانال تلگرام').trim();
+  const uname = String(chat.username || '').trim();
+  const username = uname ? `@${uname.replace(/^@+/, '')}` : '';
+  const newStatus = String(newMember.status || '').trim().toLowerCase();
+
+  const isAdmin = newStatus === 'administrator' || newStatus === 'creator';
+  const isRemoved = newStatus === 'left' || newStatus === 'kicked' || newStatus === 'restricted';
+  const canPost = newStatus === 'creator' || (isAdmin && newMember.can_post_messages !== false);
+  const permissions = {
+    canPostMessages: canPost,
+    canEditMessages: Boolean(newStatus === 'creator' || newMember.can_edit_messages),
+    canDeleteMessages: Boolean(newStatus === 'creator' || newMember.can_delete_messages),
+    canManageChat: Boolean(newStatus === 'creator' || newMember.can_manage_chat),
+  };
+
+  let status: StoredBotConnectedChannel['status'] = 'connected';
+  let error = '';
+  if (isRemoved) {
+    status = 'removed';
+    error = 'ربات از این کانال حذف شده یا دسترسی مدیریتی آن برداشته شد.';
+  } else if (!isAdmin) {
+    status = 'missing_permissions';
+    error = 'ربات عضو کانال است اما هنوز به عنوان مدیر (Admin) تنظیم نشده است.';
+  } else if (!canPost) {
+    status = 'missing_permissions';
+    error = 'دسترسی ارسال پیام (Post Messages) در کانال برای ربات فعال نیست.';
+  }
+
+  const record = upsertExpressConnectedChannel(cfg, {
+    chat_id: chatId,
+    title,
+    username,
+    status,
+    permissions,
+    added_via: 'bot_invite',
+    error,
+  });
+
+  const message =
+    status === 'connected'
+      ? `کانال «${record.title}» (${record.username || record.chat_id}) با موفقیت به ربات متصل شد.\nبرای تنظیم این کانال به عنوان مقصد اصلی انتشار، از پنل مدیریت املاک کاشانه بخش ارتباطات اقدام کنید.`
+      : status === 'missing_permissions'
+        ? `ربات به «${record.title}» اضافه شد، اما دسترسی مدیر/ارسال پیام (Post Messages) کامل نیست.\nجزئیات: ${error}`
+        : `عضویت ربات در کانال «${record.title}» لغو یا محدود شد.`;
+
+  const notifyChatId = senderId && !senderId.startsWith('-') ? senderId : '';
+  return { handled: true, notifyChatId, message, channel: record };
+}
+
 const CALLBACK_ACTION_MAP: Record<string, { command: string; queryText: string }> = {
   'nav:main': { command: '/start', queryText: '' },
   'menu:/start': { command: '/start', queryText: '' },
@@ -2360,6 +2879,8 @@ const CALLBACK_ACTION_MAP: Record<string, { command: string; queryText: string }
   'menu:/search': { command: '/search', queryText: '' },
   'menu:/contact': { command: '/contact', queryText: '' },
   'menu:/about': { command: '/about', queryText: '' },
+  'menu:/add_channel': { command: '/add_channel', queryText: '' },
+  'cmd:add_channel_manual': { command: '/add_channel_manual', queryText: '' },
   'menu:/admin_status': { command: '/admin_status', queryText: '' },
   'menu:/admin_pending': { command: '/admin_pending', queryText: '' },
   'cmd:sale:all': { command: '/sale', queryText: '' },
@@ -2509,9 +3030,16 @@ export function parseIncomingBotText(
     'درباره ما': '/about',
     'درباره کاشانه': '/about',
     'درباره': '/about',
+    'افزودن به کانال': '/add_channel',
+    'اتصال کانال': '/add_channel',
+    'افزودن ربات به کانال': '/add_channel',
   };
   if (aliasMap[lowered]) {
     return { command: aliasMap[lowered], queryText: '' };
+  }
+
+  if (sessionState === 'awaiting_channel_connect') {
+    return { command: '/connect_channel', queryText: cleaned };
   }
 
   if (sessionState === 'awaiting_search') {
@@ -2547,9 +3075,14 @@ export function renderBotCatalogCaption(
     title: item.title,
     deal_type: item.dealType,
     category_slug: item.category,
+    province: item.province || '',
     city: item.city,
     district: item.district,
     public_location_label: item.publicLocationLabel || '',
+    location_selected: Boolean(item.locationSelected),
+    public_latitude: item.publicLatitude ?? null,
+    public_longitude: item.publicLongitude ?? null,
+    boundary_polygon: Array.isArray(item.boundaryPolygon) ? item.boundaryPolygon : [],
     area: item.area,
     land_area: item.landArea,
     bedrooms: item.bedrooms,
@@ -2630,9 +3163,10 @@ export function buildBotReplyWithButtons(params: {
   adContactCtx?: AdContactContext;
 }): {
   text: string;
-  buttons: Array<Array<{ text: string; callback_data: string }>> | null;
+  buttons: Array<Array<BotInlineButton>> | null;
   command: string;
   queryText: string;
+  pendingChannelVerifyRef?: string;
 } {
   const {
     platform,
@@ -2653,18 +3187,26 @@ export function buildBotReplyWithButtons(params: {
     ? { command: '/invalid_callback', queryText: rawText }
     : parseIncomingBotText(rawText, { isCallback, sessionState: currentState });
 
-  if (command === '/search' && !queryText.trim()) {
-    setExpressBotConversationState(platform, chatId, senderId, 'awaiting_search');
-  } else {
-    setExpressBotConversationState(platform, chatId, senderId, '');
-  }
+  const addToChannelEnabled = cfg.addToChannelEnabled !== false;
 
   const envCfg = resolvePlatformEnvConfig(platform);
   const allowedAdmins = new Set<string>([
     ...cfg.allowedAdminIds.map((x) => x.trim()),
     ...envCfg.adminIds.map((x) => x.trim()),
-  ]);
+  ].filter(Boolean));
   const isAdmin = allowedAdmins.has(senderId.trim());
+
+  if (command === '/search' && !queryText.trim()) {
+    setExpressBotConversationState(platform, chatId, senderId, 'awaiting_search');
+  } else if (
+    addToChannelEnabled &&
+    (command === '/add_channel_manual' ||
+      (command === '/add_channel' && !buildExpressAddToChannelGuide(cfg).supports_direct_deep_link))
+  ) {
+    setExpressBotConversationState(platform, chatId, senderId, 'awaiting_channel_connect');
+  } else {
+    setExpressBotConversationState(platform, chatId, senderId, '');
+  }
 
   if (command.startsWith('/admin')) {
     if (!isAdmin) {
@@ -2685,7 +3227,7 @@ export function buildBotReplyWithButtons(params: {
         `تعداد املاک فعال: ${activeCount}`,
         `تنظیم توکن: ${evalState.tokenConfigured ? 'بله' : 'خیر'}`,
       ].join('\n'),
-      buttons: getBotMenuButtons('main', true),
+      buttons: getBotMenuButtons('main', true, addToChannelEnabled),
     };
   }
 
@@ -2694,7 +3236,84 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: 'دکمه انتخاب شده نامعتبر یا منقضی شده است.\nلطفا یکی از گزینه های منوی اصلی زیر را انتخاب کنید.',
-      buttons: getBotMenuButtons('main', isAdmin),
+      buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
+    };
+  }
+
+  if (
+    (command === '/add_channel' || command === '/add_channel_manual' || command === '/connect_channel') &&
+    !addToChannelEnabled
+  ) {
+    setExpressBotConversationState(platform, chatId, senderId, '');
+    return {
+      command,
+      queryText,
+      text: 'قابلیت «افزودن به کانال» در تنظیمات پنل مدیریت برای این ربات غیرفعال است.',
+      buttons: getBotMenuButtons('main', isAdmin, false),
+    };
+  }
+
+  if (command === '/add_channel' || command === '/add_channel_manual' || command === '/connect_channel') {
+    const guide = buildExpressAddToChannelGuide(cfg);
+    if (command === '/connect_channel' && queryText.trim()) {
+      if (allowedAdmins.size > 0 && !isAdmin) {
+        return {
+          command,
+          queryText,
+          text: 'فقط مدیران مجاز ربات می توانند کانال جدید را به صورت دستی ثبت کنند.',
+          buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
+        };
+      }
+      return {
+        command,
+        queryText,
+        text: 'در حال بررسی و اعتبارسنجی کانال...',
+        buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
+        pendingChannelVerifyRef: queryText.trim(),
+      };
+    }
+
+    const permsLines = guide.required_permissions.map((p) => `- ${p}`).join('\n');
+    const stepsLines = guide.instructions.map((s, idx) => `${idx + 1}. ${s}`).join('\n');
+
+    if (command === '/add_channel_manual' || !guide.supports_direct_deep_link) {
+      return {
+        command,
+        queryText,
+        text: [
+          'راهنمای اتصال کانال به ربات:',
+          '',
+          'دسترسی های لازم برای ربات:',
+          permsLines,
+          '',
+          'مراحل اتصال:',
+          stepsLines,
+          '',
+          'اکنون نام کاربری یا شناسه کانال (مثال: @mychannel یا -1001234567890) را ارسال کنید تا بررسی و ثبت شود:',
+        ].join('\n'),
+        buttons: [[{ text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' }]],
+      };
+    }
+
+    return {
+      command,
+      queryText,
+      text: [
+        'افزودن ربات به کانال:',
+        '',
+        'دسترسی های مورد نیاز:',
+        permsLines,
+        '',
+        'مراحل:',
+        stepsLines,
+        '',
+        'از دکمه زیر برای افزودن مستقیم در تلگرام استفاده کنید یا شناسه کانال را به صورت دستی وارد نمایید:',
+      ].join('\n'),
+      buttons: [
+        [{ text: 'افزودن ربات به کانال تلگرام', url: guide.deep_link_url }],
+        [{ text: 'ثبت دستی شناسه کانال', callback_data: 'cmd:add_channel_manual' }],
+        [{ text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' }],
+      ],
     };
   }
 
@@ -2712,7 +3331,7 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: 'این دستور در تنظیمات پنل مدیریت ربات به صورت موقت غیرفعال شده است.',
-      buttons: getBotMenuButtons('main', isAdmin),
+      buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2735,7 +3354,7 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: lines.join('\n'),
-      buttons: getBotMenuButtons('main', isAdmin),
+      buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2744,7 +3363,7 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: 'بخش فایل های فروش و خرید:\nلطفا نوع ملک یا فیلتر مورد نظر خود را از دکمه های زیر انتخاب کنید:',
-      buttons: getBotMenuButtons('sale_menu', isAdmin),
+      buttons: getBotMenuButtons('sale_menu', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2753,7 +3372,7 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: 'بخش فایل های رهن و اجاره:\nلطفا گزینه مورد نظر خود را از دکمه های زیر انتخاب کنید:',
-      buttons: getBotMenuButtons('rent_menu', isAdmin),
+      buttons: getBotMenuButtons('rent_menu', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2762,7 +3381,7 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: 'دسته بندی املاک فعال:\nبرای مشاهده فایل های هر نوع ملک روی دکمه مربوطه کلیک کنید:',
-      buttons: getBotMenuButtons('categories', isAdmin),
+      buttons: getBotMenuButtons('categories', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2777,7 +3396,7 @@ export function buildBotReplyWithButtons(params: {
         `نشانی دفتر: ${contact.officeAddress || '-'}`,
         `ساعات کاری: ${contact.workingHours || '-'}`,
       ].join('\n'),
-      buttons: getBotMenuButtons('main', isAdmin),
+      buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2786,7 +3405,7 @@ export function buildBotReplyWithButtons(params: {
       command,
       queryText,
       text: [contact.aboutHeading || 'درباره املاک کاشانه', contact.aboutSummary || ''].filter(Boolean).join('\n\n'),
-      buttons: getBotMenuButtons('main', isAdmin),
+      buttons: getBotMenuButtons('main', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2798,7 +3417,7 @@ export function buildBotReplyWithButtons(params: {
         'حالت جستجوی ملک فعال شد.',
         'اکنون نام محله، نوع ملک یا کد فایل (مثلا: ولیعصر یا APT-1042) را ارسال کنید، یا از دکمه های سریع زیر استفاده کنید:',
       ].join('\n'),
-      buttons: getBotMenuButtons('search_prompt', isAdmin),
+      buttons: getBotMenuButtons('search_prompt', isAdmin, addToChannelEnabled),
     };
   }
 
@@ -2916,7 +3535,7 @@ export class RubikaRequestError extends Error {
 }
 
 export function buildRubikaInlineKeypad(
-  customButtons?: Array<Array<{ text: string; callback_data?: string; id?: string }>> | null,
+  customButtons?: Array<Array<BotInlineButton>> | null,
 ): {
   rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }>;
 } {
@@ -2929,7 +3548,7 @@ export function buildRubikaInlineKeypad(
     const btns: Array<{ id: string; type: 'Simple'; button_text: string }> = [];
     for (const btn of row) {
       if (!btn || typeof btn !== 'object') continue;
-      const rec = btn as { text: string; callback_data?: string; id?: string };
+      const rec = btn as BotInlineButton;
       const btnId = String(rec.id || rec.callback_data || '').trim();
       const btnText = String(rec.text || '').trim();
       if (!btnId || !btnText) continue;
@@ -3162,7 +3781,7 @@ export async function sendRubikaReplyWithButtons(
   chatId: string,
   text: string,
   signal: AbortSignal,
-  buttons?: Array<Array<{ text: string; callback_data?: string; id?: string }>> | null,
+  buttons?: Array<Array<BotInlineButton>> | null,
   opts?: { allowDegradedFallback?: boolean; fetchImpl?: typeof fetch },
 ): Promise<{ messageId: string; keypadMode: 'inline_keypad' | 'chat_keypad' | 'plain' }> {
   const fetchFn = opts?.fetchImpl || fetch;
@@ -3563,6 +4182,9 @@ export class ExpressBotPollingManager {
                     { command: 'search', description: 'جستجوی ملک بر اساس محله یا کد' },
                     { command: 'contact', description: 'اطلاعات تماس و دفتر مرکزی' },
                     { command: 'about', description: 'درباره املاک کاشانه' },
+                    ...(cfg.addToChannelEnabled !== false
+                      ? [{ command: 'add_channel', description: 'افزودن ربات به کانال' }]
+                      : []),
                   ],
                 },
                 proxyUrl,
@@ -3624,7 +4246,7 @@ export class ExpressBotPollingManager {
                   offset: offset > 0 ? offset : undefined,
                   timeout: envCfg.longPollTimeoutSeconds,
                   limit: 50,
-                  allowed_updates: ['message', 'callback_query'],
+                  allowed_updates: ['message', 'callback_query', 'my_chat_member'],
                 },
                 proxyUrl,
                 timeoutMs: (envCfg.longPollTimeoutSeconds + 10) * 1000,
@@ -3651,6 +4273,33 @@ export class ExpressBotPollingManager {
             if (updateId >= offset) {
               offset = updateId + 1;
               cfg.updateOffset = String(offset);
+            }
+
+            if (upd.my_chat_member && typeof upd.my_chat_member === 'object') {
+              const mcmRes = handleExpressTelegramMyChatMember(
+                cfg,
+                upd.my_chat_member as Record<string, unknown>,
+              );
+              if (mcmRes.handled && mcmRes.notifyChatId && mcmRes.message) {
+                await executeExpressTelegramCall({
+                  operationName: 'send_reply',
+                  idempotent: false,
+                  accessor: this.proxyAccessor,
+                  fn: (proxyUrl) =>
+                    telegramHttpJsonRequest({
+                      path: `/bot${token}/sendMessage`,
+                      method: 'POST',
+                      body: {
+                        chat_id: mcmRes.notifyChatId,
+                        text: mcmRes.message,
+                        disable_web_page_preview: true,
+                      },
+                      proxyUrl,
+                      signal,
+                    }),
+                }).catch(() => undefined);
+              }
+              continue;
             }
 
             let chatId = '';
@@ -3701,6 +4350,26 @@ export class ExpressBotPollingManager {
                 adTemplates: this.getAdTemplates?.(),
                 adContactCtx: this.getAdContact?.(),
               });
+              if (reply.pendingChannelVerifyRef) {
+                const encryptionSecret = this.proxyAccessor?.getEncryptionSecret() || '';
+                const vRes = await verifyAndRecordExpressBotChannel({
+                  cfg,
+                  channelRef: reply.pendingChannelVerifyRef,
+                  setAsDestination: false,
+                  addedVia: 'bot_command',
+                  encryptionSecret,
+                  proxyAccessor: this.proxyAccessor,
+                });
+                reply.text = vRes.ok
+                  ? `کانال «${vRes.channel.title}» (${vRes.channel.username || vRes.channel.chat_id}) با موفقیت بررسی و متصل شد.\nمی توانید از پنل مدیریت املاک کاشانه این کانال را به عنوان مقصد اصلی انتخاب کنید.`
+                  : `عدم تایید کامل کانال «${vRes.channel.title}»:\n${vRes.error}\n\nلطفا ربات را با دسترسی ارسال پیام به عنوان مدیر کانال تنظیم کرده و دوباره امتحان کنید.`;
+                reply.buttons = vRes.ok
+                  ? getBotMenuButtons('main', cfg.allowedAdminIds.includes((senderId || chatId).trim()), cfg.addToChannelEnabled !== false)
+                  : [
+                      [{ text: 'تلاش مجدد ثبت کانال', callback_data: 'cmd:add_channel_manual' }],
+                      [{ text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' }],
+                    ];
+              }
               const sendResp = await executeExpressTelegramCall({
                 operationName: 'send_reply',
                 idempotent: false,
@@ -3801,6 +4470,9 @@ export class ExpressBotPollingManager {
                 { command: 'search', description: 'جستجوی ملک بر اساس محله یا کد' },
                 { command: 'contact', description: 'اطلاعات تماس و دفتر مرکزی' },
                 { command: 'about', description: 'درباره املاک کاشانه' },
+                ...(cfg.addToChannelEnabled !== false
+                  ? [{ command: 'add_channel', description: 'افزودن ربات به کانال' }]
+                  : []),
               ],
             }),
             signal,
@@ -3915,6 +4587,26 @@ export class ExpressBotPollingManager {
               adTemplates: this.getAdTemplates?.(),
               adContactCtx: this.getAdContact?.(),
             });
+            if (reply.pendingChannelVerifyRef) {
+              const encryptionSecret = this.proxyAccessor?.getEncryptionSecret() || '';
+              const vRes = await verifyAndRecordExpressBotChannel({
+                cfg,
+                channelRef: reply.pendingChannelVerifyRef,
+                setAsDestination: false,
+                addedVia: 'bot_command',
+                encryptionSecret,
+                proxyAccessor: this.proxyAccessor,
+              });
+              reply.text = vRes.ok
+                ? `کانال «${vRes.channel.title}» (${vRes.channel.username || vRes.channel.chat_id}) با موفقیت بررسی و متصل شد.\nمی توانید از پنل مدیریت املاک کاشانه این کانال را به عنوان مقصد اصلی انتخاب کنید.`
+                : `عدم تایید کامل کانال «${vRes.channel.title}»:\n${vRes.error}\n\nلطفا ربات را با دسترسی ارسال پیام به عنوان مدیر کانال تنظیم کرده و دوباره امتحان کنید.`;
+              reply.buttons = vRes.ok
+                ? getBotMenuButtons('main', cfg.allowedAdminIds.includes((parsed.senderId || parsed.chatId).trim()), cfg.addToChannelEnabled !== false)
+                : [
+                    [{ text: 'تلاش مجدد ثبت کانال', callback_data: 'cmd:add_channel_manual' }],
+                    [{ text: 'بازگشت به منوی اصلی', callback_data: 'nav:main' }],
+                  ];
+            }
             try {
               await sendRubikaReplyWithButtons(token, parsed.chatId, reply.text, signal, reply.buttons);
               cfg.lastMessageRepliedAt = new Date().toISOString();

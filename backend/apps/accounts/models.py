@@ -55,6 +55,7 @@ ADMIN_PERMISSION_KEYS: tuple[str, ...] = (
     "requests",
     "user_logins",
     "settings",
+    "map_settings",
     "panel_layout",
     "data_purge",
 )
@@ -89,6 +90,7 @@ ADMIN_SUBSECTION_CATALOG: dict[str, tuple[str, ...]] = {
     "requests": ("inbox", "convert"),
     "user_logins": ("accounts", "roles", "sessions", "login_events"),
     "settings": ("general", "seo_center", "android_app", "security"),
+    "map_settings": ("styles", "display", "tools", "providers"),
     "panel_layout": ("pinning", "reorder", "groups"),
     "data_purge": ("soft_delete", "restore", "permanent_delete", "audit_logs"),
 }

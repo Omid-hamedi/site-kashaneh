@@ -8,7 +8,9 @@ interface DialogProps {
   title?: string;
   description?: string;
   children: React.ReactNode;
+  footer?: React.ReactNode;
   maxWidthClass?: string;
+  bodyClassName?: string;
 }
 
 export function Dialog({
@@ -17,52 +19,77 @@ export function Dialog({
   title,
   description,
   children,
+  footer,
   maxWidthClass = 'max-w-lg',
+  bodyClassName,
 }: DialogProps) {
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4"
       role="dialog"
       aria-modal="true"
       onClick={onClose}
     >
       <div
         className={cn(
-          'w-full rounded-2xl border border-slate-200 bg-white p-6 text-right shadow-xl dark:border-slate-800 dark:bg-slate-900',
+          'my-auto flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-right shadow-xl sm:max-h-[calc(100dvh-2rem)] dark:border-slate-800 dark:bg-slate-900',
           maxWidthClass
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4">
-          <div>
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-5 pt-5 pb-3.5 sm:px-6 dark:border-slate-800">
+          <div className="min-w-0">
             {title && (
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
+              <h2 className="text-base font-semibold text-slate-900 sm:text-lg dark:text-slate-100">
+                {title}
+              </h2>
             )}
             {description && (
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{description}</p>
+              <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
+                {description}
+              </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="بستن پنجره"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="shrink-0 cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="mt-4">{children}</div>
+
+        <div
+          className={cn(
+            'min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6',
+            bodyClassName
+          )}
+        >
+          {children}
+        </div>
+
+        {footer && (
+          <div className="shrink-0 border-t border-slate-100 bg-slate-50/80 px-5 py-3.5 sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

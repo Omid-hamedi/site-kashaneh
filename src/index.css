@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
@@ -103,13 +104,31 @@
   }
 }
 
-.leaflet-container {
+.maplibregl-map {
   font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
   z-index: 1;
 }
 
-.leaflet-container img,
-.leaflet-container .leaflet-tile {
-  max-width: none !important;
-  max-height: none !important;
+.maplibregl-popup-content {
+  font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+  direction: rtl;
+  text-align: right;
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  box-shadow: 0 10px 25px rgba(11, 31, 58, 0.22);
+}
+
+.dark .maplibregl-popup-content {
+  background: #0b172a;
+  color: #f8fafc;
+  border: 1px solid #1e293b;
+}
+
+.dark .maplibregl-popup-tip {
+  border-top-color: #0b172a;
+  border-bottom-color: #0b172a;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10px;
 }

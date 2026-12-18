@@ -6,6 +6,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  type StoredMapSettings,
+  createDefaultMapSettings,
+  ensureMapSettingsState,
+  registerExpressMapRoutes,
+} from './server-map.ts';
+import { sanitizePolygonPoints, type LatLngPoint } from './src/lib/geoMath.ts';
+import {
   type BotPlatform,
   type StoredBotRuntimeConfig,
   type StoredExternalConnectionsState,
@@ -30,6 +37,7 @@ import {
   maskProxySecret,
   maskProxyUsername,
   probeTelegramProxyEndpoint,
+  removeExpressConnectedChannel,
   resolveExpressBotToken,
   resolvePlatformEnvConfig,
   resolveTelethonRuntimeSecrets,
@@ -42,6 +50,7 @@ import {
   validateBotTokenInput,
   validateProxyFields,
   validateTelethonCredentialsInput,
+  verifyAndRecordExpressBotChannel,
   verifyProxyHostSsrf,
   verifyRubikaBotApi,
   verifyTelegramBotApi,
@@ -144,6 +153,7 @@ import {
   type ExpressDealType,
   type ExpressPropertyStatus,
   type StoredConfidentialAccessLog,
+  type StoredConfidentialMapShareLink,
   type StoredCustomerRequest,
   type StoredDataPurgeAuditLog,
   type StoredIdempotencyRecord,
@@ -228,6 +238,9 @@ export const DEFAULT_AD_PROMPT_STRUCTURE = [
   'فراخوان تماس با دفتر املاک کاشانه',
 ];
 
+export const DEFAULT_DIVAR_PROMPT_MASTER =
+  'متن آگهی ملک را با رعایت استانداردهای انتشار آگهی در پلتفرم دیوار بازنویسی کن: عنوان کوتاه، شفاف و دقیق (شامل نوع ملک، متراژ و محله)، متن بدنه خلاصه و ساختارمند بدون لینک کانال یا ربات، و حفظ دقیق تمام اعداد، قیمت، متراژ، طبقه، کد ملک و شرایط معامله بدون تغییر یا حذف.';
+
 interface StoredMediaItem {
   id: string;
   title: string;
@@ -310,6 +323,9 @@ interface StoredSavedLocation {
   latitude: number;
   longitude: number;
   description: string;
+  category?: string;
+  address?: string;
+  polygon?: LatLngPoint[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -396,8 +412,10 @@ export interface CatalogSummaryItem {
   title: string;
   dealType: string;
   category: string;
+  province?: string;
   city: string;
   district: string;
+  boundaryPolygon?: Array<{ lat: number; lng: number }>;
   price: number;
   pricePerMeter?: number;
   deposit: number;
@@ -449,6 +467,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'properties',
   'ad_templates',
   'saved_locations',
+  'map_settings',
   'confidential',
   'coding',
   'reports',
@@ -568,6 +587,7 @@ interface PersistentStore {
     adPromptParagraphStyle: 'compact' | 'balanced' | 'spacious';
     adPromptToneStyle: 'formal' | 'persuasive' | 'luxury';
     adPromptStructure: string[];
+    divarPromptMaster: string;
     lastConnectionStatus: 'not_tested' | 'connected' | 'error';
     lastTestedAt: string | null;
     lastErrorMessage: string;
@@ -579,6 +599,7 @@ interface PersistentStore {
   catalogContext: CatalogSummaryItem[];
   propertyLocations: Record<string, StoredPropertyLocation>;
   savedLocations: StoredSavedLocation[];
+  mapSettings: StoredMapSettings;
   botRuntime: Record<BotPlatform, StoredBotRuntimeConfig>;
   botPublicationJobs: StoredPublicationJob[];
   externalConnections: StoredExternalConnectionsState;
@@ -597,6 +618,7 @@ interface PersistentStore {
   codeHistory: StoredCodeHistoryEntry[];
   properties: StoredPropertyRecord[];
   propertyConfidentials: Record<string, StoredPropertyConfidential>;
+  confidentialMapShares: StoredConfidentialMapShareLink[];
   confidentialAccessLogs: StoredConfidentialAccessLog[];
   customerRequests: StoredCustomerRequest[];
   idempotencyRecords: StoredIdempotencyRecord[];
@@ -962,6 +984,7 @@ function createInitialStore(): PersistentStore {
       adPromptParagraphStyle: 'balanced',
       adPromptToneStyle: 'formal',
       adPromptStructure: [...DEFAULT_AD_PROMPT_STRUCTURE],
+      divarPromptMaster: DEFAULT_DIVAR_PROMPT_MASTER,
       lastConnectionStatus: hasEnvGemini ? 'not_tested' : 'not_tested',
       lastTestedAt: null,
       lastErrorMessage: '',
@@ -1014,6 +1037,7 @@ function createInitialStore(): PersistentStore {
     catalogContext: [],
     propertyLocations: {},
     savedLocations: [],
+    mapSettings: createDefaultMapSettings(created),
     botRuntime: createInitialBotRuntimeConfigs(created),
     botPublicationJobs: [],
     externalConnections: createInitialExternalConnectionsState(created),
@@ -1032,6 +1056,7 @@ function createInitialStore(): PersistentStore {
     codeHistory: ensureDefaultCodeHistory(undefined),
     properties: [],
     propertyConfidentials: {},
+    confidentialMapShares: [],
     confidentialAccessLogs: [],
     customerRequests: [],
     idempotencyRecords: [],
@@ -1049,11 +1074,19 @@ function loadStore(): PersistentStore {
       const loadedTg = {
         ...fallback.botRuntime.telegram,
         ...(parsed.botRuntime?.telegram || {}),
+        addToChannelEnabled: parsed.botRuntime?.telegram?.addToChannelEnabled !== false,
+        connectedChannels: Array.isArray(parsed.botRuntime?.telegram?.connectedChannels)
+          ? parsed.botRuntime!.telegram!.connectedChannels
+          : [],
         pollingActive: false,
       };
       const loadedTgSupp = {
         ...fallback.botRuntime.telegram_supplemental,
         ...(parsed.botRuntime?.telegram_supplemental || {}),
+        addToChannelEnabled: parsed.botRuntime?.telegram_supplemental?.addToChannelEnabled !== false,
+        connectedChannels: Array.isArray(parsed.botRuntime?.telegram_supplemental?.connectedChannels)
+          ? parsed.botRuntime!.telegram_supplemental!.connectedChannels
+          : [],
         pollingActive: false,
         telethon: {
           ...fallback.botRuntime.telegram_supplemental.telethon!,
@@ -1063,6 +1096,10 @@ function loadStore(): PersistentStore {
       const loadedRbk = {
         ...fallback.botRuntime.rubika,
         ...(parsed.botRuntime?.rubika || {}),
+        addToChannelEnabled: parsed.botRuntime?.rubika?.addToChannelEnabled !== false,
+        connectedChannels: Array.isArray(parsed.botRuntime?.rubika?.connectedChannels)
+          ? parsed.botRuntime!.rubika!.connectedChannels
+          : [],
         pollingActive: false,
       };
       const mergedAboutContact: StoredAboutContactConfig = {
@@ -1134,6 +1171,7 @@ function loadStore(): PersistentStore {
             ? parsed.propertyLocations
             : {},
         savedLocations: Array.isArray(parsed.savedLocations) ? parsed.savedLocations : [],
+        mapSettings: ensureMapSettingsState(parsed.mapSettings, nowIso()),
         botRuntime: {
           telegram: loadedTg,
           telegram_supplemental: loadedTgSupp,
@@ -1167,6 +1205,9 @@ function loadStore(): PersistentStore {
           parsed.propertyConfidentials && typeof parsed.propertyConfidentials === 'object'
             ? parsed.propertyConfidentials
             : {},
+        confidentialMapShares: Array.isArray(parsed.confidentialMapShares)
+          ? parsed.confidentialMapShares
+          : [],
         confidentialAccessLogs: Array.isArray(parsed.confidentialAccessLogs)
           ? parsed.confidentialAccessLogs
           : [],
@@ -1254,6 +1295,7 @@ function buildAdminChatbotSettings() {
     adPromptParagraphStyle: s.adPromptParagraphStyle || 'balanced',
     adPromptToneStyle: s.adPromptToneStyle || 'formal',
     adPromptStructure: structure,
+    divarPromptMaster: s.divarPromptMaster || DEFAULT_DIVAR_PROMPT_MASTER,
     lastConnectionStatus: s.lastConnectionStatus,
     lastTestedAt: s.lastTestedAt,
     lastErrorMessage: s.lastErrorMessage,
@@ -1531,18 +1573,40 @@ function structuredPolishAdFallback(
   return out.join(sep);
 }
 
+function structuredPolishDivarFallback(rawText: string): string {
+  const lines: string[] = [];
+  for (const rawLn of rawText.split(/\r?\n/)) {
+    const cleanLn = rawLn.trim();
+    if (!cleanLn) continue;
+    if (/(https?:\/\/\S+|t\.me\/|rubika\.ir\/|@\w+)/i.test(cleanLn)) continue;
+    const stripped = cleanLn.replace(/^[🏡✨📍📐💰📞🔹▫️•*\-#\s]+/, '').trim();
+    if (stripped) lines.push(stripped);
+  }
+  if (lines.length === 0) return rawText.replace(/\u200c/g, ' ').trim();
+  const title = lines[0].slice(0, 70);
+  const bodyLines = lines.slice(1).map((ln) => `- ${ln}`);
+  const parts = [`عنوان پیشنهادی دیوار:\n${title}`];
+  if (bodyLines.length > 0) {
+    parts.push(`متن آگهی دیوار:\n${bodyLines.join('\n')}`);
+  }
+  return parts.join('\n\n').replace(/\u200c/g, ' ').trim();
+}
+
 async function runAdPolishWithAi(params: {
   rawText: string;
   actorLabel: string;
   propertyCode?: string;
+  targetPlatform?: 'standard' | 'divar';
 }): Promise<{
   polished_text: string;
   used_ai_model: boolean;
   mode: 'llm' | 'structured_fallback';
+  target_platform: 'standard' | 'divar';
   notice: string;
 }> {
   const s = store.chatbotSettings;
   const cleanInput = params.rawText.trim();
+  const targetPlatform: 'standard' | 'divar' = params.targetPlatform === 'divar' ? 'divar' : 'standard';
   const emojiLevel = s.adPromptEmojiLevel || 'balanced';
   const paragraphStyle = s.adPromptParagraphStyle || 'balanced';
   const toneStyle = s.adPromptToneStyle || 'formal';
@@ -1567,16 +1631,24 @@ async function runAdPolishWithAi(params: {
     luxury: 'لوکس، ممتاز و حرفه ای مناسب فایل های خاص',
   };
 
+  const makeFallback = (input: string) =>
+    (targetPlatform === 'divar'
+      ? structuredPolishDivarFallback(input)
+      : structuredPolishAdFallback(input, emojiLevel, paragraphStyle)
+    ).replace(/\u200c/g, ' ');
+
   const apiKey = resolveEffectiveApiKey();
   const modelName = s.modelName?.trim() || 'gemini-3.5-flash-lite';
   if (!apiKey || !modelName) {
-    const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
     return {
-      polished_text: fallbackText,
+      polished_text: makeFallback(cleanInput),
       used_ai_model: false,
       mode: 'structured_fallback',
+      target_platform: targetPlatform,
       notice:
-        'کلید یا پیکربندی فعال مدل هوش مصنوعی یافت نشد؛ متن بر اساس قواعد ساختار و بندبندی تنظیم شده در پنل مرتب سازی شد.',
+        targetPlatform === 'divar'
+          ? 'کلید فعال هوش مصنوعی تنظیم نشده است؛ خروجی استاندارد مخصوص دیوار با حفظ تمام اعداد ساخته شد.'
+          : 'کلید یا پیکربندی فعال مدل هوش مصنوعی یافت نشد؛ متن بر اساس قواعد ساختار و بندبندی تنظیم شده در پنل مرتب سازی شد.',
     };
   }
 
@@ -1618,18 +1690,31 @@ async function runAdPolishWithAi(params: {
   };
 
   const systemInstruction =
-    `${(s.adPromptMaster || DEFAULT_AD_PROMPT_MASTER).trim()}\n\n` +
-    `تنظیمات سبک خروجی:\n` +
-    `- سطح ایموجی: ${emojiMap[emojiLevel] || emojiMap.balanced}\n` +
-    `- فاصله گذاری پاراگراف: ${paraMap[paragraphStyle] || paraMap.balanced}\n` +
-    `- لحن نگارش: ${toneMap[toneStyle] || toneMap.formal}\n` +
-    `- ساختار پیشنهادی بخش ها: ${structure.join(' -> ')}\n\n` +
-    'زمینه مجاز داده ها:\n' +
-    'تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک (آپارتمان، حیاط، باغ و ویلا، زمین، مغازه، سوله)، طبقه، متراژ، کد ملک، محله، قیمت و اطلاعات تماس دفتر املاک، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n\n' +
-    'قوانین حیاتی و غیرقابل نقض:\n' +
-    '1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n' +
-    '2. هیچ اطلاعات محرمانه اضافی خارج از متن خام (مانند نام یا تلفن شخصی مالک) اضافه نکن.\n' +
-    '3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان.';
+    targetPlatform === 'divar'
+      ? `${(s.divarPromptMaster || DEFAULT_DIVAR_PROMPT_MASTER).trim()}\n\n` +
+        'قالب و استاندارد انتشار در دیوار:\n' +
+        '- خروجی را با دو بخش واضح «عنوان پیشنهادی دیوار» (کوتاه، شفاف، بدون ایموجی یا کلمات اغراق آمیز) و «متن آگهی دیوار» (پاراگراف های کوتاه و بولت های تمیز) تنظیم کن.\n' +
+        '- از ایموجی زیاد، هشتگ، لینک کانال تلگرام/روبیکا و آیدی شبکه اجتماعی خودداری کن.\n' +
+        '- تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک، طبقه، متراژ، کد ملک، محله، قیمت و شماره دفتر، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n' +
+        '- هیچ عدد، قیمت، متراژ، طبقه، سال ساخت، کد ملک یا شماره تماسی را تغییر نده و حذف نکن.\n' +
+        '- هرگز از نیم فاصله استفاده نکن.'
+      : `${(s.adPromptMaster || DEFAULT_AD_PROMPT_MASTER).trim()}\n\n` +
+        `تنظیمات سبک خروجی:\n` +
+        `- سطح ایموجی: ${emojiMap[emojiLevel] || emojiMap.balanced}\n` +
+        `- فاصله گذاری پاراگراف: ${paraMap[paragraphStyle] || paraMap.balanced}\n` +
+        `- لحن نگارش: ${toneMap[toneStyle] || toneMap.formal}\n` +
+        `- ساختار پیشنهادی بخش ها: ${structure.join(' -> ')}\n\n` +
+        'زمینه مجاز داده ها:\n' +
+        'تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک (آپارتمان، حیاط، باغ و ویلا، زمین، مغازه، سوله)، طبقه، متراژ، کد ملک، محله، قیمت و اطلاعات تماس دفتر املاک، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n\n' +
+        'قوانین حیاتی و غیرقابل نقض:\n' +
+        '1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n' +
+        '2. هیچ اطلاعات محرمانه اضافی خارج از متن خام (مانند نام یا تلفن شخصی مالک) اضافه نکن.\n' +
+        '3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان.';
+
+  const userPromptText =
+    targetPlatform === 'divar'
+      ? `متن خام آگهی جهت تبدیل به نسخه مخصوص انتشار در دیوار:\n\n${cleanInput}`
+      : `متن خام آگهی جهت بهینه سازی:\n\n${cleanInput}`;
 
   const startedAt = Date.now();
   try {
@@ -1643,7 +1728,7 @@ async function runAdPolishWithAi(params: {
       });
       const response = await ai.models.generateContent({
         model: modelName,
-        contents: `متن خام آگهی جهت بهینه سازی:\n\n${cleanInput}`,
+        contents: userPromptText,
         config: {
           systemInstruction,
           maxOutputTokens: Math.max(300, Math.min(2500, Number(s.maxTokens) || 900)),
@@ -1666,7 +1751,7 @@ async function runAdPolishWithAi(params: {
           temperature: 0.25,
           messages: [
             { role: 'system', content: systemInstruction },
-            { role: 'user', content: `متن خام آگهی جهت بهینه سازی:\n\n${cleanInput}` },
+            { role: 'user', content: userPromptText },
           ],
         }),
       });
@@ -1688,11 +1773,11 @@ async function runAdPolishWithAi(params: {
     }
 
     if (looksLikeAiPrivacyRefusal(polished, cleanInput)) {
-      const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
       return {
-        polished_text: fallbackText,
+        polished_text: makeFallback(cleanInput),
         used_ai_model: false,
         mode: 'structured_fallback',
+        target_platform: targetPlatform,
         notice: 'برای جلوگیری از محدودیت های اشتباه مدل، متن آگهی بدون تغییر اعداد و به صورت ساختارمند بهینه سازی شد.',
       };
     }
@@ -1703,11 +1788,11 @@ async function runAdPolishWithAi(params: {
     const codeOk = !params.propertyCode || polished.includes(params.propertyCode);
 
     if (missingNum || !codeOk) {
-      const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
       return {
-        polished_text: fallbackText,
+        polished_text: makeFallback(cleanInput),
         used_ai_model: false,
         mode: 'structured_fallback',
+        target_platform: targetPlatform,
         notice: 'برای حفظ صددرصدی دقت اعداد و کد ملک، نسخه ساختارمند بدون تغییر مقادیر اعمال شد.',
       };
     }
@@ -1721,7 +1806,7 @@ async function runAdPolishWithAi(params: {
       status: 'success',
       latencyMs: Date.now() - startedAt,
       tokensUsed,
-      errorDetail: 'بهینه سازی متن آگهی',
+      errorDetail: targetPlatform === 'divar' ? 'تولید متن مخصوص دیوار' : 'بهینه سازی متن آگهی',
       createdAt: nowIso(),
     });
     saveStore();
@@ -1730,6 +1815,7 @@ async function runAdPolishWithAi(params: {
       polished_text: polished,
       used_ai_model: true,
       mode: 'llm',
+      target_platform: targetPlatform,
       notice: '',
     };
   } catch (err) {
@@ -1747,11 +1833,11 @@ async function runAdPolishWithAi(params: {
       createdAt: nowIso(),
     });
     saveStore();
-    const fallbackText = structuredPolishAdFallback(cleanInput, emojiLevel, paragraphStyle).replace(/\u200c/g, ' ');
     return {
-      polished_text: fallbackText,
+      polished_text: makeFallback(cleanInput),
       used_ai_model: false,
       mode: 'structured_fallback',
+      target_platform: targetPlatform,
       notice: `ارتباط با سرویس هوش مصنوعی برقرار نشد (${safeErr})؛ بهینه سازی ساختاری انجام شد.`,
     };
   }
@@ -1969,34 +2055,19 @@ function validateAndCoarsenCoords(
   };
 }
 
-function resolveServerNeshanSearchKey(): string {
-  const candidates = [
-    process.env.NESHAN_SEARCH_API_KEY,
-    process.env.NESHAN_SERVICE_API_KEY,
-    process.env.MAP_API_KEY,
-  ];
-  for (const val of candidates) {
-    const trimmed = (val || '').trim();
-    if (trimmed && !trimmed.startsWith('CHANGE_ME')) {
-      return trimmed;
-    }
-  }
-  return '';
-}
+const mapServiceRateBuckets = new Map<string, number[]>();
 
-const neshanSearchRateBuckets = new Map<string, number[]>();
-
-function checkNeshanRateLimit(scopeKey: string): boolean {
+function checkMapServiceRateLimit(scopeKey: string): boolean {
   const now = Date.now();
   const windowMs = 60_000;
-  const maxPerMinute = 30;
-  const recent = (neshanSearchRateBuckets.get(scopeKey) || []).filter((ts) => now - ts < windowMs);
+  const maxPerMinute = 45;
+  const recent = (mapServiceRateBuckets.get(scopeKey) || []).filter((ts) => now - ts < windowMs);
   if (recent.length >= maxPerMinute) {
-    neshanSearchRateBuckets.set(scopeKey, recent);
+    mapServiceRateBuckets.set(scopeKey, recent);
     return false;
   }
   recent.push(now);
-  neshanSearchRateBuckets.set(scopeKey, recent);
+  mapServiceRateBuckets.set(scopeKey, recent);
   return true;
 }
 
@@ -3164,6 +3235,7 @@ async function startServer() {
       locationSelected: locSelected,
       publicLatitude: pubLat,
       publicLongitude: pubLng,
+      boundaryPolygon: sanitizePolygonPoints(body.boundaryPolygon ?? body.boundary_polygon),
       description: String(body.description || '').trim(),
       features: Array.isArray(body.features) ? body.features.map((x) => String(x)) : [],
       images: sanitizePropertyImagesInput(body.images),
@@ -3179,6 +3251,16 @@ async function startServer() {
       assigneeName: typeof body.assigneeName === 'string' ? body.assigneeName : auth.account.fullName,
       isFeatured: Boolean(body.isFeatured ?? body.is_featured),
       viewsCount: 0,
+      registrationDate:
+        typeof (body.registrationDate ?? body.registration_date ?? body.expiresAt ?? body.expires_at) === 'string' &&
+        String(body.registrationDate ?? body.registration_date ?? body.expiresAt ?? body.expires_at).trim()
+          ? String(body.registrationDate ?? body.registration_date ?? body.expiresAt ?? body.expires_at).trim()
+          : ts.slice(0, 10),
+      expiresAt:
+        typeof (body.expiresAt ?? body.expires_at ?? body.registrationDate ?? body.registration_date) === 'string' &&
+        String(body.expiresAt ?? body.expires_at ?? body.registrationDate ?? body.registration_date).trim()
+          ? String(body.expiresAt ?? body.expires_at ?? body.registrationDate ?? body.registration_date).trim()
+          : ts.slice(0, 10),
       seoTitle: typeof body.seoTitle === 'string' ? body.seoTitle : undefined,
       seoDescription: typeof body.seoDescription === 'string' ? body.seoDescription : undefined,
       seoKeywords: Array.isArray(body.seoKeywords) ? body.seoKeywords.map((x) => String(x)) : undefined,
@@ -3198,10 +3280,16 @@ async function startServer() {
     };
 
     const rawConf = (body.confidential && typeof body.confidential === 'object' ? body.confidential : {}) as Record<string, unknown>;
+    const confMeta = rawConf.geoMetadata ?? rawConf.geo_metadata;
     store.propertyConfidentials[propId] = {
       ownerName: String(rawConf.ownerName ?? '').trim(),
       ownerPhone: String(rawConf.ownerPhone ?? '').trim(),
       exactAddress: String(rawConf.exactAddress ?? '').trim(),
+      geoMetadata:
+        confMeta && typeof confMeta === 'object'
+          ? (confMeta as Record<string, unknown>)
+          : undefined,
+      parcelPolygon: sanitizePolygonPoints(rawConf.parcelPolygon ?? rawConf.parcel_polygon),
       internalNotes: String(rawConf.internalNotes ?? '').trim(),
       negotiationHistory: Array.isArray(rawConf.negotiationHistory)
         ? (rawConf.negotiationHistory as StoredPropertyConfidential['negotiationHistory'])
@@ -3313,6 +3401,24 @@ async function startServer() {
     if (typeof body.isFeatured === 'boolean' || typeof body.is_featured === 'boolean') {
       prop.isFeatured = Boolean(body.isFeatured ?? body.is_featured);
     }
+    if ('registrationDate' in body || 'registration_date' in body) {
+      const rd = body.registrationDate ?? body.registration_date;
+      if (typeof rd === 'string' && rd.trim()) {
+        prop.registrationDate = rd.trim();
+        if (!('expiresAt' in body) && !('expires_at' in body)) {
+          prop.expiresAt = rd.trim();
+        }
+      }
+    }
+    if ('expiresAt' in body || 'expires_at' in body) {
+      const ea = body.expiresAt ?? body.expires_at;
+      if (typeof ea === 'string' && ea.trim()) {
+        prop.expiresAt = ea.trim();
+        if (!('registrationDate' in body) && !('registration_date' in body)) {
+          prop.registrationDate = ea.trim();
+        }
+      }
+    }
     if ('seoTitle' in body) prop.seoTitle = typeof body.seoTitle === 'string' ? body.seoTitle : undefined;
     if ('seoDescription' in body) prop.seoDescription = typeof body.seoDescription === 'string' ? body.seoDescription : undefined;
     if (Array.isArray(body.seoKeywords)) prop.seoKeywords = body.seoKeywords.map((x) => String(x));
@@ -3346,16 +3452,30 @@ async function startServer() {
       }
     }
 
+    if ('boundaryPolygon' in body || 'boundary_polygon' in body) {
+      prop.boundaryPolygon = sanitizePolygonPoints(body.boundaryPolygon ?? body.boundary_polygon);
+    }
+
     const canEditConf =
       auth.account.isPrimaryAdmin ||
       resolveExpressAdminRbac(auth.account, store.adminRoles, ADMIN_PERMISSION_KEYS).permissions.includes('confidential');
     if (canEditConf && body.confidential && typeof body.confidential === 'object') {
       const confIn = body.confidential as Record<string, unknown>;
       const existingConf = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+      const confMeta = confIn.geoMetadata ?? confIn.geo_metadata;
       store.propertyConfidentials[prop.id] = {
+        ...existingConf,
         ownerName: typeof confIn.ownerName === 'string' ? confIn.ownerName.trim() : existingConf.ownerName,
         ownerPhone: typeof confIn.ownerPhone === 'string' ? confIn.ownerPhone.trim() : existingConf.ownerPhone,
         exactAddress: typeof confIn.exactAddress === 'string' ? confIn.exactAddress.trim() : existingConf.exactAddress,
+        geoMetadata:
+          confMeta && typeof confMeta === 'object'
+            ? (confMeta as Record<string, unknown>)
+            : existingConf.geoMetadata,
+        parcelPolygon:
+          'parcelPolygon' in confIn || 'parcel_polygon' in confIn
+            ? sanitizePolygonPoints(confIn.parcelPolygon ?? confIn.parcel_polygon)
+            : existingConf.parcelPolygon,
         internalNotes: typeof confIn.internalNotes === 'string' ? confIn.internalNotes.trim() : existingConf.internalNotes,
         negotiationHistory: Array.isArray(confIn.negotiationHistory)
           ? (confIn.negotiationHistory as StoredPropertyConfidential['negotiationHistory'])
@@ -3619,6 +3739,7 @@ async function startServer() {
     const body = (req.body || {}) as Record<string, unknown>;
     const cur = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
     const updated: StoredPropertyConfidential = {
+      ...cur,
       ownerName: typeof body.ownerName === 'string' ? body.ownerName.trim() : cur.ownerName,
       ownerPhone: typeof body.ownerPhone === 'string' ? body.ownerPhone.trim() : cur.ownerPhone,
       exactAddress: typeof body.exactAddress === 'string' ? body.exactAddress.trim() : cur.exactAddress,
@@ -3645,6 +3766,545 @@ async function startServer() {
   app.get('/api/v1/admin/confidential-logs/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'view' })) return;
     return res.json(store.confidentialAccessLogs);
+  });
+
+  // --- Confidential Per-Dossier Map, Registration Data & Secure Share Links ---
+  const sharePasscodeAttempts = new Map<string, { count: number; windowStart: number; lockedUntil: number }>();
+
+  const serializeAdminConfidentialShare = (share: StoredConfidentialMapShareLink) => {
+    const rawToken = decryptProxyPassword(share.tokenEncrypted, getExpressJwtSecret());
+    const expiresMs = share.expiresAt ? new Date(share.expiresAt).getTime() : null;
+    const isExpired = Boolean(expiresMs !== null && Number.isFinite(expiresMs) && expiresMs <= Date.now());
+    return {
+      id: share.id,
+      propertyId: share.propertyId,
+      accessMode: share.accessMode,
+      label: share.label,
+      isActive: share.isActive,
+      isExpired,
+      expiresAt: share.expiresAt,
+      viewCount: share.viewCount,
+      lastAccessedAt: share.lastAccessedAt,
+      revokedAt: share.revokedAt,
+      createdByName: share.createdByName,
+      createdAt: share.createdAt,
+      updatedAt: share.updatedAt,
+      sharePath: rawToken ? `/shared/confidential-map/${rawToken}` : '',
+    };
+  };
+
+  const buildAdminConfidentialMapPayload = (prop: StoredPropertyRecord) => {
+    const conf = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+    const storedLoc = findStoredLocationEntry(prop.id) || findStoredLocationEntry(prop.code);
+    const exactLat =
+      typeof conf.latitude === 'number' && Number.isFinite(conf.latitude)
+        ? conf.latitude
+        : storedLoc?.locationSelected && typeof storedLoc.latitude === 'number'
+          ? storedLoc.latitude
+          : null;
+    const exactLng =
+      typeof conf.longitude === 'number' && Number.isFinite(conf.longitude)
+        ? conf.longitude
+        : storedLoc?.locationSelected && typeof storedLoc.longitude === 'number'
+          ? storedLoc.longitude
+          : null;
+    const hasCoords = exactLat !== null && exactLng !== null;
+    const shares = (store.confidentialMapShares || [])
+      .filter((s) => s.propertyId === prop.id)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      .map(serializeAdminConfidentialShare);
+
+    return {
+      propertyId: prop.id,
+      propertyCode: prop.code,
+      propertyTitle: prop.title,
+      province: prop.province || 'آذربایجان شرقی',
+      city: prop.city || 'تبریز',
+      district: prop.district || '',
+      locationSelected: hasCoords,
+      latitude: hasCoords ? exactLat : null,
+      longitude: hasCoords ? exactLng : null,
+      plaqueNumber: conf.plaqueNumber || '',
+      registrySection: conf.registrySection || '',
+      postalCode: conf.postalCode || '',
+      mapAddress: conf.mapAddress || '',
+      mapNotes: conf.mapNotes || '',
+      parcelPolygon: Array.isArray(conf.parcelPolygon) ? conf.parcelPolygon : [],
+      secondaryMarkers: Array.isArray(conf.secondaryMarkers) ? conf.secondaryMarkers : [],
+      geoMetadata: conf.geoMetadata && typeof conf.geoMetadata === 'object' ? conf.geoMetadata : {},
+      mapUpdatedAt: conf.mapUpdatedAt || storedLoc?.updatedAt || null,
+      shareLinks: shares,
+    };
+  };
+
+  app.get('/api/v1/admin/properties/:id/confidential-map/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'view' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'پرونده ملک مورد نظر یافت نشد.' });
+    return res.json(buildAdminConfidentialMapPayload(prop));
+  });
+
+  const updateConfidentialMapHandler = (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'پرونده ملک مورد نظر یافت نشد.' });
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const cur = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+    const ts = nowIso();
+
+    let nextLat = cur.latitude ?? null;
+    let nextLng = cur.longitude ?? null;
+    const shouldClear = body.clearLocation === true || (body.latitude === null && body.longitude === null);
+    const hasLatInput = body.latitude !== undefined && body.latitude !== null && body.latitude !== '';
+    const hasLngInput = body.longitude !== undefined && body.longitude !== null && body.longitude !== '';
+
+    if (shouldClear) {
+      nextLat = null;
+      nextLng = null;
+      prop.locationSelected = false;
+      prop.publicLatitude = null;
+      prop.publicLongitude = null;
+      store.propertyLocations[prop.id] = {
+        propertyId: prop.id,
+        code: prop.code,
+        locationSelected: false,
+        latitude: null,
+        longitude: null,
+        publicLatitude: null,
+        publicLongitude: null,
+        updatedAt: ts,
+      };
+    } else if (hasLatInput || hasLngInput) {
+      const checked = validateAndCoarsenCoords(body.latitude, body.longitude);
+      if (!checked.ok) {
+        return res.status(400).json({ detail: checked.detail });
+      }
+      nextLat = checked.latitude;
+      nextLng = checked.longitude;
+      prop.locationSelected = true;
+      prop.publicLatitude = checked.publicLatitude;
+      prop.publicLongitude = checked.publicLongitude;
+      store.propertyLocations[prop.id] = {
+        propertyId: prop.id,
+        code: prop.code,
+        locationSelected: true,
+        latitude: checked.latitude,
+        longitude: checked.longitude,
+        publicLatitude: checked.publicLatitude,
+        publicLongitude: checked.publicLongitude,
+        updatedAt: ts,
+      };
+    }
+
+    const plaqueRaw = body.plaqueNumber ?? body.plaque_number;
+    const registryRaw = body.registrySection ?? body.registry_section;
+    const postalRaw = body.postalCode ?? body.postal_code;
+    const mapAddressRaw = body.mapAddress ?? body.map_address;
+    const mapNotesRaw = body.mapNotes ?? body.map_notes;
+    const metaRaw = body.geoMetadata ?? body.geo_metadata;
+    const parcelRaw = body.parcelPolygon ?? body.parcel_polygon;
+    const secMarkersRaw = body.secondaryMarkers ?? body.secondary_markers;
+    const nextSecondaryMarkers = Array.isArray(secMarkersRaw)
+      ? secMarkersRaw
+          .map((m) => {
+            if (!m || typeof m !== 'object') return null;
+            const rec = m as Record<string, unknown>;
+            const lat = Number(rec.lat ?? rec.latitude);
+            const lng = Number(rec.lng ?? rec.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+              return null;
+            }
+            const titleText =
+              typeof rec.title === 'string' && rec.title.trim()
+                ? rec.title.trim().slice(0, 80)
+                : typeof rec.label === 'string' && rec.label.trim()
+                ? rec.label.trim().slice(0, 80)
+                : 'نقطه تکمیلی';
+            return {
+              id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `mk-${crypto.randomUUID().slice(0, 6)}`,
+              label: titleText,
+              title: titleText,
+              kind: (['entrance', 'parking', 'meter', 'warehouse', 'custom'].includes(String(rec.kind || ''))
+                ? String(rec.kind)
+                : 'custom') as 'entrance' | 'parking' | 'meter' | 'warehouse' | 'custom',
+              lat: Number(lat.toFixed(6)),
+              lng: Number(lng.toFixed(6)),
+              note: typeof rec.note === 'string' ? rec.note.trim().slice(0, 200) : '',
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+      : cur.secondaryMarkers || [];
+
+    store.propertyConfidentials[prop.id] = {
+      ...cur,
+      latitude: nextLat,
+      longitude: nextLng,
+      plaqueNumber: typeof plaqueRaw === 'string' ? plaqueRaw.trim().slice(0, 160) : (cur.plaqueNumber || ''),
+      registrySection: typeof registryRaw === 'string' ? registryRaw.trim().slice(0, 160) : (cur.registrySection || ''),
+      postalCode: typeof postalRaw === 'string' ? postalRaw.trim().slice(0, 32) : (cur.postalCode || ''),
+      mapAddress: typeof mapAddressRaw === 'string' ? mapAddressRaw.trim().slice(0, 500) : (cur.mapAddress || ''),
+      mapNotes: typeof mapNotesRaw === 'string' ? mapNotesRaw.trim().slice(0, 1000) : (cur.mapNotes || ''),
+      parcelPolygon:
+        parcelRaw !== undefined
+          ? sanitizePolygonPoints(parcelRaw)
+          : cur.parcelPolygon || [],
+      secondaryMarkers: nextSecondaryMarkers,
+      geoMetadata:
+        metaRaw && typeof metaRaw === 'object' && !Array.isArray(metaRaw)
+          ? (metaRaw as Record<string, unknown>)
+          : cur.geoMetadata,
+      mapUpdatedAt: ts,
+    };
+    prop.updatedAt = ts;
+    prop.version = (prop.version || 1) + 1;
+    syncCatalogContextFromProperties(store);
+
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: ts,
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop.code,
+      action: shouldClear
+        ? 'پاکسازی موقعیت نقشه محرمانه پرونده'
+        : 'بروزرسانی و قفل موقعیت نقشه و اطلاعات ثبتی محرمانه',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+    return res.json(buildAdminConfidentialMapPayload(prop));
+  };
+
+  app.put('/api/v1/admin/properties/:id/confidential-map/', updateConfidentialMapHandler);
+  app.patch('/api/v1/admin/properties/:id/confidential-map/', updateConfidentialMapHandler);
+
+  app.post('/api/v1/admin/properties/:id/confidential-map/shares/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'edit' });
+    if (!auth) return;
+    const prop = findExpressPropertyByRef(String(req.params.id || ''));
+    if (!prop || prop.isDeleted) return res.status(404).json({ detail: 'پرونده ملک مورد نظر یافت نشد.' });
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawMode = String(body.accessMode ?? body.access_mode ?? 'authorized_admin').trim();
+    if (rawMode !== 'authorized_admin' && rawMode !== 'passcode_protected') {
+      return res.status(400).json({ detail: 'نوع کنترل دسترسی لینک اشتراک معتبر نیست.' });
+    }
+
+    let passcodeHash = '';
+    if (rawMode === 'passcode_protected') {
+      const passcode = String(body.passcode ?? '').trim();
+      if (passcode.length < 4 || passcode.length > 64) {
+        return res.status(400).json({ detail: 'کد دسترسی برای لینک رمزدار باید حداقل ۴ و حداکثر ۶۴ کاراکتر باشد.' });
+      }
+      passcodeHash = hashAdminPassword(passcode);
+    }
+
+    let expiresAt: string | null = null;
+    const expiresDaysRaw = body.expiresInDays ?? body.expires_in_days;
+    const expiresAtRaw = body.expiresAt ?? body.expires_at;
+    if (expiresDaysRaw !== undefined && expiresDaysRaw !== null && expiresDaysRaw !== '') {
+      const days = Number(expiresDaysRaw);
+      if (!Number.isFinite(days) || days <= 0 || days > 365) {
+        return res.status(400).json({ detail: 'مدت اعتبار لینک باید بین ۱ تا ۳۶۵ روز باشد.' });
+      }
+      expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+    } else if (typeof expiresAtRaw === 'string' && expiresAtRaw.trim()) {
+      const parsedDate = new Date(expiresAtRaw.trim());
+      if (Number.isNaN(parsedDate.getTime()) || parsedDate.getTime() <= Date.now()) {
+        return res.status(400).json({ detail: 'تاریخ انقضای لینک باید در آینده باشد.' });
+      }
+      expiresAt = parsedDate.toISOString();
+    }
+
+    const rawToken = crypto.randomBytes(24).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const tokenEncrypted = encryptProxyPassword(rawToken, getExpressJwtSecret());
+    const label = typeof body.label === 'string' ? body.label.trim().slice(0, 140) : '';
+    const ts = nowIso();
+
+    const share: StoredConfidentialMapShareLink = {
+      id: `cmshare-${crypto.randomUUID().slice(0, 10)}`,
+      propertyId: prop.id,
+      tokenHash,
+      tokenEncrypted,
+      accessMode: rawMode,
+      passcodeHash,
+      label,
+      isActive: true,
+      expiresAt,
+      viewCount: 0,
+      lastAccessedAt: null,
+      revokedAt: null,
+      createdById: auth.account.id,
+      createdByName: auth.account.fullName || auth.account.username,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    if (!Array.isArray(store.confidentialMapShares)) store.confidentialMapShares = [];
+    store.confidentialMapShares.unshift(share);
+
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: ts,
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop.code,
+      action:
+        rawMode === 'passcode_protected'
+          ? 'ایجاد لینک اشتراک گذاری رمزدار نقشه محرمانه'
+          : 'ایجاد لینک اشتراک گذاری ویژه مدیران نقشه محرمانه',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+    return res.status(201).json(serializeAdminConfidentialShare(share));
+  });
+
+  app.patch('/api/v1/admin/confidential-map-shares/:shareId/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'edit' });
+    if (!auth) return;
+    const shareId = String(req.params.shareId || '').trim();
+    const share = (store.confidentialMapShares || []).find((s) => s.id === shareId);
+    if (!share) return res.status(404).json({ detail: 'لینک اشتراک مورد نظر یافت نشد.' });
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const ts = nowIso();
+    if (typeof body.isActive === 'boolean' || typeof body.is_active === 'boolean') {
+      const nextActive = Boolean(body.isActive ?? body.is_active);
+      share.isActive = nextActive;
+      share.revokedAt = nextActive ? null : ts;
+    }
+    if (typeof body.label === 'string') {
+      share.label = body.label.trim().slice(0, 140);
+    }
+    share.updatedAt = ts;
+
+    const prop = store.properties.find((p) => p.id === share.propertyId);
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: ts,
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop?.code || share.propertyId,
+      action: share.isActive
+        ? 'فعال سازی مجدد لینک اشتراک نقشه محرمانه'
+        : 'لغو دسترسی لینک اشتراک نقشه محرمانه',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+    return res.json(serializeAdminConfidentialShare(share));
+  });
+
+  app.delete('/api/v1/admin/confidential-map-shares/:shareId/', (req: Request, res: Response) => {
+    const auth = authorizeExpressAdmin(req, res, 'confidential', { crudAction: 'edit' });
+    if (!auth) return;
+    const shareId = String(req.params.shareId || '').trim();
+    const list = store.confidentialMapShares || [];
+    const idx = list.findIndex((s) => s.id === shareId);
+    if (idx === -1) return res.status(404).json({ detail: 'لینک اشتراک مورد نظر یافت نشد.' });
+    const [removed] = list.splice(idx, 1);
+    const prop = store.properties.find((p) => p.id === removed.propertyId);
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: nowIso(),
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop?.code || removed.propertyId,
+      action: 'حذف دائمی لینک اشتراک نقشه محرمانه',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+    return res.json({ deleted: true, id: shareId });
+  });
+
+  const findActiveShareByToken = (
+    rawToken: string,
+  ):
+    | { ok: true; share: StoredConfidentialMapShareLink; prop: StoredPropertyRecord }
+    | { ok: false; statusCode: number; detail: string } => {
+    const clean = rawToken.trim();
+    if (!clean || clean.length < 16 || clean.length > 160) {
+      return { ok: false, statusCode: 404, detail: 'لینک اشتراک گذاری نامعتبر است یا وجود ندارد.' };
+    }
+    const targetHash = crypto.createHash('sha256').update(clean).digest('hex');
+    const targetBuf = Buffer.from(targetHash, 'utf8');
+    let found: StoredConfidentialMapShareLink | undefined;
+    for (const candidate of store.confidentialMapShares || []) {
+      const candBuf = Buffer.from(candidate.tokenHash || '', 'utf8');
+      if (candBuf.length === targetBuf.length && crypto.timingSafeEqual(candBuf, targetBuf)) {
+        found = candidate;
+        break;
+      }
+    }
+    if (!found) {
+      return { ok: false, statusCode: 404, detail: 'لینک اشتراک گذاری نامعتبر است یا حذف شده است.' };
+    }
+    if (!found.isActive || found.revokedAt) {
+      return { ok: false, statusCode: 410, detail: 'این لینک اشتراک گذاری توسط مدیر غیرفعال یا لغو شده است.' };
+    }
+    if (found.expiresAt) {
+      const expMs = new Date(found.expiresAt).getTime();
+      if (Number.isFinite(expMs) && expMs <= Date.now()) {
+        return { ok: false, statusCode: 410, detail: 'اعتبار زمانی این لینک اشتراک گذاری به پایان رسیده است.' };
+      }
+    }
+    const prop = store.properties.find((p) => p.id === found.propertyId && !p.isDeleted);
+    if (!prop) {
+      return { ok: false, statusCode: 404, detail: 'پرونده ملک مرتبط با این لینک یافت نشد.' };
+    }
+    return { ok: true, share: found, prop };
+  };
+
+  const buildScopedSharedMapPayload = (
+    share: StoredConfidentialMapShareLink,
+    prop: StoredPropertyRecord,
+  ) => {
+    const conf = store.propertyConfidentials[prop.id] || { ...EMPTY_EXPRESS_CONFIDENTIAL };
+    const storedLoc = findStoredLocationEntry(prop.id) || findStoredLocationEntry(prop.code);
+    const exactLat =
+      typeof conf.latitude === 'number' && Number.isFinite(conf.latitude)
+        ? conf.latitude
+        : storedLoc?.locationSelected && typeof storedLoc.latitude === 'number'
+          ? storedLoc.latitude
+          : null;
+    const exactLng =
+      typeof conf.longitude === 'number' && Number.isFinite(conf.longitude)
+        ? conf.longitude
+        : storedLoc?.locationSelected && typeof storedLoc.longitude === 'number'
+          ? storedLoc.longitude
+          : null;
+    const hasCoords = exactLat !== null && exactLng !== null;
+
+    // Strictly scoped payload: ONLY coordinates, map address & registration metadata.
+    // NEVER exposes ownerName, ownerPhone, exactAddress, internalNotes, or negotiationHistory.
+    return {
+      shareId: share.id,
+      accessMode: share.accessMode,
+      label: share.label,
+      expiresAt: share.expiresAt,
+      property: {
+        id: prop.id,
+        code: prop.code,
+        title: prop.title,
+        province: prop.province || 'آذربایجان شرقی',
+        city: prop.city || 'تبریز',
+        district: prop.district || '',
+      },
+      map: {
+        locationSelected: hasCoords,
+        latitude: hasCoords ? exactLat : null,
+        longitude: hasCoords ? exactLng : null,
+        plaqueNumber: conf.plaqueNumber || '',
+        registrySection: conf.registrySection || '',
+        postalCode: conf.postalCode || '',
+        mapAddress: conf.mapAddress || '',
+        mapNotes: conf.mapNotes || '',
+        parcelPolygon: Array.isArray(conf.parcelPolygon) ? conf.parcelPolygon : [],
+        secondaryMarkers: Array.isArray(conf.secondaryMarkers) ? conf.secondaryMarkers : [],
+        geoMetadata: conf.geoMetadata && typeof conf.geoMetadata === 'object' ? conf.geoMetadata : {},
+        mapUpdatedAt: conf.mapUpdatedAt || storedLoc?.updatedAt || null,
+      },
+    };
+  };
+
+  app.get('/api/v1/shared-confidential-map/:token/', (req: Request, res: Response) => {
+    const lookup = findActiveShareByToken(String(req.params.token || ''));
+    if (!lookup.ok) {
+      return res.status(lookup.statusCode).json({ detail: lookup.detail });
+    }
+    const { share, prop } = lookup;
+
+    if (share.accessMode === 'passcode_protected') {
+      return res.status(401).json({
+        detail: 'برای مشاهده این نقشه محرمانه، وارد کردن کد دسترسی الزامی است.',
+        accessMode: 'passcode_protected',
+        requiresPasscode: true,
+        expiresAt: share.expiresAt,
+      });
+    }
+
+    // authorized_admin mode requires valid Admin JWT + confidential or properties permission
+    const auth = authorizeExpressAdmin(req, res, ['confidential', 'properties'], { crudAction: 'view' });
+    if (!auth) return;
+
+    const ts = nowIso();
+    share.viewCount += 1;
+    share.lastAccessedAt = ts;
+    share.updatedAt = ts;
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: ts,
+      actor: auth.account.fullName || auth.account.username,
+      propertyCode: prop.code,
+      action: 'مشاهده نقشه محرمانه از طریق لینک اشتراک مدیریتی',
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+
+    return res.json(buildScopedSharedMapPayload(share, prop));
+  });
+
+  app.post('/api/v1/shared-confidential-map/:token/verify/', (req: Request, res: Response) => {
+    const lookup = findActiveShareByToken(String(req.params.token || ''));
+    if (!lookup.ok) {
+      return res.status(lookup.statusCode).json({ detail: lookup.detail });
+    }
+    const { share, prop } = lookup;
+
+    if (share.accessMode === 'authorized_admin') {
+      const auth = authorizeExpressAdmin(req, res, ['confidential', 'properties'], { crudAction: 'view' });
+      if (!auth) return;
+      const ts = nowIso();
+      share.viewCount += 1;
+      share.lastAccessedAt = ts;
+      share.updatedAt = ts;
+      saveStore();
+      return res.json(buildScopedSharedMapPayload(share, prop));
+    }
+
+    const rateKey = `${getScopeKey(req)}:${share.id}`;
+    const nowMs = Date.now();
+    const curAttempt = sharePasscodeAttempts.get(rateKey);
+    if (curAttempt && curAttempt.lockedUntil > nowMs) {
+      return res.status(429).json({
+        detail: 'تعداد تلاش های ناموفق بیش از حد مجاز بوده است. لطفا دقایقی دیگر دوباره تلاش کنید.',
+      });
+    }
+
+    const passcode = String((req.body as Record<string, unknown> | undefined)?.passcode ?? '').trim();
+    if (!passcode) {
+      return res.status(400).json({ detail: 'وارد کردن کد دسترسی الزامی است.' });
+    }
+
+    if (!verifyAdminPassword(passcode, share.passcodeHash)) {
+      const windowExpired = !curAttempt || nowMs - curAttempt.windowStart > 10 * 60 * 1000;
+      const nextCount = windowExpired ? 1 : curAttempt.count + 1;
+      const lockedUntil = nextCount >= 5 ? nowMs + 10 * 60 * 1000 : 0;
+      sharePasscodeAttempts.set(rateKey, {
+        count: nextCount,
+        windowStart: windowExpired ? nowMs : curAttempt.windowStart,
+        lockedUntil,
+      });
+      return res.status(lockedUntil ? 429 : 403).json({
+        detail: lockedUntil
+          ? 'تعداد تلاش های ناموفق بیش از حد مجاز بوده است. لطفا دقایقی دیگر دوباره تلاش کنید.'
+          : 'کد دسترسی وارد شده صحیح نیست.',
+      });
+    }
+
+    sharePasscodeAttempts.delete(rateKey);
+    const ts = nowIso();
+    share.viewCount += 1;
+    share.lastAccessedAt = ts;
+    share.updatedAt = ts;
+    store.confidentialAccessLogs.unshift({
+      id: `clog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: ts,
+      actor: 'دریافت کننده لینک رمزدار',
+      propertyCode: prop.code,
+      action: `مشاهده نقشه محرمانه با کد دسترسی (${share.label || share.id})`,
+    });
+    if (store.confidentialAccessLogs.length > 300) store.confidentialAccessLogs.length = 300;
+    saveStore();
+
+    return res.json(buildScopedSharedMapPayload(share, prop));
   });
 
   // --- Customer Requests Centralized Flow ---
@@ -4063,212 +4723,34 @@ async function startServer() {
     });
   });
 
-  // --- Neshan Place Search & Reverse Geocoding Proxy (keeps Web Service key server-side) ---
-  const handleNeshanSearch = async (req: Request, res: Response) => {
-    const scopeKey = getScopeKey(req);
-    if (!checkNeshanRateLimit(scopeKey)) {
-      return res.status(429).json({
-        detail: 'تعداد درخواست های جستجوی مکان بیش از حد مجاز است. لطفا یک دقیقه دیگر تلاش کنید.',
-      });
-    }
-
-    const rawTerm = String(req.query.q ?? req.query.term ?? '').trim();
-    if (rawTerm.length < 2) {
-      return res.status(400).json({ detail: 'برای جستجوی مکان حداقل ۲ کاراکتر وارد کنید.' });
-    }
-    if (rawTerm.length > 120) {
-      return res.status(400).json({ detail: 'عبارت جستجو نباید بیش از ۱۲۰ کاراکتر باشد.' });
-    }
-
-    let biasLat = 38.0792;
-    let biasLng = 46.2887;
-    if (req.query.lat !== undefined && req.query.lng !== undefined) {
-      const checked = validateAndCoarsenCoords(req.query.lat, req.query.lng);
-      if (!checked.ok) {
-        return res.status(400).json({ detail: checked.detail });
-      }
-      biasLat = checked.latitude;
-      biasLng = checked.longitude;
-    }
-
-    const apiKey = resolveServerNeshanSearchKey();
-    if (!apiKey) {
-      return res.status(503).json({
-        detail:
-          'کلید وب سرویس جستجوی نشان (NESHAN_SEARCH_API_KEY) در تنظیمات سرور ثبت نشده است.',
-      });
-    }
-
-    const NESHAN_V3_ERROR_MESSAGES: Record<number, string> = {
-      400: 'درخواست جستجوی مکان نامعتبر است. لطفا عبارت جستجو و مرکز نقشه را بررسی کنید.',
-      401: 'کلید وب سرویس جستجوی نشان در سرور نامعتبر است.',
-      403: 'دسترسی وب سرویس جستجوی نشان مجاز نیست.',
-      429: 'سقف موقت درخواست به سرویس نشان تکمیل شده است. کمی بعد تلاش کنید.',
-      470: 'پارامتر جستجو یا موقعیت مرکز نقشه در فرمت استاندارد نیست.',
-      480: 'کلید وب سرویس نشان ارسال شده معتبر نیست.',
-      481: 'سهمیه درخواست سرویس نشان به پایان رسیده است.',
-      482: 'تعداد درخواست های همزمان بیش از سقف مجاز سرویس نشان است. لحظاتی بعد دوباره تلاش کنید.',
-      483: 'این کلید وب سرویس مجوز استفاده از سرویس جستجوی نشان را ندارد.',
-      484: 'کلید وب سرویس نشان با دامنه یا IP سرور مطابقت ندارد (محدودیت لیست سفید).',
-      485: 'سرویس جستجوی نشان برای این کلید موقتا غیرفعال است.',
-      500: 'سرویس جستجوی نشان با خطای داخلی موقت مواجه شد. لطفا دقایقی دیگر تلاش کنید.',
-    };
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-    try {
-      const url = new URL('https://api.neshan.org/v3/search');
-      url.searchParams.set(
-        'q',
-        JSON.stringify({
-          term: rawTerm,
-          center: {
-            latitude: Number(biasLat.toFixed(6)),
-            longitude: Number(biasLng.toFixed(6)),
-          },
-        }),
-      );
-
-      const upstream = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          'Api-Key': apiKey,
-          Accept: 'application/json',
-        },
-        signal: controller.signal,
-      });
-
-      if (!upstream.ok) {
-        const message =
-          NESHAN_V3_ERROR_MESSAGES[upstream.status] ||
-          `سرویس جستجوی نشان پاسخ خطا (${upstream.status}) بازگرداند.`;
-        return res.status(502).json({ detail: message });
-      }
-
-      const data = (await upstream.json()) as {
-        count?: number;
-        items?: Array<{
-          title?: string;
-          address?: string;
-          neighbourhood?: string;
-          region?: string;
-          type?: string;
-          category?: string;
-          poiHash?: string;
-          location?: { x?: number; y?: number };
-        }>;
-      };
-      const results = (Array.isArray(data.items) ? data.items : [])
-        .slice(0, 30)
-        .map((item) => {
-          const parsed = validateAndCoarsenCoords(item?.location?.y, item?.location?.x);
-          if (!parsed.ok) return null;
-          const rawCategory = String(item.category || '').trim().toLowerCase();
-          return {
-            title: String(item.title || '').trim() || 'مکان بدون عنوان',
-            address: String(item.address || '').trim(),
-            neighbourhood: String(item.neighbourhood || '').trim(),
-            region: String(item.region || '').trim(),
-            type: String(item.type || '').trim(),
-            category: rawCategory || 'place',
-            poiHash: String(item.poiHash || '').trim(),
-            lat: parsed.latitude,
-            lng: parsed.longitude,
-          };
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null);
-
-      const countVal =
-        typeof data.count === 'number' && Number.isFinite(data.count)
-          ? Math.max(data.count, results.length)
-          : results.length;
-      return res.json({ count: countVal, results, provider: 'neshan' });
-    } catch {
-      return res.status(502).json({
-        detail: 'امکان برقراری ارتباط با سرویس جستجوی نشان وجود ندارد.',
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  };
-
-  const handleNeshanReverse = async (req: Request, res: Response) => {
-    const scopeKey = getScopeKey(req);
-    if (!checkNeshanRateLimit(scopeKey)) {
-      return res.status(429).json({
-        detail: 'تعداد درخواست های موقعیت یابی بیش از حد مجاز است. لطفا یک دقیقه دیگر تلاش کنید.',
-      });
-    }
-
-    const checked = validateAndCoarsenCoords(req.query.lat, req.query.lng);
-    if (!checked.ok) {
-      return res.status(400).json({ detail: checked.detail });
-    }
-
-    const apiKey = resolveServerNeshanSearchKey();
-    if (!apiKey) {
-      return res.status(503).json({
-        detail:
-          'کلید وب سرویس نشان (NESHAN_SEARCH_API_KEY) در تنظیمات سرور ثبت نشده است.',
-      });
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-    try {
-      const url = new URL('https://api.neshan.org/v5/reverse');
-      url.searchParams.set('lat', checked.latitude.toFixed(6));
-      url.searchParams.set('lng', checked.longitude.toFixed(6));
-
-      const upstream = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          'Api-Key': apiKey,
-          Accept: 'application/json',
-        },
-        signal: controller.signal,
-      });
-
-      if (!upstream.ok) {
-        return res.status(502).json({
-          detail: 'سرویس تبدیل مختصات به آدرس نشان پاسخ معتبر نداد.',
-        });
-      }
-
-      const data = (await upstream.json()) as Record<string, unknown>;
-      return res.json({
-        formattedAddress: String(data.formatted_address || '').trim(),
-        neighbourhood: String(data.neighbourhood || '').trim(),
-        routeName: String(data.route_name || '').trim(),
-        city: String(data.city || '').trim(),
-        state: String(data.state || '').trim(),
-        lat: checked.latitude,
-        lng: checked.longitude,
-      });
-    } catch {
-      return res.status(502).json({
-        detail: 'امکان ارتباط با سرویس تبدیل مختصات نشان وجود ندارد.',
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  };
-
-  app.get('/api/v1/neshan/search/', handleNeshanSearch);
-  app.get('/api/neshan/search/', handleNeshanSearch);
-  app.get('/api/v1/neshan/reverse/', handleNeshanReverse);
-  app.get('/api/neshan/reverse/', handleNeshanReverse);
+  // --- OpenFreeMap & MapLibre Geo Services (Search, Reverse, Geocode, Route, Measure, Divisions, Settings) ---
+  registerExpressMapRoutes(app, {
+    getMapSettings: () => store.mapSettings,
+    setMapSettings: (next) => {
+      store.mapSettings = next;
+    },
+    saveStore,
+    getScopeKey,
+    checkRateLimit: checkMapServiceRateLimit,
+    authorizeAdmin: (req, res, requiredPermissions, options) =>
+      authorizeExpressAdmin(req, res, requiredPermissions as RequiredPermissionSpec, options),
+  });
 
   // --- Independent Admin Saved Locations CRUD (never affects Property locations) ---
   const listSavedLocationsHandler = (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'saved_locations')) return;
     const q = String(req.query.search ?? req.query.q ?? '').trim().toLowerCase();
+    const cat = String(req.query.category ?? '').trim().toLowerCase();
     let results = store.savedLocations.filter((loc) => !loc.isDeleted);
+    if (cat && cat !== 'all') {
+      results = results.filter((loc) => (loc.category || '').toLowerCase() === cat);
+    }
     if (q) {
       results = results.filter(
         (loc) =>
           loc.name.toLowerCase().includes(q) ||
-          loc.description.toLowerCase().includes(q),
+          loc.description.toLowerCase().includes(q) ||
+          (loc.address || '').toLowerCase().includes(q),
       );
     }
     results.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -4293,6 +4775,11 @@ async function startServer() {
     }
     const description =
       typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 1000) : '';
+    const category =
+      typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 80) : '';
+    const address =
+      typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 300) : '';
+    const polygon = sanitizePolygonPoints(req.body?.polygon);
     const now = nowIso();
     const created: StoredSavedLocation = {
       id: `loc-${crypto.randomUUID()}`,
@@ -4300,6 +4787,9 @@ async function startServer() {
       latitude: coords.latitude,
       longitude: coords.longitude,
       description,
+      ...(category ? { category } : {}),
+      ...(address ? { address } : {}),
+      ...(polygon.length >= 3 ? { polygon } : {}),
       createdBy: auth.account.username,
       createdAt: now,
       updatedAt: now,
@@ -4351,6 +4841,15 @@ async function startServer() {
         typeof req.body.description === 'string' ? req.body.description.trim().slice(0, 1000) : '';
     } else if (!isPatch) {
       found.description = '';
+    }
+    if (req.body?.category !== undefined) {
+      found.category = typeof req.body.category === 'string' ? req.body.category.trim().slice(0, 80) : '';
+    }
+    if (req.body?.address !== undefined) {
+      found.address = typeof req.body.address === 'string' ? req.body.address.trim().slice(0, 300) : '';
+    }
+    if (req.body?.polygon !== undefined) {
+      found.polygon = sanitizePolygonPoints(req.body.polygon);
     }
 
     found.updatedAt = nowIso();
@@ -5928,6 +6427,10 @@ async function startServer() {
         s.adPromptStructure = cleaned;
       }
     }
+    const rawDivarPrompt = body.divarPromptMaster ?? body.divar_prompt_master;
+    if (typeof rawDivarPrompt === 'string') {
+      s.divarPromptMaster = rawDivarPrompt.trim().replace(/\u200c/g, ' ') || DEFAULT_DIVAR_PROMPT_MASTER;
+    }
     s.updatedAt = nowIso();
     saveStore();
     res.json(buildAdminChatbotSettings());
@@ -6812,6 +7315,11 @@ async function startServer() {
     } else if (typeof body.includePriceInCaption === 'boolean') {
       cfg.includePriceInCaption = body.includePriceInCaption;
     }
+    if (typeof body.add_to_channel_enabled === 'boolean') {
+      cfg.addToChannelEnabled = body.add_to_channel_enabled;
+    } else if (typeof body.addToChannelEnabled === 'boolean') {
+      cfg.addToChannelEnabled = body.addToChannelEnabled;
+    }
 
     const rawAdmins = body.allowed_admin_ids ?? body.allowedAdminIds;
     if (Array.isArray(rawAdmins)) {
@@ -7095,6 +7603,105 @@ async function startServer() {
     });
   });
 
+  app.post('/api/v1/admin/bots/:platform/channels/verify/', async (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'bots')) return;
+    const rawPlatform = String(req.params.platform || '').trim();
+    if (!isSupportedBotPlatform(rawPlatform)) {
+      return res.status(404).json({ detail: 'پلتفرم ربات یافت نشد.' });
+    }
+    const platform: BotPlatform = rawPlatform;
+    const cfg = store.botRuntime[platform];
+    const body = (req.body || {}) as Record<string, unknown>;
+    const channelRef = String(body.channel_ref ?? body.channelRef ?? '').trim();
+    if (!channelRef) {
+      return res.status(400).json({
+        detail: 'شناسه یا نام کاربری کانال را وارد کنید.',
+        field: 'channel_ref',
+      });
+    }
+    const setAsDest = Boolean(body.set_as_destination ?? body.setAsDestination);
+    const encryptionSecret = telegramProxyAccessor.getEncryptionSecret();
+    try {
+      const result = await verifyAndRecordExpressBotChannel({
+        cfg,
+        channelRef,
+        setAsDestination: setAsDest,
+        addedVia: 'manual',
+        encryptionSecret,
+        proxyAccessor: telegramProxyAccessor,
+      });
+      saveStore();
+      return res.json({
+        ok: result.ok,
+        channel: result.channel,
+        error: result.error,
+        bot: serializeBotConfigForAdmin(cfg, encryptionSecret),
+      });
+    } catch (err) {
+      return res.status(400).json({
+        detail: err instanceof Error ? err.message : 'خطا در بررسی کانال.',
+      });
+    }
+  });
+
+  app.post(
+    '/api/v1/admin/bots/:platform/channels/select-destination/',
+    (req: Request, res: Response) => {
+      if (!authorizeExpressAdmin(req, res, 'bots')) return;
+      const rawPlatform = String(req.params.platform || '').trim();
+      if (!isSupportedBotPlatform(rawPlatform)) {
+        return res.status(404).json({ detail: 'پلتفرم ربات یافت نشد.' });
+      }
+      const platform: BotPlatform = rawPlatform;
+      const cfg = store.botRuntime[platform];
+      const body = (req.body || {}) as Record<string, unknown>;
+      const chatId = String(body.chat_id ?? body.chatId ?? '').trim();
+      if (!chatId) {
+        return res.status(400).json({ detail: 'شناسه کانال الزامی است.', field: 'chat_id' });
+      }
+      const matched = (cfg.connectedChannels || []).find(
+        (c) =>
+          c.chat_id.toLowerCase() === chatId.toLowerCase() ||
+          c.username.toLowerCase() === chatId.toLowerCase(),
+      );
+      if (matched && matched.status !== 'connected') {
+        return res.status(400).json({
+          detail: 'این کانال هنوز وضعیت متصل و آماده انتشار ندارد.',
+          field: 'chat_id',
+        });
+      }
+      cfg.destination = matched ? matched.username || matched.chat_id : chatId;
+      cfg.updatedAt = nowIso();
+      saveStore();
+      const encryptionSecret = telegramProxyAccessor.getEncryptionSecret();
+      return res.json({
+        bot: serializeBotConfigForAdmin(cfg, encryptionSecret),
+      });
+    },
+  );
+
+  app.delete(
+    '/api/v1/admin/bots/:platform/channels/:channelId/',
+    (req: Request, res: Response) => {
+      if (!authorizeExpressAdmin(req, res, 'bots')) return;
+      const rawPlatform = String(req.params.platform || '').trim();
+      if (!isSupportedBotPlatform(rawPlatform)) {
+        return res.status(404).json({ detail: 'پلتفرم ربات یافت نشد.' });
+      }
+      const platform: BotPlatform = rawPlatform;
+      const cfg = store.botRuntime[platform];
+      const channelId = decodeURIComponent(String(req.params.channelId || '').trim());
+      if (!removeExpressConnectedChannel(cfg, channelId)) {
+        return res.status(404).json({ detail: 'کانال مورد نظر در فهرست متصل این ربات یافت نشد.' });
+      }
+      saveStore();
+      const encryptionSecret = telegramProxyAccessor.getEncryptionSecret();
+      return res.json({
+        bot: serializeBotConfigForAdmin(cfg, encryptionSecret),
+      });
+    },
+  );
+
   function getExpressAdContactContext() {
     return extractContactContextFromStore(
       {
@@ -7133,9 +7740,14 @@ async function startServer() {
       title: prop.title,
       category_slug: prop.category,
       deal_type: prop.dealType,
+      province: prop.province || 'آذربایجان شرقی',
       city: prop.city,
       district: prop.district,
       public_location_label: prop.publicLocationLabel || '',
+      location_selected: Boolean(prop.locationSelected),
+      public_latitude: prop.publicLatitude ?? null,
+      public_longitude: prop.publicLongitude ?? null,
+      boundary_polygon: Array.isArray(prop.boundaryPolygon) ? prop.boundaryPolygon : [],
       area: prop.area,
       land_area: prop.landArea,
       bedrooms: prop.bedrooms,
@@ -7215,6 +7827,9 @@ async function startServer() {
         template_id: rendered.templateId,
         template_key: rendered.templateKey,
         template_name: rendered.templateName,
+        location_display_mode: rendered.locationDisplayMode,
+        location_included: rendered.locationDisplayMode !== 'none',
+        location_selected: Boolean(prop.locationSelected),
         used_fields: rendered.usedFields,
         skipped_fields: rendered.skippedFields,
         media_items: mediaSel.mediaItems.map(serializePreviewMediaItem),
@@ -7305,6 +7920,13 @@ async function startServer() {
       }
     }
 
+    const sendTelegramLocationPin =
+      body.send_location === true ||
+      body.sendLocation === true ||
+      (body.send_location !== false &&
+        body.sendLocation !== false &&
+        (tmpl.locationDisplayMode === 'approximate' || tmpl.locationDisplayMode === 'link_only'));
+
     try {
       const dispatched = await dispatchExpressBotTextPost({
         store: store as unknown as Parameters<typeof dispatchExpressBotTextPost>[0]['store'],
@@ -7317,6 +7939,10 @@ async function startServer() {
         actorLabel: auth.account.fullName || auth.account.username,
         proxyAccessor: telegramProxyAccessor,
         mediaFiles,
+        locationDisplayMode: tmpl.locationDisplayMode,
+        sendTelegramLocationPin,
+        publicLatitude: prop?.publicLatitude ?? null,
+        publicLongitude: prop?.publicLongitude ?? null,
       });
       saveStore();
       const job = dispatched.job;
@@ -7334,6 +7960,8 @@ async function startServer() {
         destination: job.destination,
         external_message_id: job.externalMessageId || '',
         status: job.status,
+        location_sent: dispatched.ok ? Boolean(dispatched.locationSent) : false,
+        location_warning: dispatched.ok ? dispatched.locationWarning || '' : '',
         last_error: job.message,
         updated_at: job.timestamp,
         created_at: job.timestamp,
@@ -7555,6 +8183,10 @@ async function startServer() {
     const rawText = String(body.rendered_text ?? body.renderedText ?? '').trim();
     const propertyId = String(body.property_id ?? body.propertyId ?? '').trim();
     const propertyCode = String(body.property_code ?? body.propertyCode ?? '').trim();
+    const targetPlatform =
+      String(body.target_platform ?? body.targetPlatform ?? 'standard').trim().toLowerCase() === 'divar'
+        ? 'divar'
+        : 'standard';
 
     if (!rawText) {
       return res.status(400).json({ detail: 'متن آگهی برای بهینه سازی الزامی است.' });
@@ -7596,6 +8228,7 @@ async function startServer() {
       rawText,
       actorLabel,
       propertyCode: matchedProp?.code || propertyCode,
+      targetPlatform,
     });
 
     try {

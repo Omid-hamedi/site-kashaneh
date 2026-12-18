@@ -522,16 +522,16 @@
 - دسترسی: `GET`: `IsAdminAuthenticated` | `POST/PUT/PATCH/DELETE`: `CanManageProperties`
 - رفتار: دریافت، ثبت، بروزرسانی یا پاک کردن مختصات دقیق (`latitude`, `longitude` تا ۶ رقم اعشار) در `PropertyConfidential` همراه با محاسبه خودکار مختصات تقریبی عمومی.
 
-3) GET `/api/v1/neshan/search/` و `/api/neshan/search/`
+3) GET `/api/v1/map/search/` و `/api/map/search/`
 - دسترسی: `AllowAny` (محدود شده با `ScopedRateThrottle` با نرخ `30/minute`)
 - Query Params: `?q=<عبارت حداقل ۲ کاراکتر>` (یا `term`) و اختیاری `lat`, `lng` برای تمرکز جستجو روی محدوده نقشه.
-- رفتار امنیتی: درخواست با کلید محرمانه سمت سرور (`NESHAN_SEARCH_API_KEY` یا `MAP_API_KEY`) به `https://api.neshan.org/v1/search` ارسال می شود و کلید هرگز به فرانت اند فرستاده نمی شود.
-- خروجی (200 OK): `{"results": [{"title": "...", "address": "...", "neighbourhood": "...", "region": "...", "type": "...", "category": "...", "lat": 38.061234, "lng": 46.351234}], "provider": "neshan"}`
+- رفتار امنیتی: درخواست سمت سرور به سرویس های `Nominatim` یا `Photon` ارسال می شود و از SSRF و rate-limit محافظت می شود.
+- خروجی (200 OK): `{"results": [{"title": "...", "address": "...", "neighbourhood": "...", "region": "...", "type": "...", "category": "...", "lat": 38.061234, "lng": 46.351234}], "provider": "nominatim"}`
 
-4) GET `/api/v1/neshan/reverse/` و `/api/neshan/reverse/`
+4) GET `/api/v1/map/reverse/` و `/api/map/reverse/`
 - دسترسی: `AllowAny` (`ScopedRateThrottle` با نرخ `30/minute`)
 - Query Params: `?lat=<float>&lng=<float>`
-- خروجی (200 OK): `{"formattedAddress": "...", "neighbourhood": "...", "routeName": "...", "city": "...", "state": "...", "lat": ..., "lng": ...}`
+- خروجی (200 OK): `{"formattedAddress": "...", "neighbourhood": "...", "routeName": "...", "city": "...", "state": "...", "lat": ..., "lng": ...}` (در صورت نبود داده از سرویس واقعی، فیلدها خالی برگردانده می شوند).
 
 5) GET, POST `/api/v1/admin/saved-locations/` و `/api/admin/saved-locations/`
 - دسترسی: `AdminJWTAuthentication` + `IsAdminAuthenticated`
@@ -560,7 +560,7 @@
 
 1) GET `/api/v1/admin/external-connections/`
 - دسترسی: `HasAdminPermission.for_keys("bots", "settings")` (`super_admin` یا مدیر دارای مجوز `bots` یا `settings`)
-- خروجی (200 OK): فهرست رجیستری سرویس های خارجی (`services` شامل `telegram`, `ai_providers`, `neshan`, `other_messengers`, `external_apis`)، سیاست مسیریابی تلگرام (`telegram_config`)، فهرست پروکسی های ثبت شده با رمز ماسک شده (`telegram_proxies`)، ماتریس پروتکل های پشتیبانی شده (`protocols`)، توضیح فنی عدم پشتیبانی MTProto در Bot API (`mtproto_support`) و آخرین رویدادها و تغییر مسیرهای Failover (`recent_events`).
+- خروجی (200 OK): فهرست رجیستری سرویس های خارجی (`services` شامل `telegram`, `ai_providers`, `maps`, `other_messengers`, `external_apis`)، سیاست مسیریابی تلگرام (`telegram_config`)، فهرست پروکسی های ثبت شده با رمز ماسک شده (`telegram_proxies`)، ماتریس پروتکل های پشتیبانی شده (`protocols`)، توضیح فنی عدم پشتیبانی MTProto در Bot API (`mtproto_support`) و آخرین رویدادها و تغییر مسیرهای Failover (`recent_events`).
 
 2) PATCH, PUT `/api/v1/admin/external-connections/telegram/config/`
 - دسترسی: `HasAdminPermission.for_keys("bots", "settings")`

@@ -115,9 +115,10 @@ class CentralBackendConfig:
     office_support_phone: str
     office_address: str
     office_working_hours: str
-    map_provider: str
-    map_api_key: str
-    neshan_search_api_key: str
+    map_engine: str
+    default_map_style_id: str
+    geocoding_provider: str
+    routing_provider: str
     default_map_center_lat: float
     default_map_center_lng: float
     default_map_zoom: int
@@ -146,8 +147,6 @@ class CentralBackendConfig:
     def to_masked_admin_dict(self) -> dict[str, object]:
         """Return central settings safe for Admin panel inspection with secrets masked."""
         data = asdict(self)
-        data["map_api_key"] = mask_secret(self.map_api_key)
-        data["neshan_search_api_key"] = mask_secret(self.neshan_search_api_key)
         data["sms"]["api_key"] = mask_secret(self.sms.api_key)
         data["telegram"]["token_or_secret"] = mask_secret(self.telegram.token_or_secret)
         data["rubika"]["token_or_secret"] = mask_secret(self.rubika.token_or_secret)
@@ -236,16 +235,13 @@ def load_central_config() -> CentralBackendConfig:
         office_working_hours=env_str(
             "OFFICE_WORKING_HOURS", "شنبه تا پنجشنبه ۹ الی ۱۹ (قابل تغییر از پنل)"
         ),
-        map_provider=env_str("MAP_PROVIDER", "neshan"),
-        map_api_key=env_str("MAP_API_KEY", ""),
-        neshan_search_api_key=(
-            env_str("NESHAN_SEARCH_API_KEY", "")
-            or env_str("NESHAN_SERVICE_API_KEY", "")
-            or env_str("MAP_API_KEY", "")
-        ),
+        map_engine=env_str("MAP_ENGINE", "openfreemap"),
+        default_map_style_id=env_str("MAP_DEFAULT_STYLE_ID", "liberty"),
+        geocoding_provider=env_str("MAP_GEOCODING_PROVIDER", "nominatim"),
+        routing_provider=env_str("MAP_ROUTING_PROVIDER", "osrm"),
         default_map_center_lat=env_float("DEFAULT_MAP_CENTER_LAT", 38.0792),
         default_map_center_lng=env_float("DEFAULT_MAP_CENTER_LNG", 46.2887),
-        default_map_zoom=env_int("DEFAULT_MAP_ZOOM", 13),
+        default_map_zoom=env_int("DEFAULT_MAP_ZOOM", 12),
         max_admin_accounts=env_int("MAX_ADMIN_ACCOUNTS", 100),
         otp_expiry_seconds=env_int("OTP_EXPIRY_SECONDS", 120),
         otp_resend_cooldown_seconds=env_int("OTP_RESEND_COOLDOWN_SECONDS", 60),

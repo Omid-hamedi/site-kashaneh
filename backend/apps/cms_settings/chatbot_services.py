@@ -84,6 +84,12 @@ DEFAULT_AD_PROMPT_STRUCTURE = [
     "فراخوان تماس با دفتر املاک کاشانه",
 ]
 
+DEFAULT_DIVAR_PROMPT_MASTER = (
+    "متن آگهی ملک را با رعایت استانداردهای انتشار آگهی در پلتفرم دیوار بازنویسی کن: "
+    "عنوان کوتاه، شفاف و دقیق (شامل نوع ملک، متراژ و محله)، متن بدنه خلاصه و ساختارمند بدون لینک کانال یا ربات، "
+    "و حفظ دقیق تمام اعداد، قیمت، متراژ، طبقه، کد ملک و شرایط معامله بدون تغییر یا حذف."
+)
+
 
 def serialize_chatbot_admin_settings(cfg: ChatbotSettings) -> dict[str, object]:
     raw_key = resolve_chatbot_api_key(cfg)
@@ -105,6 +111,7 @@ def serialize_chatbot_admin_settings(cfg: ChatbotSettings) -> dict[str, object]:
         "ad_prompt_paragraph_style": cfg.ad_prompt_paragraph_style or "balanced",
         "ad_prompt_tone_style": cfg.ad_prompt_tone_style or "formal",
         "ad_prompt_structure": structure,
+        "divar_prompt_master": getattr(cfg, "divar_prompt_master", "") or DEFAULT_DIVAR_PROMPT_MASTER,
         "last_connection_status": cfg.last_connection_status,
         "last_tested_at": cfg.last_tested_at.isoformat() if cfg.last_tested_at else None,
         "last_error_message": cfg.last_error_message,
@@ -716,61 +723,114 @@ def _looks_like_ai_privacy_refusal(reply_text: str, raw_input: str) -> bool:
     return False
 
 
+def _structured_polish_divar_fallback(raw_text: str) -> str:
+    import re
+
+    lines: list[str] = []
+    for raw_ln in raw_text.splitlines():
+        clean_ln = raw_ln.strip()
+        if not clean_ln:
+            continue
+        # Remove telegram/rubika channel links and promo hashtags unsuitable for Divar
+        if re.search(r"(https?://\S+|t\.me/|rubika\.ir/|@\w+)", clean_ln, re.IGNORECASE):
+            continue
+        clean_ln = clean_ln.lstrip("🏡✨📍📐💰📞🔹▫️•*-# ").strip()
+        if clean_ln:
+            lines.append(clean_ln)
+    if not lines:
+        return raw_text.replace("\u200c", " ").strip()
+    title = lines[0][:70]
+    body_lines = [f"- {ln}" for ln in lines[1:]]
+    parts = [f"عنوان پیشنهادی دیوار:\n{title}"]
+    if body_lines:
+        parts.append("متن آگهی دیوار:\n" + "\n".join(body_lines))
+    return "\n\n".join(parts).replace("\u200c", " ").strip()
+
+
 def polish_ad_text_with_chatbot(
     *,
     raw_text: str,
     actor_label: str,
     property_code: str = "",
+    target_platform: str = "standard",
 ) -> dict[str, object]:
     cfg = get_or_init_chatbot_settings()
     clean_input = raw_text.strip()
     if not clean_input:
         raise ValueError("متن آگهی برای بهینه سازی نمی تواند خالی باشد.")
 
+    normalized_platform = "divar" if str(target_platform or "").strip().lower() == "divar" else "standard"
     api_key = resolve_chatbot_api_key(cfg)
-    structure = cfg.ad_prompt_structure if isinstance(cfg.ad_prompt_structure, list) and cfg.ad_prompt_structure else list(DEFAULT_AD_PROMPT_STRUCTURE)
-    emoji_map = {
-        "none": "بدون استفاده از هیچ گونه ایموجی",
-        "balanced": "استفاده متعادل و حرفه ای از ایموجی های مرتبط",
-        "high": "استفاده پرانرژی و جذاب از ایموجی های مرتبط در ابتدای بخش ها",
-    }
-    para_map = {
-        "compact": "فاصله گذاری فشرده و تک خطی بین خطوط",
-        "balanced": "بندبندی متعادل و استاندارد با تفکیک منطقی بخش ها",
-        "spacious": "بندبندی باز با یک خط خالی بین هر بخش برای خوانایی حداکثری",
-    }
-    tone_map = {
-        "formal": "رسمی، دقیق، کارشناسی و محترمانه",
-        "persuasive": "ترغیبی، فروش محور و دعوت کننده به بازدید",
-        "luxury": "لوکس، ممتاز و حرفه ای مناسب فایل های خاص",
-    }
 
-    system_prompt = (
-        f"{cfg.ad_prompt_master.strip()}\n\n"
-        f"تنظیمات سبک خروجی:\n"
-        f"- سطح ایموجی: {emoji_map.get(cfg.ad_prompt_emoji_level, emoji_map['balanced'])}\n"
-        f"- فاصله گذاری پاراگراف: {para_map.get(cfg.ad_prompt_paragraph_style, para_map['balanced'])}\n"
-        f"- لحن نگارش: {tone_map.get(cfg.ad_prompt_tone_style, tone_map['formal'])}\n"
-        f"- ساختار پیشنهادی بخش ها: {' -> '.join(str(s) for s in structure)}\n\n"
-        "زمینه مجاز داده ها:\n"
-        "تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک (آپارتمان، حیاط، باغ و ویلا، زمین، مغازه، سوله)، طبقه، متراژ، کد ملک، محله، قیمت و اطلاعات تماس دفتر املاک، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n\n"
-        "قوانین حیاتی و غیرقابل نقض:\n"
-        "1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n"
-        "2. هیچ اطلاعات محرمانه اضافی خارج از متن خام (مانند نام یا تلفن شخصی مالک) اضافه نکن.\n"
-        "3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان."
-    )
+    if normalized_platform == "divar":
+        divar_prompt = (getattr(cfg, "divar_prompt_master", "") or DEFAULT_DIVAR_PROMPT_MASTER).strip()
+        system_prompt = (
+            f"{divar_prompt}\n\n"
+            "قالب و استاندارد انتشار در دیوار:\n"
+            "- خروجی را با دو بخش واضح «عنوان پیشنهادی دیوار» (کوتاه، شفاف، بدون ایموجی یا کلمات اغراق آمیز) و «متن آگهی دیوار» (پاراگراف های کوتاه و بولت های تمیز) تنظیم کن.\n"
+            "- از ایموجی زیاد، هشتگ، لینک کانال تلگرام/روبیکا و آیدی شبکه اجتماعی خودداری کن.\n"
+            "- تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک، طبقه، متراژ، کد ملک، محله، قیمت و شماره دفتر، داده های عمومی آگهی ملکی هستند.\n"
+            "- هیچ عدد، قیمت، متراژ، طبقه، سال ساخت، کد ملک یا شماره تماسی را تغییر نده و حذف نکن.\n"
+            "- هرگز از نیم فاصله استفاده نکن."
+        )
+    else:
+        structure = cfg.ad_prompt_structure if isinstance(cfg.ad_prompt_structure, list) and cfg.ad_prompt_structure else list(DEFAULT_AD_PROMPT_STRUCTURE)
+        emoji_map = {
+            "none": "بدون استفاده از هیچ گونه ایموجی",
+            "balanced": "استفاده متعادل و حرفه ای از ایموجی های مرتبط",
+            "high": "استفاده پرانرژی و جذاب از ایموجی های مرتبط در ابتدای بخش ها",
+        }
+        para_map = {
+            "compact": "فاصله گذاری فشرده و تک خطی بین خطوط",
+            "balanced": "بندبندی متعادل و استاندارد با تفکیک منطقی بخش ها",
+            "spacious": "بندبندی باز با یک خط خالی بین هر بخش برای خوانایی حداکثری",
+        }
+        tone_map = {
+            "formal": "رسمی، دقیق، کارشناسی و محترمانه",
+            "persuasive": "ترغیبی، فروش محور و دعوت کننده به بازدید",
+            "luxury": "لوکس، ممتاز و حرفه ای مناسب فایل های خاص",
+        }
+
+        system_prompt = (
+            f"{cfg.ad_prompt_master.strip()}\n\n"
+            f"تنظیمات سبک خروجی:\n"
+            f"- سطح ایموجی: {emoji_map.get(cfg.ad_prompt_emoji_level, emoji_map['balanced'])}\n"
+            f"- فاصله گذاری پاراگراف: {para_map.get(cfg.ad_prompt_paragraph_style, para_map['balanced'])}\n"
+            f"- لحن نگارش: {tone_map.get(cfg.ad_prompt_tone_style, tone_map['formal'])}\n"
+            f"- ساختار پیشنهادی بخش ها: {' -> '.join(str(s) for s in structure)}\n\n"
+            "زمینه مجاز داده ها:\n"
+            "تمام اطلاعات موجود در متن خام آگهی شامل نوع ملک (آپارتمان، حیاط، باغ و ویلا، زمین، مغازه، سوله)، طبقه، متراژ، کد ملک، محله، قیمت و اطلاعات تماس دفتر املاک، داده های عمومی آگهی ملکی هستند و هرگز نباید به بهانه حریم خصوصی رد شوند.\n\n"
+            "قوانین حیاتی و غیرقابل نقض:\n"
+            "1. هیچ عدد، مبلغ قیمت، رهن، اجاره، متراژ، طبقه، سال ساخت، کد ملک، محله یا شماره تماسی را تغییر نده، حذف نکن و عدد جدیدی از خودت نساز.\n"
+            "2. هیچ اطلاعات محرمانه اضافی خارج از متن خام (مانند نام یا تلفن شخصی مالک) اضافه نکن.\n"
+            "3. هرگز از نیم فاصله استفاده نکن و فقط متن نهایی آماده انتشار آگهی را برگردان."
+        )
+
+    def _make_fallback(text_in: str) -> str:
+        if normalized_platform == "divar":
+            return _structured_polish_divar_fallback(text_in)
+        return _structured_polish_ad_fallback(text_in, cfg).replace("\u200c", " ")
 
     if not api_key or not cfg.api_base_url.strip() or not cfg.model_name.strip():
-        fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
         return {
-            "polished_text": fallback_text,
+            "polished_text": _make_fallback(clean_input),
             "used_ai_model": False,
             "mode": "structured_fallback",
-            "notice": "کلید یا پیکربندی فعال مدل هوش مصنوعی یافت نشد؛ متن بر اساس قواعد ساختار و بندبندی تنظیم شده در پنل مرتب سازی شد.",
+            "target_platform": normalized_platform,
+            "notice": (
+                "کلید فعال هوش مصنوعی تنظیم نشده است؛ خروجی استاندارد مخصوص دیوار با حفظ تمام اعداد ساخته شد."
+                if normalized_platform == "divar"
+                else "کلید یا پیکربندی فعال مدل هوش مصنوعی یافت نشد؛ متن بر اساس قواعد ساختار و بندبندی تنظیم شده در پنل مرتب سازی شد."
+            ),
         }
 
     timeout_s = load_central_config().chatbot.timeout_seconds
     try:
+        user_msg = (
+            f"متن خام آگهی جهت تبدیل به نسخه مخصوص انتشار در دیوار:\n\n{clean_input}"
+            if normalized_platform == "divar"
+            else f"متن خام آگهی جهت بهینه سازی:\n\n{clean_input}"
+        )
         reply, tokens_used, latency_ms, _draft = _dispatch_provider_call(
             provider=cfg.provider,
             api_base_url=cfg.api_base_url,
@@ -778,17 +838,17 @@ def polish_ad_text_with_chatbot(
             model_name=cfg.model_name,
             system_prompt=system_prompt,
             history_messages=[],
-            user_message=f"متن خام آگهی جهت بهینه سازی:\n\n{clean_input}",
+            user_message=user_msg,
             max_tokens=max(300, min(2500, cfg.max_tokens)),
             timeout_seconds=timeout_s,
         )
         polished = reply.replace("\u200c", " ").strip()
         if _looks_like_ai_privacy_refusal(polished, clean_input):
-            fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
             return {
-                "polished_text": fallback_text,
+                "polished_text": _make_fallback(clean_input),
                 "used_ai_model": False,
                 "mode": "structured_fallback",
+                "target_platform": normalized_platform,
                 "notice": "برای جلوگیری از محدودیت های اشتباه مدل، متن آگهی بدون تغییر اعداد و به صورت ساختارمند بهینه سازی شد.",
             }
         orig_nums = _extract_numeric_tokens_fa_en(clean_input)
@@ -796,11 +856,11 @@ def polish_ad_text_with_chatbot(
         missing_nums = [n for n in orig_nums if n not in new_nums]
         code_ok = not property_code or (property_code in polished)
         if missing_nums or not code_ok:
-            fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
             return {
-                "polished_text": fallback_text,
+                "polished_text": _make_fallback(clean_input),
                 "used_ai_model": False,
                 "mode": "structured_fallback",
+                "target_platform": normalized_platform,
                 "notice": "برای حفظ صددرصدی دقت اعداد و کد ملک، نسخه ساختارمند بدون تغییر مقادیر اعمال شد.",
             }
         ChatbotUsageLog.objects.create(
@@ -817,6 +877,7 @@ def polish_ad_text_with_chatbot(
             "polished_text": polished,
             "used_ai_model": True,
             "mode": "llm",
+            "target_platform": normalized_platform,
             "notice": "",
         }
     except Exception as exc:
@@ -830,10 +891,10 @@ def polish_ad_text_with_chatbot(
             status=ChatbotUsageLog.Status.FAILED,
             error_detail=err_msg,
         )
-        fallback_text = _structured_polish_ad_fallback(clean_input, cfg).replace("\u200c", " ")
         return {
-            "polished_text": fallback_text,
+            "polished_text": _make_fallback(clean_input),
             "used_ai_model": False,
             "mode": "structured_fallback",
+            "target_platform": normalized_platform,
             "notice": f"ارتباط با سرویس هوش مصنوعی برقرار نشد ({err_msg})؛ بهینه سازی ساختاری انجام شد.",
         }

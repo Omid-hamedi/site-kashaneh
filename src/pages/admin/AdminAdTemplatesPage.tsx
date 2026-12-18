@@ -9,6 +9,7 @@ import {
   Eye,
   Filter,
   History,
+  MapPin,
   Plus,
   RefreshCw,
   Save,
@@ -18,9 +19,9 @@ import {
   Trash2,
   X,
   Image as ImageIcon,
-  Film,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminMediaPreviewGrid } from '../../components/admin/AdminMediaPreviewGrid';
 import { AdminSection } from '../../components/admin/AdminSection';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Badge } from '../../components/ui/Badge';
@@ -41,6 +42,7 @@ import type {
   AdTemplateDealType,
   AdTemplateFieldCatalogItem,
   AdTemplateFieldConfig,
+  AdTemplateLocationDisplayMode,
   AdTemplateMediaOrder,
   AdTemplatePreviewResult,
   AdTemplateWritePayload,
@@ -168,6 +170,8 @@ interface EditorState {
   maxImages: number;
   includeVideo: boolean;
   mediaOrder: AdTemplateMediaOrder;
+  locationDisplayMode: AdTemplateLocationDisplayMode;
+  includeMapLink: boolean;
   sortOrder: number;
   fieldsConfig: AdTemplateFieldConfig[];
 }
@@ -194,6 +198,8 @@ function templateToEditor(tmpl: AdTemplate): EditorState {
     maxImages: tmpl.maxImages ?? 5,
     includeVideo: tmpl.includeVideo ?? false,
     mediaOrder: tmpl.mediaOrder ?? 'primary_first',
+    locationDisplayMode: tmpl.locationDisplayMode ?? 'city_neighbourhood',
+    includeMapLink: tmpl.includeMapLink ?? false,
     sortOrder: tmpl.sortOrder,
     fieldsConfig: tmpl.fieldsConfig.map((f) => ({ ...f })),
   };
@@ -226,6 +232,8 @@ function emptyEditor(overrides?: {
     maxImages: 5,
     includeVideo: false,
     mediaOrder: 'primary_first',
+    locationDisplayMode: 'city_neighbourhood',
+    includeMapLink: false,
     sortOrder: 120,
     fieldsConfig: [
       {
@@ -390,6 +398,10 @@ export function AdminAdTemplatesPage() {
   const [polishResult, setPolishResult] = useState<AdPolishResult | null>(null);
   const [editedPolishedText, setEditedPolishedText] = useState('');
   const [copiedPolished, setCopiedPolished] = useState(false);
+  const [divarPolishing, setDivarPolishing] = useState(false);
+  const [divarResult, setDivarResult] = useState<AdPolishResult | null>(null);
+  const [editedDivarText, setEditedDivarText] = useState('');
+  const [copiedDivar, setCopiedDivar] = useState(false);
   const [downloadingZip, setDownloadingZip] = useState(false);
 
   const previewRequestSeq = useRef(0);
@@ -578,6 +590,8 @@ export function AdminAdTemplatesPage() {
           maxImages: currentEditor.maxImages,
           includeVideo: currentEditor.includeVideo,
           mediaOrder: currentEditor.mediaOrder,
+          locationDisplayMode: currentEditor.locationDisplayMode,
+          includeMapLink: currentEditor.includeMapLink,
           fieldsConfig: currentEditor.fieldsConfig,
         };
 
@@ -688,6 +702,8 @@ export function AdminAdTemplatesPage() {
         maxImages: Math.max(0, Math.min(10, Number(editor.maxImages) || 0)),
         includeVideo: editor.includeVideo,
         mediaOrder: editor.mediaOrder,
+        locationDisplayMode: editor.locationDisplayMode,
+        includeMapLink: editor.includeMapLink,
         sortOrder: Number(editor.sortOrder) || 100,
         fieldsConfig: editor.fieldsConfig,
       };
@@ -860,6 +876,48 @@ export function AdminAdTemplatesPage() {
       setCopiedPolished(true);
       showToast('کپی شد', 'متن بهینه شده آگهی در کلیپ بورد ذخیره شد.', 'success');
       window.setTimeout(() => setCopiedPolished(false), 2000);
+    } catch {
+      showToast('کپی ناموفق', 'دسترسی به کلیپ بورد در مرورگر مسدود است.', 'error');
+    }
+  };
+
+  const handleGenerateForDivar = async () => {
+    if (!previewResult?.renderedText) return;
+    setDivarPolishing(true);
+    try {
+      const res = await kashanehApi.polishAdWithChatbot({
+        renderedText: previewResult.renderedText,
+        propertyId: selectedPreviewProperty?.id || previewPropertyId || undefined,
+        propertyCode: previewResult.propertyCode || selectedPreviewProperty?.code || undefined,
+        targetPlatform: 'divar',
+      });
+      setDivarResult(res);
+      setEditedDivarText(res.polishedText);
+      showToast(
+        'متن مخصوص دیوار آماده شد',
+        res.usedAiModel
+          ? 'خروجی اختصاصی مطابق استانداردهای انتشار در دیوار تولید شد.'
+          : 'نسخه ساختارمند مخصوص دیوار آماده گردید.',
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در تولید متن مخصوص دیوار',
+        err instanceof Error ? err.message : 'ارتباط با سرویس چت بات برقرار نشد.',
+        'error'
+      );
+    } finally {
+      setDivarPolishing(false);
+    }
+  };
+
+  const handleCopyDivar = async () => {
+    if (!editedDivarText.trim()) return;
+    try {
+      await navigator.clipboard.writeText(editedDivarText.trim());
+      setCopiedDivar(true);
+      showToast('کپی شد', 'متن آگهی مخصوص دیوار در کلیپ بورد ذخیره شد.', 'success');
+      window.setTimeout(() => setCopiedDivar(false), 2000);
     } catch {
       showToast('کپی ناموفق', 'دسترسی به کلیپ بورد در مرورگر مسدود است.', 'error');
     }
@@ -1146,12 +1204,14 @@ export function AdminAdTemplatesPage() {
                   </Button>
                   <Button
                     size="sm"
-                    variant="gold"
-                    disabled={!previewResult?.renderedText}
-                    onClick={() => void handleCopyPreview()}
+                    variant="outline"
+                    disabled={!previewResult?.renderedText || divarPolishing}
+                    isLoading={divarPolishing}
+                    onClick={() => void handleGenerateForDivar()}
+                    className="border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800/60 dark:text-rose-300 dark:hover:bg-rose-950/30"
                   >
-                    {copiedPreview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedPreview ? 'کپی شد' : 'کپی متن آگهی'}
+                    <Sparkles className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                    مخصوص دیوار
                   </Button>
                 </div>
               }
@@ -1190,6 +1250,20 @@ export function AdminAdTemplatesPage() {
               )}
 
               <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+                  <span className="text-xs font-extrabold text-[#0B1F3A] dark:text-[#E2C265]">
+                    متن نهایی آگهی
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="gold"
+                    disabled={!previewResult?.renderedText}
+                    onClick={() => void handleCopyPreview()}
+                  >
+                    {copiedPreview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedPreview ? 'کپی شد' : 'کپی متن آگهی'}
+                  </Button>
+                </div>
                 {previewResult ? (
                   <>
                     <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap font-sans text-xs leading-7 text-slate-800 dark:text-slate-100">
@@ -1263,6 +1337,51 @@ export function AdminAdTemplatesPage() {
                 </div>
               )}
 
+              {divarResult && (
+                <div className="mt-3 rounded-2xl border border-rose-300/80 bg-rose-50/70 p-4 dark:border-rose-800/50 dark:bg-[#19101c]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                      <span className="text-xs font-extrabold text-rose-900 dark:text-rose-200">
+                        خروجی اختصاصی مخصوص انتشار در دیوار
+                      </span>
+                      <Badge variant={divarResult.usedAiModel ? 'success' : 'gold'}>
+                        {divarResult.usedAiModel ? 'پرامپت دیوار (هوش مصنوعی)' : 'قالب ساختارمند دیوار'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="gold" onClick={() => void handleCopyDivar()}>
+                        {copiedDivar ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedDivar ? 'کپی شد' : 'کپی متن دیوار'}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => setDivarResult(null)}
+                        aria-label="بستن خروجی دیوار"
+                        className="cursor-pointer rounded-lg p-1 text-slate-500 hover:bg-rose-200/60 dark:hover:bg-rose-950/60"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  {divarResult.notice && (
+                    <p className="mt-2 rounded-xl border border-rose-200 bg-white/80 px-3 py-1.5 text-[11px] text-rose-800 dark:border-rose-900/50 dark:bg-[#0B172A] dark:text-rose-300">
+                      {divarResult.notice}
+                    </p>
+                  )}
+                  <Textarea
+                    rows={8}
+                    value={editedDivarText}
+                    onChange={(e) => setEditedDivarText(e.target.value)}
+                    className="mt-3 bg-white text-xs leading-7 dark:bg-[#060F1D]"
+                  />
+                </div>
+              )}
+
               {/* Property Archive Media Attachment Preview */}
               {previewResult && (previewResult.availableMedia?.length ?? 0) > 0 && (
                 <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-[#060F1D]">
@@ -1299,77 +1418,18 @@ export function AdminAdTemplatesPage() {
                       )}
                     </div>
                   </div>
-                  <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    {(previewResult.availableMedia ?? []).map((media) => {
-                      const activeOrderList =
+                  <div className="mt-2.5">
+                    <AdminMediaPreviewGrid
+                      items={previewResult.availableMedia ?? []}
+                      selectedIds={
                         previewMediaIds !== null
                           ? previewMediaIds
-                          : (previewResult.mediaItems ?? []).map((m) => m.id);
-                      const selIdx = activeOrderList.indexOf(media.id);
-                      const isIncluded = selIdx >= 0;
-                      return (
-                        <div
-                          key={media.id}
-                          className={cn(
-                            'rounded-xl border p-1.5 transition',
-                            isIncluded
-                              ? 'border-[#C59B27] bg-white dark:bg-[#0B172A]'
-                              : 'border-slate-200 bg-slate-100/60 opacity-60 dark:border-slate-800 dark:bg-[#0B172A]/40'
-                          )}
-                        >
-                          <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-slate-950">
-                            {media.mediaType === 'video' ? (
-                              <div className="flex h-full w-full items-center justify-center text-white">
-                                <Film className="h-6 w-6 text-[#C59B27]" />
-                              </div>
-                            ) : (
-                              <SafeImage src={media.thumbnailUrl || media.url} alt={media.altText || media.title} />
-                            )}
-                            {media.isPrimary && (
-                              <span className="absolute top-1 right-1 rounded bg-[#C59B27] px-1 py-0.5 text-[9px] font-bold text-[#060F1D]">
-                                اصلی
-                              </span>
-                            )}
-                            {isIncluded && (
-                              <span className="absolute bottom-1 left-1 rounded bg-[#0B1F3A]/90 px-1.5 py-0.5 text-[9px] font-bold text-white tabular-nums">
-                                #{toPersianDigits(selIdx + 1)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1.5 flex items-center justify-between gap-1">
-                            <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200">
-                              <input
-                                type="checkbox"
-                                checked={isIncluded}
-                                onChange={() => handleTogglePreviewMedia(media.id)}
-                                className="h-3.5 w-3.5 accent-[#C59B27]"
-                              />
-                              <span>انتخاب</span>
-                            </label>
-                            {isIncluded && (
-                              <div className="flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  disabled={selIdx === 0}
-                                  onClick={() => handleMovePreviewMedia(media.id, -1)}
-                                  className="cursor-pointer rounded border border-slate-200 p-0.5 text-slate-600 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300"
-                                >
-                                  <ArrowUp className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={selIdx === activeOrderList.length - 1}
-                                  onClick={() => handleMovePreviewMedia(media.id, 1)}
-                                  className="cursor-pointer rounded border border-slate-200 p-0.5 text-slate-600 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300"
-                                >
-                                  <ArrowDown className="h-3 w-3" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                          : (previewResult.mediaItems ?? []).map((m) => m.id)
+                      }
+                      onToggle={handleTogglePreviewMedia}
+                      onMove={handleMovePreviewMedia}
+                      maxHeightClass="max-h-[280px] sm:max-h-[320px]"
+                    />
                   </div>
                 </div>
               )}
@@ -1768,6 +1828,50 @@ export function AdminAdTemplatesPage() {
                         <option value="videos_first">ابتدا ویدئو سپس تصاویر</option>
                       </Select>
                     </div>
+                  </div>
+
+                  {/* Location Display Mode & OpenFreeMap Link Settings */}
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
+                    <div className="mb-3 flex items-center gap-2">
+                      <MapPin className="h-4 w-4 text-[#C59B27]" />
+                      <h3 className="text-xs font-extrabold text-[#0B1F3A] dark:text-white">
+                        سیاست نمایش موقعیت مکانی و نقشه در متن آگهی
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Select
+                        label="سطح نمایش موقعیت مکانی"
+                        value={editor.locationDisplayMode}
+                        onChange={(e) =>
+                          setEditor({
+                            ...editor,
+                            locationDisplayMode: e.target.value as AdTemplateLocationDisplayMode,
+                          })
+                        }
+                      >
+                        <option value="none">بدون نمایش موقعیت مکانی</option>
+                        <option value="city_neighbourhood">فقط شهر و محله (عمومی و امن)</option>
+                        <option value="approximate">محدوده تقریبی و مختصات جابجا شده</option>
+                        <option value="link_only">فقط لینک نقشه تقریبی</option>
+                        <option value="exact_internal">موقعیت دقیق (صرفا خروجی داخلی مدیر)</option>
+                      </Select>
+                      <div className="flex items-center sm:pt-5">
+                        <Switch
+                          checked={editor.includeMapLink}
+                          disabled={editor.locationDisplayMode === 'none'}
+                          onChange={(v) => setEditor({ ...editor, includeMapLink: v })}
+                          label="درج لینک مشاهده محدوده روی نقشه OpenStreetMap"
+                        />
+                      </div>
+                    </div>
+                    {editor.locationDisplayMode === 'exact_internal' && (
+                      <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>
+                          هشدار امنیتی: حالت «موقعیت دقیق» فقط برای استفاده داخلی مدیران مجاز است و سامانه به صورت خودکار از نشت آدرس و مختصات دقیق در کانال های عمومی، تلگرام و روبیکا جلوگیری می کند.
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Field Builder */}

@@ -26,17 +26,27 @@ from apps.media_files.storage import PhysicalMediaDeletionError
 
 from .deletion_service import permanently_purge_property
 from .models import (
+    ConfidentialMapShareLink,
     DynamicFieldDefinition,
     DynamicFieldOption,
     Property,
     PropertyCategory,
+    PropertyConfidential,
     SavedLocation,
 )
-from .neshan_service import (
-    NeshanConfigError,
-    NeshanUpstreamError,
-    reverse_geocode_neshan,
-    search_neshan_places_v3,
+from .map_service import (
+    MapConfigError,
+    MapServiceUnavailableError,
+    MapUpstreamError,
+    check_map_services_status,
+    compute_map_route,
+    geocode_map_address,
+    list_iran_province_cities,
+    list_iran_provinces,
+    measure_map_geometry,
+    reverse_geocode_map,
+    sanitize_polygon_points,
+    search_map_places,
 )
 from .pagination import KashanehPagination
 from .search import (
@@ -45,6 +55,9 @@ from .search import (
     validate_search_filters,
 )
 from .serializers import (
+    ConfidentialMapShareCreateSerializer,
+    ConfidentialMapSharePatchSerializer,
+    ConfidentialMapWriteSerializer,
     DynamicFieldDefinitionSerializer,
     DynamicFieldOptionSerializer,
     DynamicFieldWriteSerializer,
@@ -64,15 +77,30 @@ from .serializers import (
     SavedLocationWriteSerializer,
 )
 from .services import (
+    activate_map_style,
+    add_custom_map_style,
+    build_scoped_shared_map_payload,
     cancel_pending_deletion,
     change_property_status,
     clear_property_location,
+    create_confidential_map_share,
     create_property,
+    delete_custom_map_style,
     duplicate_property,
     execute_idempotent_admin_action,
+    get_or_create_map_settings,
     read_and_log_confidential,
+    reset_map_settings,
+    resolve_active_confidential_share,
+    serialize_admin_confidential_map,
+    serialize_confidential_map_share,
+    serialize_map_settings,
+    serialize_public_map_config,
     set_property_location,
+    test_map_style_url,
     update_and_log_confidential,
+    update_confidential_map,
+    update_map_settings,
     update_property,
     update_property_price_only,
 )
@@ -652,67 +680,255 @@ class AdminDynamicFieldOptionDetailView(APIView):
         return Response({"message": "گزینه بدون حذف داده های قبلی غیرفعال شد."})
 
 
-class NeshanSearchProxyView(APIView):
-    """Rate-limited backend proxy to Neshan Place Search API (keeps Web Service key server-side)."""
+class PublicMapConfigView(APIView):
+    """Public OpenFreeMap + MapLibre configuration exposed for maps across the website."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        cfg = get_or_create_map_settings()
+        return Response(serialize_public_map_config(cfg))
+
+
+class AdminMapConfigView(APIView):
+    """Admin view/edit for OpenFreeMap styles, display layers, tools, and providers."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings", "properties", "settings")]
+
+    def get(self, request):
+        cfg = get_or_create_map_settings()
+        return Response(serialize_map_settings(cfg))
+
+    def put(self, request):
+        perm = HasAdminPermission("map_settings")
+        if not perm.has_permission(request, self):
+            return Response({"detail": "مجوز ویرایش تنظیمات نقشه را ندارید."}, status=status.HTTP_403_FORBIDDEN)
+        payload = request.data if isinstance(request.data, dict) else {}
+        try:
+            return Response(update_map_settings(actor=request.user.account, payload=payload))
+        except MapConfigError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request):
+        return self.put(request)
+
+
+class AdminMapConfigResetView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings")]
+
+    def post(self, request):
+        return Response(reset_map_settings(actor=request.user.account))
+
+
+class AdminMapStyleCollectionView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings")]
+
+    def post(self, request):
+        payload = request.data if isinstance(request.data, dict) else {}
+        try:
+            res = add_custom_map_style(actor=request.user.account, payload=payload)
+        except MapConfigError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(res, status=status.HTTP_201_CREATED)
+
+
+class AdminMapStyleActivateView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings")]
+
+    def post(self, request, style_id: str):
+        return Response(activate_map_style(actor=request.user.account, style_id=style_id))
+
+
+class AdminMapStyleDeleteView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings")]
+
+    def delete(self, request, style_id: str):
+        return Response(delete_custom_map_style(actor=request.user.account, style_id=style_id))
+
+
+class AdminMapStyleTestView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings", "properties")]
+
+    def post(self, request):
+        payload = request.data if isinstance(request.data, dict) else {}
+        return Response(test_map_style_url(payload=payload))
+
+
+class MapServiceStatusView(APIView):
+    """Admin-only live reachability status for OpenFreeMap, Nominatim, and OSRM."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("map_settings", "properties", "saved_locations", "confidential")]
+
+    def get(self, request):
+        cfg = get_or_create_map_settings()
+        pub = serialize_public_map_config(cfg)
+        active = next((s for s in pub["styles"] if s["id"] == pub["activeStyleId"]), pub["styles"][0])
+        return Response(
+            check_map_services_status(
+                active_style_id=active["id"],
+                active_style_name=active["name"],
+                active_style_url=active["styleUrl"],
+                geocoding_provider=cfg.geocoding_provider,
+                enable_routing=bool(cfg.enable_routing),
+                routing_provider=cfg.routing_provider,
+            )
+        )
+
+
+class MapSearchProxyView(APIView):
+    """Rate-limited backend proxy to Nominatim / Photon place search."""
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "neshan_search"
+    throttle_scope = "map_search"
 
     def get(self, request):
         term = request.query_params.get("q") or request.query_params.get("term") or ""
         lat = request.query_params.get("lat")
         lng = request.query_params.get("lng")
+        cfg = get_or_create_map_settings()
         try:
-            payload = search_neshan_places_v3(term=term, lat=lat, lng=lng)
+            payload = search_map_places(
+                term=term,
+                lat=lat,
+                lng=lng,
+                provider=cfg.geocoding_provider,
+                custom_geocoding_url=cfg.custom_geocoding_url,
+            )
         except ValueError as exc:
             raise ValidationError({"q": str(exc)}) from exc
-        except NeshanConfigError as exc:
-            return Response(
-                {"detail": str(exc)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        except NeshanUpstreamError as exc:
-            return Response(
-                {"detail": str(exc)},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-        return Response(
-            {
-                "count": payload["count"],
-                "results": payload["items"],
-                "provider": "neshan",
-            }
-        )
+        except MapServiceUnavailableError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except MapUpstreamError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(payload)
 
 
-class NeshanReverseProxyView(APIView):
-    """Rate-limited backend proxy to Neshan Reverse Geocoding API."""
+class MapReverseProxyView(APIView):
+    """Rate-limited structured reverse geocoding proxy (Nominatim / Photon; never fabricates values)."""
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "neshan_search"
+    throttle_scope = "map_search"
 
     def get(self, request):
         lat = request.query_params.get("lat")
         lng = request.query_params.get("lng")
         if lat is None or lng is None:
             raise ValidationError({"detail": "پارامترهای lat و lng الزامی هستند."})
+        cfg = get_or_create_map_settings()
         try:
-            result = reverse_geocode_neshan(lat=lat, lng=lng)
+            result = reverse_geocode_map(lat=lat, lng=lng, provider=cfg.geocoding_provider)
         except ValueError as exc:
             raise ValidationError({"detail": str(exc)}) from exc
-        except NeshanConfigError as exc:
-            return Response(
-                {"detail": str(exc)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        except NeshanUpstreamError as exc:
-            return Response(
-                {"detail": str(exc)},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+        except MapServiceUnavailableError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except MapUpstreamError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)
+
+
+class MapGeocodeProxyView(APIView):
+    """Admin-only forward geocoding proxy."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("properties", "saved_locations", "confidential", "settings")]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "map_search"
+
+    def _run(self, src: dict):
+        cfg = get_or_create_map_settings()
+        try:
+            return Response(
+                geocode_map_address(
+                    address=str(src.get("address") or "").strip(),
+                    province=str(src.get("province") or "").strip(),
+                    city=str(src.get("city") or "").strip(),
+                    provider=cfg.geocoding_provider,
+                    custom_geocoding_url=cfg.custom_geocoding_url,
+                )
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        except MapServiceUnavailableError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except MapUpstreamError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+    def get(self, request):
+        return self._run(dict(request.query_params.items()))
+
+    def post(self, request):
+        return self._run(request.data if isinstance(request.data, dict) else {})
+
+
+class MapRouteProxyView(APIView):
+    """OSRM driving route proxy (returns honest error when disabled/unreachable)."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "map_search"
+
+    def get(self, request):
+        cfg = get_or_create_map_settings()
+        try:
+            res = compute_map_route(
+                from_lat=request.query_params.get("fromLat") or request.query_params.get("from_lat"),
+                from_lng=request.query_params.get("fromLng") or request.query_params.get("from_lng"),
+                to_lat=request.query_params.get("toLat") or request.query_params.get("to_lat"),
+                to_lng=request.query_params.get("toLng") or request.query_params.get("to_lng"),
+                enable_routing=bool(cfg.enable_routing),
+                routing_provider=cfg.routing_provider,
+                custom_routing_url=cfg.custom_routing_url,
+            )
+        except MapConfigError as exc:
+            return Response({"available": False, "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError as exc:
+            return Response({"available": False, "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except MapServiceUnavailableError as exc:
+            return Response({"available": False, "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except MapUpstreamError as exc:
+            http_status = status.HTTP_404_NOT_FOUND if getattr(exc, "status_code", 502) == 404 else status.HTTP_502_BAD_GATEWAY
+            return Response({"available": False, "detail": str(exc)}, status=http_status)
+        return Response(res)
+
+
+class MapMeasureView(APIView):
+    """Geodesic distance & polygon area measurement verification endpoint."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        try:
+            return Response(measure_map_geometry(mode=body.get("mode", "distance"), raw_points=body.get("points")))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class MapDivisionsProvincesView(APIView):
+    """Local Iran provinces catalog for property filters and forms."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response(list_iran_provinces())
+
+
+class MapDivisionsCitiesView(APIView):
+    """Local Iran cities catalog for a selected province."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, province_id: str):
+        return Response(list_iran_province_cities(province_id=province_id))
 
 
 class AdminSavedLocationCollectionView(APIView):
@@ -725,7 +941,12 @@ class AdminSavedLocationCollectionView(APIView):
         qs = SavedLocation.objects.select_related("created_by").filter(is_deleted=False)
         search = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
         if search:
-            qs = qs.filter(Q(name__icontains=search) | Q(description__icontains=search))
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(description__icontains=search)
+                | Q(category__icontains=search)
+                | Q(address__icontains=search)
+            )
         return Response({"results": SavedLocationSerializer(qs, many=True).data})
 
     def post(self, request):
@@ -735,8 +956,11 @@ class AdminSavedLocationCollectionView(APIView):
         actor = request.user.account
         loc = SavedLocation.objects.create(
             name=d["name"],
+            category=d.get("category", ""),
+            address=d.get("address", ""),
             latitude=d["latitude"],
             longitude=d["longitude"],
+            polygon=sanitize_polygon_points(d.get("polygon")),
             description=d.get("description", ""),
             created_by=actor,
         )
@@ -767,10 +991,13 @@ class AdminSavedLocationDetailView(APIView):
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
         loc.name = d["name"]
+        loc.category = d.get("category", "")
+        loc.address = d.get("address", "")
         loc.latitude = d["latitude"]
         loc.longitude = d["longitude"]
+        loc.polygon = sanitize_polygon_points(d.get("polygon"))
         loc.description = d.get("description", "")
-        loc.save(update_fields=["name", "latitude", "longitude", "description", "updated_at"])
+        loc.save(update_fields=["name", "category", "address", "latitude", "longitude", "polygon", "description", "updated_at"])
         actor = request.user.account
         AuditLog.objects.create(
             level=AuditLog.Level.INFO,
@@ -787,9 +1014,11 @@ class AdminSavedLocationDetailView(APIView):
         serializer = SavedLocationWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
-        for field in ("name", "latitude", "longitude", "description"):
+        for field in ("name", "category", "address", "latitude", "longitude", "description"):
             if field in d:
                 setattr(loc, field, d[field])
+        if "polygon" in d:
+            loc.polygon = sanitize_polygon_points(d.get("polygon"))
         loc.save()
         actor = request.user.account
         AuditLog.objects.create(
@@ -817,4 +1046,263 @@ class AdminSavedLocationDetailView(APIView):
             details=f"{name} ({loc_id_str})",
         )
         return Response({"deleted": True, "id": loc_id_str})
+
+
+class AdminPropertyConfidentialMapView(APIView):
+    """Per-dossier confidential map coordinates, registration metadata, and share links."""
+
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [CanAccessConfidential]
+
+    def get(self, request, property_id):
+        prop = get_object_or_404(
+            Property.objects.select_related("city", "city__province", "district"),
+            id=property_id,
+            is_deleted=False,
+        )
+        conf, _ = PropertyConfidential.objects.get_or_create(
+            property=prop,
+            defaults={"owner_name": "", "owner_phone": "", "exact_address": ""},
+        )
+        return Response(serialize_admin_confidential_map(prop=prop, conf=conf))
+
+    def put(self, request, property_id):
+        prop = get_object_or_404(
+            Property.objects.select_related("city", "city__province", "district"),
+            id=property_id,
+            is_deleted=False,
+        )
+        serializer = ConfidentialMapWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = update_confidential_map(
+            prop=prop, actor=request.user.account, payload=serializer.validated_data
+        )
+        return Response(payload)
+
+    def patch(self, request, property_id):
+        return self.put(request, property_id)
+
+
+class AdminPropertyConfidentialMapShareCreateView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [CanAccessConfidential]
+
+    def post(self, request, property_id):
+        prop = get_object_or_404(Property, id=property_id, is_deleted=False)
+        serializer = ConfidentialMapShareCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        share = create_confidential_map_share(
+            prop=prop,
+            actor=request.user.account,
+            access_mode=d["access_mode"],
+            passcode=d.get("passcode", ""),
+            expires_in_days=d.get("expires_in_days"),
+            expires_at=d.get("expires_at"),
+            label=d.get("label", ""),
+        )
+        return Response(serialize_confidential_map_share(share), status=status.HTTP_201_CREATED)
+
+
+class AdminConfidentialMapShareDetailView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [CanAccessConfidential]
+
+    def patch(self, request, share_id):
+        share = get_object_or_404(
+            ConfidentialMapShareLink.objects.select_related("property"), id=share_id
+        )
+        serializer = ConfidentialMapSharePatchSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        now = timezone.now()
+        if "is_active" in d:
+            share.is_active = bool(d["is_active"])
+            share.revoked_at = None if share.is_active else now
+        if "label" in d:
+            share.label = (d["label"] or "").strip()[:140]
+        share.save()
+
+        from apps.audit.models import ConfidentialAccessLog
+
+        ConfidentialAccessLog.objects.create(
+            admin_user=request.user.account,
+            actor_username=request.user.account.username,
+            property_id=share.property_id,
+            property_code=share.property.code,
+            action=(
+                "فعال سازی مجدد لینک اشتراک نقشه محرمانه"
+                if share.is_active
+                else "لغو دسترسی لینک اشتراک نقشه محرمانه"
+            ),
+            details=f"share_id={share.id}",
+        )
+        return Response(serialize_confidential_map_share(share))
+
+    def delete(self, request, share_id):
+        share = get_object_or_404(
+            ConfidentialMapShareLink.objects.select_related("property"), id=share_id
+        )
+        prop_id = share.property_id
+        prop_code = share.property.code
+        share_id_str = str(share.id)
+        share.delete()
+
+        from apps.audit.models import ConfidentialAccessLog
+
+        ConfidentialAccessLog.objects.create(
+            admin_user=request.user.account,
+            actor_username=request.user.account.username,
+            property_id=prop_id,
+            property_code=prop_code,
+            action="حذف دائمی لینک اشتراک نقشه محرمانه",
+            details=f"share_id={share_id_str}",
+        )
+        return Response({"deleted": True, "id": share_id_str})
+
+
+def _authorize_shared_admin_request(request, view_obj):
+    auth = AdminJWTAuthentication()
+    try:
+        auth_res = auth.authenticate(request)
+    except Exception as exc:
+        return None, Response(
+            {
+                "detail": "برای مشاهده این نقشه محرمانه باید با حساب مدیریتی مجاز وارد شده باشید.",
+                "accessMode": "authorized_admin",
+                "requiresAdminAuth": True,
+                "reason": str(exc),
+            },
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+    if not auth_res:
+        return None, Response(
+            {
+                "detail": "برای مشاهده این نقشه محرمانه باید با حساب مدیریتی مجاز وارد شده باشید.",
+                "accessMode": "authorized_admin",
+                "requiresAdminAuth": True,
+            },
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+    request.user, request.auth = auth_res
+    perm = HasAdminPermission("confidential", "properties")
+    if not perm.has_permission(request, view_obj):
+        return None, Response(
+            {"detail": "حساب مدیریتی شما مجوز مشاهده این نقشه محرمانه را ندارد."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return request.user.account, None
+
+
+class SharedConfidentialMapView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request, token: str):
+        share, err_status, err_detail = resolve_active_confidential_share(token)
+        if not share:
+            return Response({"detail": err_detail}, status=err_status)
+
+        if share.access_mode == ConfidentialMapShareLink.AccessMode.PASSCODE_PROTECTED:
+            return Response(
+                {
+                    "detail": "برای مشاهده این نقشه محرمانه، وارد کردن کد دسترسی الزامی است.",
+                    "accessMode": "passcode_protected",
+                    "requiresPasscode": True,
+                    "expiresAt": share.expires_at.isoformat() if share.expires_at else None,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        actor, err_resp = _authorize_shared_admin_request(request, self)
+        if err_resp is not None:
+            return err_resp
+
+        share.view_count = int(share.view_count or 0) + 1
+        share.last_accessed_at = timezone.now()
+        share.save(update_fields=["view_count", "last_accessed_at", "updated_at"])
+
+        from apps.audit.models import ConfidentialAccessLog
+
+        ConfidentialAccessLog.objects.create(
+            admin_user=actor,
+            actor_username=actor.username,
+            property_id=share.property_id,
+            property_code=share.property.code,
+            action="مشاهده نقشه محرمانه از طریق لینک اشتراک مدیریتی",
+            details=f"share_id={share.id}",
+        )
+        return Response(build_scoped_shared_map_payload(share))
+
+
+class SharedConfidentialMapVerifyView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request, token: str):
+        from django.contrib.auth.hashers import check_password
+        from django.core.cache import cache
+
+        share, err_status, err_detail = resolve_active_confidential_share(token)
+        if not share:
+            return Response({"detail": err_detail}, status=err_status)
+
+        if share.access_mode == ConfidentialMapShareLink.AccessMode.AUTHORIZED_ADMIN:
+            actor, err_resp = _authorize_shared_admin_request(request, self)
+            if err_resp is not None:
+                return err_resp
+            share.view_count = int(share.view_count or 0) + 1
+            share.last_accessed_at = timezone.now()
+            share.save(update_fields=["view_count", "last_accessed_at", "updated_at"])
+            return Response(build_scoped_shared_map_payload(share))
+
+        remote_ip = request.META.get("REMOTE_ADDR") or "unknown"
+        cache_key = f"cmshare_fail:{share.id}:{remote_ip}"
+        attempts = int(cache.get(cache_key) or 0)
+        if attempts >= 5:
+            return Response(
+                {
+                    "detail": "تعداد تلاش های ناموفق بیش از حد مجاز بوده است. لطفا دقایقی دیگر دوباره تلاش کنید."
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        passcode = str((request.data or {}).get("passcode") or "").strip()
+        if not passcode:
+            return Response(
+                {"detail": "وارد کردن کد دسترسی الزامی است."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not share.passcode_hash or not check_password(passcode, share.passcode_hash):
+            cache.set(cache_key, attempts + 1, timeout=600)
+            is_locked = attempts + 1 >= 5
+            return Response(
+                {
+                    "detail": (
+                        "تعداد تلاش های ناموفق بیش از حد مجاز بوده است. لطفا دقایقی دیگر دوباره تلاش کنید."
+                        if is_locked
+                        else "کد دسترسی وارد شده صحیح نیست."
+                    )
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS if is_locked else status.HTTP_403_FORBIDDEN,
+            )
+
+        cache.delete(cache_key)
+        share.view_count = int(share.view_count or 0) + 1
+        share.last_accessed_at = timezone.now()
+        share.save(update_fields=["view_count", "last_accessed_at", "updated_at"])
+
+        from apps.audit.models import ConfidentialAccessLog
+
+        ConfidentialAccessLog.objects.create(
+            admin_user=None,
+            actor_username="دریافت کننده لینک رمزدار",
+            property_id=share.property_id,
+            property_code=share.property.code,
+            action=f"مشاهده نقشه محرمانه با کد دسترسی ({share.label or share.id})",
+            details=f"share_id={share.id}",
+        )
+        return Response(build_scoped_shared_map_payload(share))
+
 

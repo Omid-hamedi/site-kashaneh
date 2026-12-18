@@ -396,6 +396,7 @@ class AdminAdTemplatePolishWithAiView(APIView):
         raw_text = str(data.get("rendered_text") or data.get("renderedText") or "").strip()
         property_id = str(data.get("property_id") or data.get("propertyId") or "").strip()
         property_code = str(data.get("property_code") or data.get("propertyCode") or "").strip()
+        target_platform = str(data.get("target_platform") or data.get("targetPlatform") or "standard").strip().lower()
 
         if not raw_text:
             return Response(
@@ -423,6 +424,7 @@ class AdminAdTemplatePolishWithAiView(APIView):
             raw_text=raw_text,
             actor_label=request.user.account.username,
             property_code=prop.code if prop else property_code,
+            target_platform="divar" if target_platform == "divar" else "standard",
         )
         try:
             assert_no_confidential_leak(

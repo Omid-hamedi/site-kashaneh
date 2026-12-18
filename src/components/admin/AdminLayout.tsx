@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   Lock,
   LogOut,
+  Map as MapIcon,
   MapPin,
   Megaphone,
   Menu,
@@ -66,6 +67,7 @@ export interface AdminNavItem {
 export const ADMIN_NAV: AdminNavItem[] = [
   { id: 'dashboard', to: '/admin/dashboard', label: 'داشبورد', icon: LayoutDashboard, end: true, permission: 'overview', sectionKey: 'admin_overview' },
   { id: 'properties', to: '/admin/properties', label: 'مدیریت املاک و فایل ها', icon: Building2, end: false, permission: 'properties', sectionKey: 'admin_properties' },
+  { id: 'map_settings', to: '/admin/map-settings', label: 'مدیریت و تنظیمات نقشه', icon: MapIcon, end: true, permission: 'map_settings', sectionKey: 'admin_map_settings' },
   { id: 'saved_locations', to: '/admin/saved-locations', label: 'مکان های ذخیره شده', icon: MapPin, end: true, permission: 'saved_locations', sectionKey: 'admin_saved_locations' },
   { id: 'private_information', to: '/admin/private-information', label: 'اطلاعات محرمانه', icon: Lock, end: true, permission: 'confidential', sectionKey: 'admin_confidential' },
   { id: 'categories', to: '/admin/categories', label: 'انواع ملک و کدگذاری', icon: Hash, end: true, permission: 'coding', sectionKey: 'admin_coding' },
@@ -153,6 +155,7 @@ const SUPPLEMENTAL_CATEGORIES: SupplementalCategory[] = [
 function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[] | null {
   if (pathname === '/admin' || pathname === '/admin/dashboard') return ['overview'];
   if (pathname.startsWith('/admin/properties')) return ['properties'];
+  if (pathname.startsWith('/admin/map-settings')) return ['map_settings'];
   if (pathname.startsWith('/admin/saved-locations')) return ['saved_locations'];
   if (pathname.startsWith('/admin/private-information') || pathname.startsWith('/admin/confidential')) {
     return ['confidential'];

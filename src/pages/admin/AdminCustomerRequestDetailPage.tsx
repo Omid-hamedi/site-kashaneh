@@ -272,6 +272,8 @@ export function AdminCustomerRequestDetailPage() {
                   district={req.district || req.city}
                   address={req.exactAddress}
                   approximateMode={false}
+                  allowMeasurement={true}
+                  allowRouting={true}
                   locationSelected={true}
                   coordinates={req.coordinates}
                 />

@@ -234,6 +234,7 @@ class AdminBotPublishView(APIView):
             template_key=str(raw.get("template_key") or "").strip() or None,
             caption_override=str(raw.get("caption_override") or "").strip() or None,
             media_ids=media_ids,
+            send_location=bool(serializer.validated_data.get("send_location", False)),
         )
         return Response(PublicationJobSerializer(job).data)
 
@@ -887,3 +888,80 @@ class AdminTelegramProxyHealthCheckView(APIView):
             }
         )
 
+
+class AdminBotChannelVerifyView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots")]
+
+    def post(self, request, platform: str):
+        from .services import verify_and_save_bot_channel
+
+        get_object_or_404(BotChannelConfig, platform=platform)
+        raw = request.data if isinstance(request.data, dict) else {}
+        channel_ref = str(raw.get("channel_ref") or raw.get("channelRef") or "").strip()
+        if not channel_ref:
+            return Response(
+                {"detail": "شناسه یا نام کاربری کانال را وارد کنید.", "field": "channel_ref"},
+                status=400,
+            )
+        set_dest = bool(raw.get("set_as_destination") or raw.get("setAsDestination"))
+        result = verify_and_save_bot_channel(
+            platform=platform,
+            channel_ref=channel_ref,
+            actor_label=request.user.account.username,
+            set_as_destination=set_dest,
+            added_via="manual",
+        )
+        bot_cfg = result["bot"]
+        bot_cfg.refresh_from_db()
+        return Response(
+            {
+                "ok": bool(result["ok"]),
+                "channel": result["channel"],
+                "error": result.get("error", ""),
+                "bot": BotChannelConfigSerializer(bot_cfg).data,
+            }
+        )
+
+
+class AdminBotChannelDestinationView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots")]
+
+    def post(self, request, platform: str):
+        from .services import select_bot_primary_destination
+
+        get_object_or_404(BotChannelConfig, platform=platform)
+        raw = request.data if isinstance(request.data, dict) else {}
+        chat_id = str(raw.get("chat_id") or raw.get("chatId") or "").strip()
+        if not chat_id:
+            return Response({"detail": "شناسه کانال الزامی است.", "field": "chat_id"}, status=400)
+        bot_cfg = select_bot_primary_destination(
+            platform=platform,
+            chat_id=chat_id,
+            actor_label=request.user.account.username,
+        )
+        return Response({"bot": BotChannelConfigSerializer(bot_cfg).data})
+
+
+class AdminBotChannelDeleteView(APIView):
+    authentication_classes = [AdminJWTAuthentication]
+    permission_classes = [HasAdminPermission.for_keys("bots")]
+
+    def delete(self, request, platform: str, channel_id: str):
+        from .services import remove_connected_channel
+
+        cfg = get_object_or_404(BotChannelConfig, platform=platform)
+        removed = remove_connected_channel(cfg, channel_id)
+        if not removed:
+            return Response({"detail": "کانال مورد نظر در فهرست متصل این ربات یافت نشد."}, status=404)
+        AuditLog.objects.create(
+            level=AuditLog.Level.INFO,
+            module="bots",
+            actor_type="admin",
+            actor_label=request.user.account.username,
+            action=f"قطع اتصال کانال از ربات {platform}",
+            details=f"channel_id={channel_id}",
+        )
+        cfg.refresh_from_db()
+        return Response({"bot": BotChannelConfigSerializer(cfg).data})

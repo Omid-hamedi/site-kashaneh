@@ -29,6 +29,10 @@ BOT_INLINE_MENU_BUTTONS: list[list[dict[str, str]]] = [
     ],
 ]
 
+BOT_ADD_CHANNEL_ROW: list[dict[str, str]] = [
+    {"id": "menu:/add_channel", "text": "افزودن به کانال"},
+]
+
 BOT_ADMIN_ROW_BUTTONS: list[dict[str, str]] = [
     {"id": "menu:/admin_status", "text": "وضعیت ربات (مدیریت)"},
     {"id": "menu:/admin_pending", "text": "در انتظار حذف"},
@@ -136,6 +140,9 @@ TEXT_ALIAS_TO_COMMAND: dict[str, str] = {
     "درباره ما": "/about",
     "درباره کاشانه": "/about",
     "درباره": "/about",
+    "افزودن به کانال": "/add_channel",
+    "اتصال کانال": "/add_channel",
+    "افزودن ربات به کانال": "/add_channel",
 }
 
 CALLBACK_ACTION_MAP: dict[str, tuple[str, str]] = {
@@ -152,6 +159,8 @@ CALLBACK_ACTION_MAP: dict[str, tuple[str, str]] = {
     "menu:/search": ("/search", ""),
     "menu:/contact": ("/contact", ""),
     "menu:/about": ("/about", ""),
+    "menu:/add_channel": ("/add_channel", ""),
+    "cmd:add_channel_manual": ("/add_channel_manual", ""),
     "menu:/admin_status": ("/admin_status", ""),
     "menu:/admin_pending": ("/admin_pending", ""),
     "cmd:sale:all": ("/sale", ""),
@@ -211,7 +220,12 @@ def set_bot_conversation_state(platform: str, chat_id: str, sender_id: str, mode
         _CHAT_CONVERSATION_STATES[key] = (mode, now + _CHAT_STATE_TTL_SECONDS)
 
 
-def get_bot_menu_buttons(menu_key: str = "main", *, is_admin: bool = False) -> list[list[dict[str, str]]]:
+def get_bot_menu_buttons(
+    menu_key: str = "main",
+    *,
+    is_admin: bool = False,
+    add_to_channel_enabled: bool = True,
+) -> list[list[dict[str, str]]]:
     if menu_key == "sale_menu":
         return [list(row) for row in BOT_SALE_SUBMENU_BUTTONS]
     if menu_key == "rent_menu":
@@ -223,6 +237,8 @@ def get_bot_menu_buttons(menu_key: str = "main", *, is_admin: bool = False) -> l
     if menu_key == "results":
         return [list(row) for row in BOT_RESULT_ACTION_BUTTONS]
     rows = [list(row) for row in BOT_INLINE_MENU_BUTTONS]
+    if add_to_channel_enabled:
+        rows.append(list(BOT_ADD_CHANNEL_ROW))
     if is_admin:
         rows.append(list(BOT_ADMIN_ROW_BUTTONS))
     return rows
@@ -276,6 +292,9 @@ def parse_incoming_text_to_command(
     if lowered in TEXT_ALIAS_TO_COMMAND:
         return TEXT_ALIAS_TO_COMMAND[lowered], ""
 
+    if session_state == "awaiting_channel_connect":
+        return "/connect_channel", cleaned
+
     if session_state == "awaiting_search":
         return "/search", cleaned
 
@@ -309,40 +328,77 @@ def handle_incoming_bot_event(*, platform: str, event: dict[str, Any]) -> dict[s
             session_state=current_state,
         )
 
-    if cmd == "/search" and not query_text.strip():
-        set_bot_conversation_state(platform, chat_id, sender_id, "awaiting_search")
-    else:
-        set_bot_conversation_state(platform, chat_id, sender_id, "")
-
     result = execute_bot_menu_command(
         platform=platform,
         sender_id=sender_id,
         command=cmd,
         query_text=query_text,
     )
+    if result.get("awaiting_channel_ref"):
+        set_bot_conversation_state(platform, chat_id, sender_id, "awaiting_channel_connect")
+    elif cmd == "/search" and not query_text.strip() and not result.get("disabled"):
+        set_bot_conversation_state(platform, chat_id, sender_id, "awaiting_search")
+    else:
+        set_bot_conversation_state(platform, chat_id, sender_id, "")
+
     is_admin = bool(result.get("is_admin") or result.get("authorized"))
+    add_channel_enabled = bool(result.get("add_to_channel_enabled", True))
 
     if cmd == "/invalid_callback":
         reply_text = str(
             result.get("message")
             or "دکمه انتخاب شده نامعتبر یا منقضی شده است. لطفا از منوی زیر گزینه دیگری را انتخاب کنید."
         )
-        buttons = get_bot_menu_buttons("main", is_admin=is_admin)
+        buttons = get_bot_menu_buttons(
+            "main", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+        )
     elif cmd.startswith("/admin"):
         reply_text = str(result.get("message") or "درخواست مدیریتی پردازش شد.")
-        buttons = get_bot_menu_buttons("main", is_admin=True) if result.get("authorized") else None
+        buttons = (
+            get_bot_menu_buttons(
+                "main", is_admin=True, add_to_channel_enabled=add_channel_enabled
+            )
+            if result.get("authorized")
+            else None
+        )
     elif result.get("disabled"):
         reply_text = str(result.get("message") or "")
-        buttons = get_bot_menu_buttons("main", is_admin=is_admin)
+        buttons = get_bot_menu_buttons(
+            "main", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+        )
+    elif cmd in {"/add_channel", "/add_channel_manual", "/connect_channel"}:
+        reply_text = str(result.get("message") or "")
+        guide = result.get("channel_guide") or {}
+        if result.get("awaiting_channel_ref"):
+            buttons = [[{"id": "nav:main", "text": "بازگشت به منوی اصلی"}]]
+        elif cmd == "/add_channel" and guide.get("supports_direct_deep_link") and guide.get("deep_link_url"):
+            buttons = [
+                [{"text": "افزودن ربات به کانال تلگرام", "url": str(guide["deep_link_url"])}],
+                [{"id": "cmd:add_channel_manual", "text": "ثبت دستی شناسه کانال"}],
+                [{"id": "nav:main", "text": "بازگشت به منوی اصلی"}],
+            ]
+        elif cmd == "/connect_channel" and not result.get("channel_verified"):
+            buttons = [
+                [{"id": "cmd:add_channel_manual", "text": "تلاش مجدد ثبت کانال"}],
+                [{"id": "nav:main", "text": "بازگشت به منوی اصلی"}],
+            ]
+        else:
+            buttons = get_bot_menu_buttons(
+                "main", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+            )
     elif cmd in {"/sale_menu", "/rent_menu", "/categories"}:
         reply_text = str(result.get("message") or "")
         submenu_key = cmd.lstrip("/")
-        buttons = get_bot_menu_buttons(submenu_key, is_admin=is_admin)
+        buttons = get_bot_menu_buttons(
+            submenu_key, is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+        )
     elif "items" in result:
         items = result.get("items") or []
         if result.get("needs_query"):
             reply_text = str(result.get("message") or "")
-            buttons = get_bot_menu_buttons("search_prompt", is_admin=is_admin)
+            buttons = get_bot_menu_buttons(
+                "search_prompt", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+            )
         elif not items:
             if query_text:
                 reply_text = (
@@ -351,7 +407,9 @@ def handle_incoming_bot_event(*, platform: str, event: dict[str, Any]) -> dict[s
                 )
             else:
                 reply_text = "در حال حاضر ملک فعالی در این بخش ثبت نشده است."
-            buttons = get_bot_menu_buttons("results", is_admin=is_admin)
+            buttons = get_bot_menu_buttons(
+                "results", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+            )
         else:
             if cmd == "/search" and query_text:
                 header = f"نتایج جستجو برای «{query_text}» ({len(items)} مورد):"
@@ -362,10 +420,14 @@ def handle_incoming_bot_event(*, platform: str, event: dict[str, Any]) -> dict[s
             else:
                 header = f"فهرست فایل های فعال ({len(items)} مورد):"
             reply_text = f"{header}\n\n" + "\n\n━━━━━━━━━━\n\n".join(str(x) for x in items)
-            buttons = get_bot_menu_buttons("results", is_admin=is_admin)
+            buttons = get_bot_menu_buttons(
+                "results", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+            )
     else:
         reply_text = str(result.get("message") or "")
-        buttons = get_bot_menu_buttons("main", is_admin=is_admin)
+        buttons = get_bot_menu_buttons(
+            "main", is_admin=is_admin, add_to_channel_enabled=add_channel_enabled
+        )
 
     return {
         "chat_id": chat_id,

@@ -746,10 +746,12 @@ export function PropertyDetailPage() {
 
             {/* Approximate Public Map (NO exact address / NO exact coordinates) */}
             <InteractiveLocationMap
+              province={property.province}
               city={property.city}
               district={property.district}
               address={`${property.publicLocationLabel} — موقعیت دقیق صرفا با هماهنگی دفتر ارائه می شود`}
               locationSelected={publicLocation?.locationSelected ?? false}
+              boundaryPolygon={property.boundaryPolygon}
               coordinates={
                 publicLocation?.locationSelected &&
                 publicLocation.publicLatitude !== null &&

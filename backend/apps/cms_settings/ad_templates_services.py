@@ -25,6 +25,17 @@ AVAILABLE_AD_FIELD_CATALOG: tuple[dict[str, Any], ...] = (
     {"field_key": "deal_type_label", "default_label": "نوع معامله", "kind": "core"},
     {"field_key": "location", "default_label": "محدوده", "kind": "core"},
     {"field_key": "city_district", "default_label": "شهر و محله", "kind": "core"},
+    {"field_key": "province", "default_label": "استان", "kind": "location"},
+    {"field_key": "city", "default_label": "شهر", "kind": "location"},
+    {"field_key": "neighbourhood", "default_label": "محله", "kind": "location"},
+    {"field_key": "street", "default_label": "خیابان یا گذر عمومی", "kind": "location"},
+    {"field_key": "public_address", "default_label": "نشانی عمومی ملک", "kind": "location"},
+    {"field_key": "location_notes", "default_label": "توضیحات موقعیت مکانی", "kind": "location"},
+    {"field_key": "coordinates", "default_label": "مختصات جغرافیایی", "kind": "location"},
+    {"field_key": "map_link", "default_label": "لینک نقشه OpenStreetMap", "kind": "location"},
+    {"field_key": "location_link", "default_label": "لینک مشاهده موقعیت ملک", "kind": "location"},
+    {"field_key": "map_preview", "default_label": "خلاصه موقعیت روی نقشه", "kind": "location"},
+    {"field_key": "boundary", "default_label": "وضعیت محدوده و مرز ثبت شده", "kind": "location"},
     {"field_key": "area", "default_label": "متراژ", "kind": "core", "default_suffix": "متر مربع"},
     {"field_key": "land_area", "default_label": "مساحت زمین", "kind": "core", "default_suffix": "متر مربع"},
     {"field_key": "bedrooms", "default_label": "تعداد خواب", "kind": "core", "default_suffix": "خواب"},
@@ -418,6 +429,7 @@ DEFAULT_AD_TEMPLATES: tuple[dict[str, Any], ...] = (
 
 VALID_DEAL_SCOPES = {"all", "sale_only", "rent_only", "mortgage_only"}
 VALID_TEMPLATE_DEAL_TYPES = {"all", "sale_presale", "sale", "presale", "rent_mortgage", "rent", "mortgage", "partnership"}
+VALID_LOCATION_DISPLAY_MODES = {"none", "city_neighbourhood", "approximate", "link_only", "exact_internal"}
 
 
 def _orm_ready() -> bool:
@@ -575,6 +587,27 @@ def normalize_template_payload(data: dict[str, Any], *, partial: bool = False) -
             raise ValueError("ترتیب پیوست رسانه قالب معتبر نیست.")
         cleaned["media_order"] = raw_mo
 
+    if "location_display_mode" in data or "locationDisplayMode" in data or not partial:
+        raw_lm = str(
+            (
+                data.get("location_display_mode")
+                if "location_display_mode" in data
+                else data.get("locationDisplayMode")
+            )
+            or "approximate"
+        ).strip()
+        if raw_lm not in VALID_LOCATION_DISPLAY_MODES:
+            raise ValueError("حالت نمایش موقعیت مکانی در قالب آگهی معتبر نیست.")
+        cleaned["location_display_mode"] = raw_lm
+
+    if "include_map_link" in data or "includeMapLink" in data or not partial:
+        val = (
+            data.get("include_map_link")
+            if "include_map_link" in data
+            else data.get("includeMapLink")
+        )
+        cleaned["include_map_link"] = bool(True if val is None and not partial else val)
+
     if "sort_order" in data or "sortOrder" in data or not partial:
         raw_sort = data.get("sort_order") if "sort_order" in data else data.get("sortOrder")
         try:
@@ -596,7 +629,12 @@ def serialize_ad_template(obj: Any) -> dict[str, Any]:
         d.setdefault("max_images", 5)
         d.setdefault("include_video", False)
         d.setdefault("media_order", "primary_first")
+        d.setdefault("location_display_mode", "approximate")
+        d.setdefault("include_map_link", True)
         return d
+    loc_mode = str(getattr(obj, "location_display_mode", "approximate") or "approximate")
+    if loc_mode not in VALID_LOCATION_DISPLAY_MODES:
+        loc_mode = "approximate"
     return {
         "id": str(obj.id),
         "key": obj.key,
@@ -617,6 +655,8 @@ def serialize_ad_template(obj: Any) -> dict[str, Any]:
         "max_images": int(getattr(obj, "max_images", 5)),
         "include_video": bool(getattr(obj, "include_video", False)),
         "media_order": str(getattr(obj, "media_order", "primary_first") or "primary_first"),
+        "location_display_mode": loc_mode,
+        "include_map_link": bool(getattr(obj, "include_map_link", True)),
         "fields_config": copy.deepcopy(obj.fields_config or []),
         "sort_order": int(obj.sort_order),
         "created_by_label": obj.created_by_label,
@@ -693,6 +733,8 @@ def ensure_default_ad_templates_in_db() -> None:
                     max_images=int(seed.get("max_images", 5)),
                     include_video=bool(seed.get("include_video", False)),
                     media_order=str(seed.get("media_order", "primary_first") or "primary_first"),
+                    location_display_mode=str(seed.get("location_display_mode", "approximate") or "approximate"),
+                    include_map_link=bool(seed.get("include_map_link", True)),
                     fields_config=copy.deepcopy(list(seed["fields_config"])),
                     sort_order=int(seed["sort_order"]),
                     created_by_label="system",
@@ -1013,14 +1055,111 @@ def _resolve_property_field_value(
         return str(property_data.get("category_title") or property_data.get("categoryTitle") or "").strip(), False
     if fkey == "deal_type_label":
         return str(property_data.get("deal_type_label") or property_data.get("dealTypeLabel") or "").strip(), False
+    raw_loc_mode = str(
+        template_dict.get("location_display_mode")
+        or template_dict.get("locationDisplayMode")
+        or "approximate"
+    ).strip()
+    if raw_loc_mode not in VALID_LOCATION_DISPLAY_MODES:
+        raw_loc_mode = "approximate"
+    allow_exact = bool(property_data.get("__allowExactLocation"))
+    effective_loc_mode = "approximate" if (raw_loc_mode == "exact_internal" and not allow_exact) else raw_loc_mode
+
+    def _safe_float(val: Any) -> float | None:
+        try:
+            if val is None or val == "" or isinstance(val, bool):
+                return None
+            num = float(val)
+            return num if abs(num) <= 180.0 else None
+        except (TypeError, ValueError):
+            return None
+
+    pub_lat = _safe_float(property_data.get("public_latitude") if property_data.get("public_latitude") is not None else property_data.get("publicLatitude"))
+    pub_lng = _safe_float(property_data.get("public_longitude") if property_data.get("public_longitude") is not None else property_data.get("publicLongitude"))
+    loc_selected = bool(property_data.get("location_selected") if property_data.get("location_selected") is not None else property_data.get("locationSelected"))
+    has_pub_coords = loc_selected and pub_lat is not None and pub_lng is not None
+
+    exact_lat = _safe_float(property_data.get("exact_lat") if property_data.get("exact_lat") is not None else property_data.get("latitude"))
+    exact_lng = _safe_float(property_data.get("exact_lng") if property_data.get("exact_lng") is not None else property_data.get("longitude"))
+    has_exact_coords = allow_exact and exact_lat is not None and exact_lng is not None
+
+    chosen_lat = exact_lat if has_exact_coords else (pub_lat if has_pub_coords else None)
+    chosen_lng = exact_lng if has_exact_coords else (pub_lng if has_pub_coords else None)
+    if chosen_lat is not None and chosen_lng is not None:
+        prec = 6 if has_exact_coords else 2
+        zoom = 16 if has_exact_coords else 13
+        lat_s = f"{chosen_lat:.{prec}f}"
+        lng_s = f"{chosen_lng:.{prec}f}"
+        osm_url = f"https://www.openstreetmap.org/?mlat={lat_s}&mlon={lng_s}#map={zoom}/{lat_s}/{lng_s}"
+    else:
+        osm_url = ""
+
+    site_url = str(contact_ctx.get("public_site_url") or "").strip().rstrip("/")
+    prop_slug = str(property_data.get("slug") or property_data.get("code") or "").strip()
+    site_map_url = f"{site_url}/properties/{prop_slug}#map" if (site_url and prop_slug) else osm_url
+
+    if fkey == "province":
+        if effective_loc_mode == "none":
+            return "", False
+        return str(property_data.get("province") or "آذربایجان شرقی").strip(), False
+    if fkey == "city":
+        if effective_loc_mode == "none":
+            return "", False
+        return str(property_data.get("city") or "تبریز").strip(), False
+    if fkey == "neighbourhood":
+        if effective_loc_mode == "none":
+            return "", False
+        return str(property_data.get("district") or property_data.get("neighbourhood") or "").strip(), False
+    if fkey == "street":
+        if effective_loc_mode in {"none", "city_neighbourhood"}:
+            return "", False
+        return str(property_data.get("street") or property_data.get("main_street") or "").strip(), False
+    if fkey == "public_address":
+        if effective_loc_mode == "none":
+            return "", False
+        return str(property_data.get("public_location_label") or property_data.get("publicLocationLabel") or "").strip(), False
+    if fkey == "location_notes":
+        if effective_loc_mode == "none":
+            return "", False
+        return str(property_data.get("location_notes") or property_data.get("locationNotes") or "").strip(), False
+    if fkey == "coordinates":
+        if effective_loc_mode in {"none", "city_neighbourhood"} or chosen_lat is None or chosen_lng is None:
+            return "", False
+        prec = 6 if has_exact_coords else 2
+        suffix_note = " (دقیق داخلی)" if has_exact_coords else " (محدوده تقریبی)"
+        return f"{chosen_lat:.{prec}f}, {chosen_lng:.{prec}f}{suffix_note}", False
+    if fkey == "map_link":
+        if effective_loc_mode in {"none", "city_neighbourhood"}:
+            return "", False
+        return osm_url, False
+    if fkey == "location_link":
+        if effective_loc_mode in {"none", "city_neighbourhood"}:
+            return "", False
+        return site_map_url, False
+    if fkey == "map_preview":
+        if effective_loc_mode in {"none", "city_neighbourhood"}:
+            return "", False
+        lbl = str(property_data.get("public_location_label") or property_data.get("publicLocationLabel") or "").strip()
+        parts_mp = [p for p in (lbl, osm_url) if p]
+        return " - ".join(parts_mp), False
+    if fkey == "boundary":
+        if effective_loc_mode in {"none", "city_neighbourhood"}:
+            return "", False
+        poly = property_data.get("boundary_polygon") if property_data.get("boundary_polygon") is not None else property_data.get("boundaryPolygon")
+        if isinstance(poly, list) and len(poly) >= 3:
+            return f"محدوده مرزی روی نقشه مشخص شده ({len(poly)} نقطه)", False
+        return "", False
+
     if fkey in {"location", "city_district"}:
+        if effective_loc_mode == "none":
+            return "", False
         city = str(property_data.get("city") or "تبریز").strip()
         district = str(property_data.get("district") or "").strip()
         loc_label = str(
             property_data.get("public_location_label") or property_data.get("publicLocationLabel") or ""
         ).strip()
         base = f"{city} - {district}" if district else city
-        if fkey == "location" and loc_label and loc_label not in base:
+        if fkey == "location" and loc_label and loc_label not in base and effective_loc_mode != "city_neighbourhood":
             return f"{base} ({loc_label})", False
         return base, False
     if fkey == "area":
@@ -1270,12 +1409,25 @@ def render_ad_with_template(
     contact_ctx: dict[str, Any] | None = None,
     include_price: bool = True,
     confidential_values: dict[str, Any] | None = None,
+    allow_exact_location: bool = False,
 ) -> dict[str, Any]:
     """Render property ad text strictly using a single centralized AdTemplate definition."""
     ctx = contact_ctx if contact_ctx is not None else get_dynamic_contact_context()
-    pricing = property_data.get("pricing") if isinstance(property_data.get("pricing"), dict) else {}
-    dynamic_lookup = _build_dynamic_lookup(property_data)
-    deal_mode = _infer_effective_deal_mode(property_data, pricing)
+    effective_data = dict(property_data)
+    loc_mode = str(
+        template_dict.get("location_display_mode")
+        or template_dict.get("locationDisplayMode")
+        or "approximate"
+    ).strip()
+    if loc_mode not in VALID_LOCATION_DISPLAY_MODES:
+        loc_mode = "approximate"
+    # Never allow level-5 exact coordinates when confidential values are checked on public paths
+    effective_allow_exact = bool(allow_exact_location) and (loc_mode == "exact_internal")
+    effective_data["__allowExactLocation"] = effective_allow_exact
+
+    pricing = effective_data.get("pricing") if isinstance(effective_data.get("pricing"), dict) else {}
+    dynamic_lookup = _build_dynamic_lookup(effective_data)
+    deal_mode = _infer_effective_deal_mode(effective_data, pricing)
 
     fields_cfg = template_dict.get("fields_config") or []
     lines: list[str] = []
@@ -1307,7 +1459,7 @@ def render_ad_with_template(
 
         val_str, is_complete_block = _resolve_property_field_value(
             field=raw_field,
-            property_data=property_data,
+            property_data=effective_data,
             pricing=pricing,
             dynamic_lookup=dynamic_lookup,
             contact_ctx=ctx,
@@ -1339,16 +1491,36 @@ def render_ad_with_template(
         lines.append(line)
         used_fields.append(fkey)
 
+    include_map_link = bool(template_dict.get("include_map_link", template_dict.get("includeMapLink", True)))
+    wants_auto_link = (
+        include_map_link
+        and (loc_mode in {"approximate", "link_only"} or (loc_mode == "exact_internal" and effective_allow_exact))
+        and ("map_link" not in used_fields)
+        and ("location_link" not in used_fields)
+    )
+    if wants_auto_link:
+        try:
+            pub_lat_raw = effective_data.get("public_latitude") if effective_data.get("public_latitude") is not None else effective_data.get("publicLatitude")
+            pub_lng_raw = effective_data.get("public_longitude") if effective_data.get("public_longitude") is not None else effective_data.get("publicLongitude")
+            loc_sel = bool(effective_data.get("location_selected") if effective_data.get("location_selected") is not None else effective_data.get("locationSelected"))
+            if loc_sel and pub_lat_raw is not None and pub_lng_raw is not None:
+                p_lat = float(pub_lat_raw)
+                p_lng = float(pub_lng_raw)
+                osm_url = f"https://www.openstreetmap.org/?mlat={p_lat:.2f}&mlon={p_lng:.2f}#map=13/{p_lat:.2f}/{p_lng:.2f}"
+                lines.append(f"مشاهده محدوده روی نقشه: {osm_url}")
+        except (TypeError, ValueError):
+            pass
+
     footer = str(template_dict.get("footer_text") or "").strip()
     if footer:
         lines.append(footer)
 
     rendered = "\n".join(line for line in lines if line.strip()).strip()
     public_values = [
-        str(property_data.get("city") or ""),
-        str(property_data.get("district") or ""),
-        str(property_data.get("public_location_label") or property_data.get("publicLocationLabel") or ""),
-        str(property_data.get("title") or ""),
+        str(effective_data.get("city") or ""),
+        str(effective_data.get("district") or ""),
+        str(effective_data.get("public_location_label") or effective_data.get("publicLocationLabel") or ""),
+        str(effective_data.get("title") or ""),
         str(ctx.get("office_address") or ""),
         str(ctx.get("main_phone") or ""),
         str(ctx.get("support_phone") or ""),
@@ -1364,6 +1536,7 @@ def render_ad_with_template(
         "template_key": str(template_dict.get("key") or ""),
         "template_name": str(template_dict.get("name") or ""),
         "deal_mode": deal_mode,
+        "location_display_mode": loc_mode,
         "used_fields": used_fields,
         "skipped_fields": skipped_fields,
     }
@@ -1375,6 +1548,13 @@ def _property_model_to_ad_dict(prop: Any) -> dict[str, Any]:
     data = dict(PropertyPublicSerializer(prop).data)
     dyn = _build_dynamic_lookup(data)
     # Extract helpful fields directly from ORM or dynamic values
+    if getattr(prop, "city_id", None) and getattr(prop.city, "province_id", None):
+        data.setdefault("province", prop.city.province.name)
+    data.setdefault("province", "آذربایجان شرقی")
+    data.setdefault("public_latitude", getattr(prop, "public_latitude", None))
+    data.setdefault("public_longitude", getattr(prop, "public_longitude", None))
+    data.setdefault("boundary_polygon", list(getattr(prop, "boundary_polygon", []) or []))
+    data.setdefault("location_selected", bool(getattr(prop, "location_selected", False)))
     data.setdefault("description", getattr(prop, "description", "") or "")
     data.setdefault("video_url", getattr(prop, "video_url", "") or "")
     data.setdefault("video_title", getattr(prop, "video_title", "") or "")
@@ -1725,6 +1905,8 @@ def create_ad_template(
             max_images=int(cleaned.get("max_images", 5)),
             include_video=bool(cleaned.get("include_video", False)),
             media_order=str(cleaned.get("media_order", "primary_first") or "primary_first"),
+            location_display_mode=str(cleaned.get("location_display_mode", "approximate") or "approximate"),
+            include_map_link=bool(cleaned.get("include_map_link", True)),
             fields_config=cleaned["fields_config"],
             sort_order=int(cleaned.get("sort_order", 100)),
             created_by_label=actor_label[:120],

@@ -1,9 +1,12 @@
 """Pure-Python query parameter validation and pagination helpers for Stage 6 search."""
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from typing import Any
+
+from .map_service import is_valid_lat_lng, sanitize_polygon_points
 
 from apps.core.constants import (
     CATEGORY_BY_SLUG,
@@ -54,6 +57,11 @@ class CleanedSearchFilters:
     has_photos: bool = False
     is_featured: bool | None = None
     ordering: str = "newest"
+    bbox: tuple[float, float, float, float] | None = None
+    near_lat: float | None = None
+    near_lng: float | None = None
+    radius_km: float | None = None
+    polygon: tuple[tuple[float, float], ...] = ()
 
 
 def compute_pagination_meta(total_count: int, page: int, page_size: int) -> dict[str, int]:
@@ -186,6 +194,54 @@ def validate_search_params(
     else:
         parsed_is_featured = None
 
+    bbox_raw = str(params.get("bbox") or "").strip()
+    parsed_bbox: tuple[float, float, float, float] | None = None
+    if bbox_raw:
+        parts = [p.strip() for p in bbox_raw.split(",") if p.strip()]
+        if len(parts) != 4:
+            raise SearchFilterValidationError("bbox", "فرمت محدوده جغرافیایی bbox نامعتبر است.")
+        try:
+            min_lng, min_lat, max_lng, max_lat = (float(x) for x in parts)
+        except ValueError as exc:
+            raise SearchFilterValidationError("bbox", "مختصات محدوده bbox باید عددی باشد.") from exc
+        if not is_valid_lat_lng(min_lat, min_lng) or not is_valid_lat_lng(max_lat, max_lng):
+            raise SearchFilterValidationError("bbox", "مختصات محدوده bbox خارج از بازه مجاز است.")
+        if min_lng > max_lng or min_lat > max_lat:
+            raise SearchFilterValidationError("bbox", "ترتیب مختصات محدوده bbox معتبر نیست.")
+        parsed_bbox = (min_lng, min_lat, max_lng, max_lat)
+
+    near_lat_raw = params.get("near_lat") if params.get("near_lat") is not None else params.get("nearLat")
+    near_lng_raw = params.get("near_lng") if params.get("near_lng") is not None else params.get("nearLng")
+    radius_raw = params.get("radius_km") if params.get("radius_km") is not None else params.get("radiusKm")
+    parsed_near_lat: float | None = None
+    parsed_near_lng: float | None = None
+    parsed_radius_km: float | None = None
+    if near_lat_raw not in (None, "") or near_lng_raw not in (None, ""):
+        if not is_valid_lat_lng(near_lat_raw, near_lng_raw):
+            raise SearchFilterValidationError("near_lat", "مختصات مرکز جستجوی شعاعی نامعتبر است.")
+        parsed_near_lat = float(near_lat_raw)
+        parsed_near_lng = float(near_lng_raw)
+        try:
+            parsed_radius_km = float(radius_raw) if radius_raw not in (None, "") else 5.0
+        except (TypeError, ValueError) as exc:
+            raise SearchFilterValidationError("radius_km", "شعاع جستجو باید عددی باشد.") from exc
+        if parsed_radius_km <= 0 or parsed_radius_km > 200:
+            raise SearchFilterValidationError("radius_km", "شعاع جستجو باید بین ۰ تا ۲۰۰ کیلومتر باشد.")
+
+    polygon_raw = params.get("polygon")
+    parsed_polygon: tuple[tuple[float, float], ...] = ()
+    if polygon_raw not in (None, ""):
+        poly_obj = polygon_raw
+        if isinstance(polygon_raw, str):
+            try:
+                poly_obj = json.loads(polygon_raw)
+            except Exception as exc:
+                raise SearchFilterValidationError("polygon", "ساختار JSON چندضلعی محدوده نامعتبر است.") from exc
+        clean_poly = sanitize_polygon_points(poly_obj)
+        if len(clean_poly) < 3:
+            raise SearchFilterValidationError("polygon", "برای جستجو در محدوده چندضلعی حداقل ۳ نقطه معتبر لازم است.")
+        parsed_polygon = tuple((p["lat"], p["lng"]) for p in clean_poly)
+
     return CleanedSearchFilters(
         q=str(params.get("search") or params.get("q") or "").strip(),
         code=str(params.get("code") or "").strip(),
@@ -210,4 +266,9 @@ def validate_search_params(
         has_photos=str(params.get("has_photos") or "").lower() in {"1", "true", "yes"},
         is_featured=parsed_is_featured,
         ordering=ordering,
+        bbox=parsed_bbox,
+        near_lat=parsed_near_lat,
+        near_lng=parsed_near_lng,
+        radius_km=parsed_radius_km,
+        polygon=parsed_polygon,
     )

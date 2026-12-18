@@ -99,6 +99,7 @@ class PropertyPublicSerializer(serializers.ModelSerializer):
             "location_selected",
             "public_latitude",
             "public_longitude",
+            "boundary_polygon",
             "coordinates",
             "description",
             "seo_title",
@@ -191,6 +192,7 @@ class PropertyAdminListSerializer(PropertyPublicSerializer):
             "deleted_by_username",
             "delete_reason",
             "expires_at",
+            "registration_date",
             "assignee_username",
         )
 
@@ -218,6 +220,7 @@ class PropertyWriteSerializer(serializers.Serializer):
     public_location_label = serializers.CharField(max_length=220)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     expires_at = serializers.DateField(required=False, allow_null=True)
+    registration_date = serializers.DateField(required=False, allow_null=True)
     assignee_admin_id = serializers.UUIDField(required=False, allow_null=True)
     dynamic_fields = serializers.DictField(required=False, default=dict)
     confidential = serializers.DictField(required=False, default=dict)
@@ -229,6 +232,7 @@ class PropertyWriteSerializer(serializers.Serializer):
         max_digits=9, decimal_places=6, required=False, allow_null=True
     )
     location_selected = serializers.BooleanField(required=False)
+    boundary_polygon = serializers.ListField(required=False, default=list)
     slug = serializers.CharField(max_length=180, required=False, allow_blank=True)
     seo_title = serializers.CharField(max_length=160, required=False, allow_blank=True, default="")
     seo_description = serializers.CharField(required=False, allow_blank=True, default="")
@@ -324,10 +328,18 @@ class PropertyConfidentialSerializer(serializers.ModelSerializer):
             "owner_phone",
             "exact_address",
             "alley_plaque",
+            "registry_section",
+            "postal_code",
+            "map_address",
+            "map_notes",
             "latitude",
             "longitude",
             "exact_lat",
             "exact_lng",
+            "geo_metadata",
+            "parcel_polygon",
+            "secondary_markers",
+            "map_updated_at",
             "internal_notes",
             "negotiations",
             "updated_at",
@@ -351,6 +363,9 @@ class PropertyConfidentialWriteSerializer(serializers.Serializer):
     exact_lng = serializers.DecimalField(
         max_digits=9, decimal_places=6, required=False, allow_null=True
     )
+    geo_metadata = serializers.DictField(required=False, default=dict)
+    parcel_polygon = serializers.ListField(required=False, default=list)
+    secondary_markers = serializers.ListField(required=False, default=list)
     internal_notes = serializers.CharField(required=False, allow_blank=True)
     negotiation_summary = serializers.CharField(required=False, allow_blank=True)
 
@@ -437,8 +452,11 @@ class SavedLocationSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "name",
+            "category",
+            "address",
             "latitude",
             "longitude",
+            "polygon",
             "description",
             "created_by",
             "created_by_username",
@@ -492,6 +510,9 @@ class SavedLocationWriteSerializer(serializers.Serializer):
     description = serializers.CharField(
         max_length=1000, required=False, allow_blank=True, default=""
     )
+    category = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
+    address = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    polygon = serializers.ListField(required=False, default=list)
 
     def validate_name(self, value: str) -> str:
         clean = value.strip()
@@ -501,4 +522,57 @@ class SavedLocationWriteSerializer(serializers.Serializer):
 
     def validate_description(self, value: str) -> str:
         return (value or "").strip()
+
+
+class ConfidentialMapWriteSerializer(serializers.Serializer):
+    latitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, min_value=-90, max_value=90, required=False, allow_null=True
+    )
+    longitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, min_value=-180, max_value=180, required=False, allow_null=True
+    )
+    clear_location = serializers.BooleanField(required=False, default=False)
+    plaque_number = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    registry_section = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    postal_code = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    map_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    map_notes = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+    geo_metadata = serializers.DictField(required=False)
+    parcel_polygon = serializers.ListField(required=False)
+    secondary_markers = serializers.ListField(required=False)
+
+
+class ConfidentialMapShareCreateSerializer(serializers.Serializer):
+    access_mode = serializers.ChoiceField(
+        choices=["authorized_admin", "passcode_protected"],
+        default="authorized_admin",
+    )
+    passcode = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    expires_in_days = serializers.IntegerField(min_value=1, max_value=365, required=False, allow_null=True)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    label = serializers.CharField(max_length=140, required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        if attrs.get("access_mode") == "passcode_protected":
+            passcode = (attrs.get("passcode") or "").strip()
+            if len(passcode) < 4:
+                raise serializers.ValidationError(
+                    {"passcode": "کد دسترسی برای لینک رمزدار باید حداقل ۴ کاراکتر باشد."}
+                )
+            attrs["passcode"] = passcode
+        exp_at = attrs.get("expires_at")
+        if exp_at is not None:
+            from django.utils import timezone
+
+            if exp_at <= timezone.now():
+                raise serializers.ValidationError(
+                    {"expires_at": "تاریخ انقضای لینک باید در آینده باشد."}
+                )
+        return attrs
+
+
+class ConfidentialMapSharePatchSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField(required=False)
+    label = serializers.CharField(max_length=140, required=False, allow_blank=True)
+
 

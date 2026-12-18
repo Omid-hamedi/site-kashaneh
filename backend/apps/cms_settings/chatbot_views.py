@@ -88,6 +88,7 @@ class ChatbotAdminUpdateSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=120, trim_whitespace=True),
         required=False,
     )
+    divar_prompt_master = serializers.CharField(max_length=3000, required=False, allow_blank=True)
 
 
 class ChatbotAdminTestSerializer(serializers.Serializer):
@@ -289,6 +290,8 @@ class AdminChatbotSettingsView(APIView):
             cfg.ad_prompt_tone_style = d["ad_prompt_tone_style"]
         if "ad_prompt_structure" in d:
             cfg.ad_prompt_structure = [item for item in d["ad_prompt_structure"] if item]
+        if "divar_prompt_master" in d:
+            cfg.divar_prompt_master = d["divar_prompt_master"].strip()
 
         if d.get("clear_api_key"):
             cfg.api_key_encrypted = ""

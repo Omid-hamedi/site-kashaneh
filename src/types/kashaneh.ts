@@ -53,10 +53,35 @@ export interface AdvisorInfo {
   email: string;
 }
 
+export interface LatLngPoint {
+  lat: number;
+  lng: number;
+}
+
+export interface ConfidentialSecondaryMarker {
+  id: string;
+  title: string;
+  category?: string;
+  note?: string;
+  lat: number;
+  lng: number;
+}
+
 export interface PropertyConfidentialInfo {
   ownerName: string;
   ownerPhone: string;
   exactAddress: string;
+  plaqueNumber?: string;
+  registrySection?: string;
+  postalCode?: string;
+  mapAddress?: string;
+  mapNotes?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  parcelPolygon?: LatLngPoint[];
+  secondaryMarkers?: ConfidentialSecondaryMarker[];
+  geoMetadata?: GeoReverseResult | Record<string, unknown>;
+  mapUpdatedAt?: string | null;
   internalNotes: string;
   negotiationHistory: Array<{
     id: string;
@@ -106,6 +131,7 @@ export interface Property {
   locationSelected?: boolean;
   publicLatitude?: number | null;
   publicLongitude?: number | null;
+  boundaryPolygon?: LatLngPoint[];
   coordinates?: {
     lat: number;
     lng: number;
@@ -120,6 +146,7 @@ export interface Property {
   confidential: PropertyConfidentialInfo;
   isFeatured: boolean;
   viewsCount: number;
+  registrationDate?: string;
   expiresAt?: string;
   seoTitle?: string;
   seoDescription?: string;
@@ -152,26 +179,207 @@ export interface PropertyLocationAdmin {
   updatedAt?: string | null;
 }
 
-export interface NeshanSearchResult {
+export type GeocodingProviderKey = 'nominatim' | 'photon' | 'custom';
+export type RoutingProviderKey = 'osrm' | 'custom' | 'none';
+
+export interface MapStyleCapabilities {
+  supports3dBuildings: boolean;
+  supportsStreetLabels: boolean;
+  supportsPlaceLabels: boolean;
+  layerCount: number;
+  sourceCount: number;
+}
+
+export interface MapStyleItem {
+  id: string;
+  name: string;
+  description: string;
+  styleUrl: string;
+  isBuiltIn: boolean;
+  isOpenFreeMap: boolean;
+  isActive: boolean;
+  lastTestedAt: string | null;
+  testStatus: 'not_tested' | 'ok' | 'error';
+  testError: string;
+  capabilities: MapStyleCapabilities;
+  updatedAt: string;
+}
+
+export interface PublicMapConfig {
+  engine: 'openfreemap-maplibre' | string;
+  activeStyleId: string;
+  activeStyleUrl: string;
+  activeStyleName?: string;
+  styles: MapStyleItem[];
+  defaultCenter: LatLngPoint;
+  defaultZoom: number;
+  minZoom: number;
+  maxZoom: number;
+  defaultPitch: number;
+  defaultBearing: number;
+  allowRotation: boolean;
+  allowPitch: boolean;
+  showLabels: boolean;
+  showStreetNames: boolean;
+  showPlaceNames: boolean;
+  show3dBuildings: boolean;
+  showMarkers: boolean;
+  showControls: boolean;
+  showZoomControl: boolean;
+  showCompassControl: boolean;
+  showFullscreenControl: boolean;
+  showScaleControl: boolean;
+  enableGeolocation: boolean;
+  enableRouting: boolean;
+  enableMeasurement: boolean;
+  enablePolygonDraw: boolean;
+  enableBoundaryOverlay: boolean;
+  mobileDefaultZoom: number;
+  mobileCompactControls: boolean;
+  mobileShowTools: boolean;
+  updatedAt?: string;
+}
+
+export interface AdminMapSettings {
+  engine?: 'openfreemap-maplibre' | string;
+  activeStyleId: string;
+  activeStyleUrl?: string;
+  activeStyleName?: string;
+  styles: MapStyleItem[];
+  defaultCenter: LatLngPoint;
+  defaultZoom: number;
+  minZoom: number;
+  maxZoom: number;
+  defaultPitch: number;
+  defaultBearing: number;
+  allowRotation: boolean;
+  allowPitch: boolean;
+  showLabels: boolean;
+  showStreetNames: boolean;
+  showPlaceNames: boolean;
+  show3dBuildings: boolean;
+  showMarkers: boolean;
+  showControls: boolean;
+  showZoomControl: boolean;
+  showCompassControl: boolean;
+  showFullscreenControl: boolean;
+  showScaleControl: boolean;
+  enableGeolocation: boolean;
+  enableRouting: boolean;
+  enableMeasurement: boolean;
+  enablePolygonDraw: boolean;
+  enableBoundaryOverlay: boolean;
+  mobileDefaultZoom: number;
+  mobileCompactControls: boolean;
+  mobileShowTools: boolean;
+  geocodingProvider: GeocodingProviderKey;
+  customGeocodingUrl: string;
+  routingProvider: RoutingProviderKey;
+  customRoutingUrl: string;
+  updatedAt: string;
+}
+
+export interface MapStyleTestResult {
+  ok: boolean;
+  styleId: string | null;
+  styleUrl: string;
+  statusCode: number | null;
+  error: string;
+  capabilities: MapStyleCapabilities;
+  testedAt: string;
+}
+
+export interface GeoSearchResult {
   title: string;
   address: string;
   neighbourhood: string;
-  region: string;
-  type: string;
+  city: string;
+  state: string;
+  country: string;
   category: string;
-  poiHash?: string;
+  type: string;
+  provider: string;
   lat: number;
   lng: number;
 }
 
-export interface NeshanReverseResult {
+export interface GeoReverseResult {
   formattedAddress: string;
-  neighbourhood: string;
-  routeName: string;
-  city: string;
+  country: string;
   state: string;
+  county: string;
+  city: string;
+  municipalityZone: string;
+  neighbourhood: string;
+  mainStreet: string;
+  secondaryStreet: string;
+  alley: string;
+  houseNumber: string;
+  postalCode: string;
+  placeName: string;
+  routeName: string;
+  routeType?: string;
+  district?: string;
+  village?: string;
+  place?: string;
+  provider: string;
   lat: number;
   lng: number;
+}
+
+export interface GeoDivisionItem {
+  id: string;
+  name: string;
+  parentId?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface GeoGeocodeResult {
+  province: string;
+  city: string;
+  neighbourhood: string;
+  address: string;
+  lat: number;
+  lng: number;
+  coordinates: { lat: number; lng: number };
+}
+
+export interface MapServiceStatus {
+  engine: string;
+  activeStyleId: string;
+  activeStyleName: string;
+  styleReachable: boolean;
+  styleError: string;
+  geocodingProvider: GeocodingProviderKey | string;
+  geocodingReachable: boolean;
+  routingProvider: RoutingProviderKey | string;
+  routingReachable: boolean;
+  message: string;
+}
+
+export interface MapRouteResult {
+  available: boolean;
+  provider: string;
+  distanceMeters: number;
+  distanceLabel: string;
+  durationSeconds: number;
+  geometry: {
+    type: 'LineString' | string;
+    coordinates: [number, number][];
+  };
+}
+
+export interface MapMeasureResult {
+  mode: 'distance' | 'area';
+  pointsCount: number;
+  distanceMeters?: number;
+  distanceLabel?: string;
+  perimeterMeters?: number;
+  perimeterLabel?: string;
+  areaSquareMeters?: number;
+  areaLabel?: string;
+  centroid?: LatLngPoint | null;
 }
 
 export interface SavedLocationItem {
@@ -180,6 +388,9 @@ export interface SavedLocationItem {
   latitude: number;
   longitude: number;
   description: string;
+  category?: string;
+  address?: string;
+  polygon?: LatLngPoint[];
   createdByUsername: string;
   createdAt: string;
   updatedAt: string;
@@ -211,6 +422,11 @@ export interface PropertyFilters {
   facilities?: string[];
   onlyWithPhotos?: boolean;
   onlySpecial?: boolean;
+  bbox?: string;
+  nearLat?: number;
+  nearLng?: number;
+  radiusKm?: number;
+  polygon?: LatLngPoint[];
   sort?: 'newest' | 'price_asc' | 'price_desc';
   page?: number;
   pageSize?: number;
@@ -398,6 +614,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'overview',
   'properties',
   'saved_locations',
+  'map_settings',
   'confidential',
   'coding',
   'reports',
@@ -525,6 +742,12 @@ export const ADMIN_PERMISSION_DEFINITIONS: AdminPermissionDefinition[] = [
     key: 'saved_locations',
     label: 'مکان های ذخیره شده روی نقشه',
     description: 'ثبت، ویرایش و حذف مکان های پرکاربرد برای موقعیت یابی املاک',
+    group: 'املاک و عملیات پایه',
+  },
+  {
+    key: 'map_settings',
+    label: 'مدیریت و تنظیمات نقشه',
+    description: 'تنظیم استایل های OpenFreeMap، نمای سه بعدی، ابزارهای مکانی و سرویس دهنده های نقشه',
     group: 'املاک و عملیات پایه',
   },
   {
@@ -749,6 +972,33 @@ export interface TelethonWritePayload {
   clearPhoneNumber?: boolean;
 }
 
+export type BotConnectedChannelStatus = 'connected' | 'missing_permissions' | 'removed' | 'error';
+
+export interface BotConnectedChannel {
+  chatId: string;
+  title: string;
+  username: string;
+  status: BotConnectedChannelStatus;
+  permissions: {
+    canPostMessages?: boolean;
+    canEditMessages?: boolean;
+    canDeleteMessages?: boolean;
+    canManageChat?: boolean;
+  };
+  lastVerifiedAt: string;
+  addedVia: 'bot_invite' | 'bot_command' | 'manual';
+  error?: string;
+}
+
+export interface BotAddToChannelGuide {
+  enabled: boolean;
+  supportsDirectDeepLink: boolean;
+  deepLinkUrl: string;
+  botUsername: string;
+  requiredPermissions: string[];
+  instructions: string[];
+}
+
 export interface SocialChannelConfig {
   id: string;
   platform: BotPlatform;
@@ -776,6 +1026,9 @@ export interface SocialChannelConfig {
   autoShareFeatured: boolean;
   notifyOnPriceChange: boolean;
   includePriceInCaption: boolean;
+  addToChannelEnabled?: boolean;
+  connectedChannels?: BotConnectedChannel[];
+  addToChannelGuide?: BotAddToChannelGuide | null;
   commands: BotCommandConfig[];
   lastPublishedAt: string;
   status: 'active' | 'paused' | 'error';
@@ -1125,6 +1378,7 @@ export interface ChatbotAdminSettings {
   welcomeMessage: string;
   systemPrompt: string;
   adPromptMaster: string;
+  divarPromptMaster: string;
   adPromptEmojiLevel: ChatbotAdEmojiLevel;
   adPromptParagraphStyle: ChatbotAdParagraphStyle;
   adPromptToneStyle: ChatbotAdToneStyle;
@@ -1148,6 +1402,7 @@ export interface ChatbotAdminUpdatePayload {
   welcomeMessage?: string;
   systemPrompt?: string;
   adPromptMaster?: string;
+  divarPromptMaster?: string;
   adPromptEmojiLevel?: ChatbotAdEmojiLevel;
   adPromptParagraphStyle?: ChatbotAdParagraphStyle;
   adPromptToneStyle?: ChatbotAdToneStyle;
@@ -1159,6 +1414,7 @@ export interface AdPolishResult {
   usedAiModel: boolean;
   mode: 'llm' | 'structured_fallback';
   notice: string;
+  targetPlatform?: 'standard' | 'divar';
 }
 
 export interface ChatbotTestResult {
@@ -1542,6 +1798,12 @@ export interface AdTemplateFieldCatalogItem {
 }
 
 export type AdTemplateMediaOrder = 'primary_first' | 'gallery_order' | 'videos_first';
+export type AdTemplateLocationDisplayMode =
+  | 'none'
+  | 'city_neighbourhood'
+  | 'approximate'
+  | 'link_only'
+  | 'exact_internal';
 
 export interface AdTemplateMediaPolicy {
   includeMedia: boolean;
@@ -1581,6 +1843,8 @@ export interface AdTemplate {
   maxImages: number;
   includeVideo: boolean;
   mediaOrder: AdTemplateMediaOrder;
+  locationDisplayMode: AdTemplateLocationDisplayMode;
+  includeMapLink: boolean;
   fieldsConfig: AdTemplateFieldConfig[];
   sortOrder: number;
   createdByLabel: string;
@@ -1607,6 +1871,8 @@ export interface AdTemplateWritePayload {
   maxImages?: number;
   includeVideo?: boolean;
   mediaOrder?: AdTemplateMediaOrder;
+  locationDisplayMode?: AdTemplateLocationDisplayMode;
+  includeMapLink?: boolean;
   fieldsConfig: AdTemplateFieldConfig[];
   sortOrder?: number;
 }
@@ -1617,6 +1883,7 @@ export interface AdTemplatePreviewResult {
   templateKey: string;
   templateName: string;
   dealMode: 'sale' | 'rent' | 'mortgage' | string;
+  locationDisplayMode?: AdTemplateLocationDisplayMode;
   usedFields: string[];
   skippedFields: string[];
   propertyCode: string;
@@ -1926,4 +2193,96 @@ export interface LegalContentWritePayload {
   sortOrder?: number;
   versionLabel?: string;
 }
+
+export type ConfidentialMapAccessMode = 'authorized_admin' | 'passcode_protected';
+
+export interface ConfidentialMapShareLink {
+  id: string;
+  propertyId: string;
+  accessMode: ConfidentialMapAccessMode;
+  label: string;
+  isActive: boolean;
+  isExpired: boolean;
+  expiresAt: string | null;
+  viewCount: number;
+  lastAccessedAt: string | null;
+  revokedAt: string | null;
+  createdByName: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  sharePath: string;
+}
+
+export interface ConfidentialMapData {
+  propertyId: string;
+  propertyCode: string;
+  propertyTitle: string;
+  province: string;
+  city: string;
+  district: string;
+  locationSelected: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  plaqueNumber: string;
+  registrySection: string;
+  postalCode: string;
+  mapAddress: string;
+  mapNotes: string;
+  parcelPolygon?: LatLngPoint[];
+  secondaryMarkers?: ConfidentialSecondaryMarker[];
+  geoMetadata?: GeoReverseResult | Record<string, unknown>;
+  mapUpdatedAt: string | null;
+  shareLinks: ConfidentialMapShareLink[];
+}
+
+export interface ConfidentialMapSavePayload {
+  latitude?: number | null;
+  longitude?: number | null;
+  clearLocation?: boolean;
+  plaqueNumber?: string;
+  registrySection?: string;
+  postalCode?: string;
+  mapAddress?: string;
+  mapNotes?: string;
+  parcelPolygon?: LatLngPoint[];
+  secondaryMarkers?: ConfidentialSecondaryMarker[];
+  geoMetadata?: GeoReverseResult | Record<string, unknown>;
+}
+
+export interface ConfidentialMapShareCreatePayload {
+  accessMode: ConfidentialMapAccessMode;
+  passcode?: string;
+  expiresInDays?: number | null;
+  label?: string;
+}
+
+export interface SharedConfidentialMapPayload {
+  shareId: string;
+  accessMode: ConfidentialMapAccessMode;
+  label: string;
+  expiresAt: string | null;
+  property: {
+    id: string;
+    code: string;
+    title: string;
+    province: string;
+    city: string;
+    district: string;
+  };
+  map: {
+    locationSelected: boolean;
+    latitude: number | null;
+    longitude: number | null;
+    plaqueNumber: string;
+    registrySection: string;
+    postalCode: string;
+    mapAddress: string;
+    mapNotes: string;
+    parcelPolygon?: LatLngPoint[];
+    secondaryMarkers?: ConfidentialSecondaryMarker[];
+    geoMetadata?: GeoReverseResult | Record<string, unknown>;
+    mapUpdatedAt: string | null;
+  };
+}
+
 

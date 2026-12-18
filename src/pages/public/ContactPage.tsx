@@ -275,6 +275,7 @@ export function ContactPage() {
                   district="دفتر مرکزی املاک کاشانه"
                   address={config.officeAddress}
                   approximateMode={false}
+                  allowRouting={true}
                   locationSelected={true}
                   coordinates={{
                     lat: config.officeLatitude,

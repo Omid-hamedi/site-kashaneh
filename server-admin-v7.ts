@@ -24,6 +24,7 @@ export const ADMIN_SUBSECTION_CATALOG: Record<string, string[]> = {
   ad_templates: ['create_template', 'edit_template', 'delete_template', 'live_preview'],
   messages: ['create_message', 'edit_message', 'republish_message', 'delete_message'],
   visibility: ['toggle_visibility', 'reset_visibility'],
+  map_settings: ['styles', 'display', 'tools', 'providers'],
   data_purge: ['soft_delete', 'restore', 'permanent_delete', 'audit_logs'],
 };
 

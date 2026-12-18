@@ -46,6 +46,8 @@ class BotChannelConfig(UUIDTimeStampedModel):
     last_error_at = models.DateTimeField(null=True, blank=True)
     last_error_message = models.TextField(blank=True)
     update_offset = models.CharField(max_length=120, blank=True)
+    add_to_channel_enabled = models.BooleanField(default=True)
+    connected_channels = models.JSONField(default=list, blank=True)
 
     class Meta:
         db_table = "kashaneh_bot_channel_configs"
@@ -140,7 +142,7 @@ class ExternalServiceProfile(UUIDTimeStampedModel):
         TELEGRAM = "telegram", "تلگرام (Bot API)"
         TELEGRAM_SUPPLEMENTAL = "telegram_supplemental", "تلگرام مکمل (Telethon MTProto)"
         AI_PROVIDERS = "ai_providers", "ارائه دهندگان هوش مصنوعی"
-        NESHAN = "neshan", "سرویس نقشه نشان"
+        MAPS = "maps", "سرویس نقشه و مسیریابی (OpenFreeMap)"
         OTHER_MESSENGERS = "other_messengers", "سایر پیام رسان ها"
         EXTERNAL_APIS = "external_apis", "سایر APIهای خارجی"
 
