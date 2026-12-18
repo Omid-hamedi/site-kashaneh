@@ -1,4 +1,4 @@
-export type DealType = 'sale' | 'presale' | 'mortgage' | 'rent' | 'partnership';
+export type DealType = 'sale' | 'sell' | 'presale' | 'pre_sell' | 'mortgage' | 'rent' | 'partnership';
 
 export type PropertyPrefix = 'APT' | 'HAY' | 'MAG' | 'BAG' | 'ZAM' | 'SOL' | (string & {});
 
@@ -390,6 +390,7 @@ export interface SavedLocationItem {
   description: string;
   category?: string;
   address?: string;
+  postalCode?: string;
   polygon?: LatLngPoint[];
   createdByUsername: string;
   createdAt: string;
@@ -450,6 +451,56 @@ export interface LocationItem {
   description: string;
   propertyCount: number;
   imageUrl: string;
+  imageConfig?: ManagedImageConfig;
+  isActive?: boolean;
+  order?: number;
+  districts?: string[];
+  linkQuery?: string;
+}
+
+export interface ManagedImageConfig {
+  url: string;
+  width?: number | null;
+  height?: number | null;
+  objectFit?: 'cover' | 'contain' | 'fill';
+  objectPosition?: string;
+  cropX?: number;
+  cropY?: number;
+  zoom?: number;
+  aspectRatio?: string;
+  alt?: string;
+}
+
+export interface ActiveAreasConfig {
+  sectionTitle: string;
+  sectionSubtitle: string;
+  displayCount: number;
+  cardLayout: 'grid-4' | 'grid-3' | 'grid-2';
+  defaultImageUrl: string;
+  items: LocationItem[];
+  updatedAt?: string;
+}
+
+export interface RegisteredCustomerItem {
+  id: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  isPhoneVerified: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string | null;
+}
+
+export interface RegisteredCustomerSummary {
+  total: number;
+  verifiedCount: number;
+  unverifiedCount: number;
+  activeCount: number;
+  inactiveCount: number;
 }
 
 export interface CategoryInfo {
@@ -1494,10 +1545,12 @@ export interface AboutContactConfig {
   aboutStoryParagraphs: string[];
   aboutOfficeImageUrl: string;
   aboutOfficeImageLabel: string;
+  aboutOfficeImageConfig?: ManagedImageConfig;
   aboutManagementTitle: string;
   aboutOwnerRoleTitle: string;
   aboutOwnerName: string;
   aboutOwnerImageUrl: string;
+  aboutOwnerImageConfig?: ManagedImageConfig;
   aboutOwnerMessage: string;
   aboutOwnerNote: string;
   aboutCards: AboutServiceCard[];
@@ -1509,8 +1562,12 @@ export interface AboutContactConfig {
   contactFormSubtitle: string;
   contactSocialTitle: string;
   contactSocialSubtitle: string;
+  contactImageUrl?: string;
+  contactImageLabel?: string;
+  contactImageConfig?: ManagedImageConfig;
   contactMapTitle: string;
   contactMapSubtitle: string;
+  contactMapMode?: 'static' | 'dynamic';
   mainPhone: string;
   officePhone: string;
   supportPhone: string;

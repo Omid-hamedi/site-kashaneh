@@ -118,12 +118,27 @@ export function AboutPage() {
 
           <div className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white lg:col-span-6 dark:border-slate-800 dark:bg-[#0B172A]">
             {config.aboutOfficeImageUrl ? (
-              <div className="relative h-72 w-full overflow-hidden sm:h-80">
+              <div
+                className="relative h-72 w-full overflow-hidden sm:h-80"
+                style={
+                  config.aboutOfficeImageConfig?.height
+                    ? { height: `${config.aboutOfficeImageConfig.height}px` }
+                    : undefined
+                }
+              >
                 <SafeImage
                   src={config.aboutOfficeImageUrl}
                   alt={config.aboutOfficeImageLabel || 'تصویر دفتر مرکزی املاک کاشانه'}
                   loading="eager"
-                  className="h-full w-full object-cover"
+                  className="h-full w-full"
+                  style={{
+                    objectFit: config.aboutOfficeImageConfig?.objectFit || 'cover',
+                    objectPosition: config.aboutOfficeImageConfig?.objectPosition || '50% 50%',
+                    width: config.aboutOfficeImageConfig?.width
+                      ? `${config.aboutOfficeImageConfig.width}px`
+                      : undefined,
+                    marginInline: config.aboutOfficeImageConfig?.width ? 'auto' : undefined,
+                  }}
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#060F1D]/85 via-transparent to-transparent" />
                 <div className="absolute bottom-4 right-4 left-4 flex items-center gap-2 text-white">
@@ -156,11 +171,30 @@ export function AboutPage() {
           <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-12">
             <div className="md:col-span-4">
               {config.aboutOwnerImageUrl ? (
-                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#060F1D]">
+                <div
+                  className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#060F1D]"
+                  style={
+                    config.aboutOwnerImageConfig?.height
+                      ? { height: `${config.aboutOwnerImageConfig.height}px` }
+                      : undefined
+                  }
+                >
                   <SafeImage
                     src={config.aboutOwnerImageUrl}
                     alt={config.aboutOwnerName || 'تصویر مدیریت املاک کاشانه'}
-                    className="aspect-[4/3] w-full object-cover"
+                    className={
+                      config.aboutOwnerImageConfig?.height
+                        ? 'h-full w-full'
+                        : 'aspect-[4/3] w-full'
+                    }
+                    style={{
+                      objectFit: config.aboutOwnerImageConfig?.objectFit || 'cover',
+                      objectPosition: config.aboutOwnerImageConfig?.objectPosition || '50% 25%',
+                      width: config.aboutOwnerImageConfig?.width
+                        ? `${config.aboutOwnerImageConfig.width}px`
+                        : undefined,
+                      marginInline: config.aboutOwnerImageConfig?.width ? 'auto' : undefined,
+                    }}
                   />
                 </div>
               ) : (

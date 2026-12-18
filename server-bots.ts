@@ -2380,8 +2380,32 @@ export function removeExpressConnectedChannel(cfg: StoredBotRuntimeConfig, chann
   );
   if (kept.length === cfg.connectedChannels.length) return false;
   cfg.connectedChannels = kept;
+  if (cfg.destination) {
+    const destLower = cfg.destination.trim().toLowerCase();
+    if (destLower === target) {
+      const fallback = kept.find((c) => c.status === 'connected');
+      cfg.destination = fallback ? (fallback.username || fallback.chat_id).trim() : '';
+    }
+  }
   cfg.updatedAt = new Date().toISOString();
   return true;
+}
+
+export function resolveExpressBotEffectiveDestination(
+  cfg: StoredBotRuntimeConfig | undefined,
+  envDefaultDestination = '',
+  destinationOverride = '',
+): string {
+  const override = String(destinationOverride || '').trim();
+  if (override) return override;
+  const saved = String(cfg?.destination || '').trim();
+  if (saved) return saved;
+  const connected = Array.isArray(cfg?.connectedChannels) ? cfg!.connectedChannels : [];
+  const primary = connected.find((c) => c && c.status === 'connected' && (c.username || c.chat_id));
+  if (primary) {
+    return String(primary.username || primary.chat_id).trim();
+  }
+  return String(envDefaultDestination || '').trim();
 }
 
 export function serializeBotConfigForAdmin(
@@ -2519,14 +2543,23 @@ export async function verifyExpressTelegramChannel(
   accessor?: TelegramProxyContextAccessor,
 ): Promise<Omit<StoredBotConnectedChannel, 'last_verified_at' | 'added_via'>> {
   let clean = String(channelRef || '').trim();
-  if (clean.includes('t.me/')) {
-    const slug = clean.split('t.me/', 2)[1].replace(/^\/+/, '').split('/')[0];
-    if (slug && !slug.startsWith('+')) {
+  if (/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me)\/(?:\+|joinchat\/)/i.test(clean)) {
+    throw new Error(
+      'لینک دعوت خصوصی تلگرام مستقیما توسط Bot API پشتیبانی نمی شود. لطفا ابتدا ربات را به عنوان مدیر (Admin) به کانال اضافه کنید تا اتصال خودکار ثبت شود، یا شناسه عددی کانال (مثال: -1001234567890) را وارد نمایید.',
+    );
+  }
+  if (/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\//i.test(clean)) {
+    const slug = clean.split(/(?:t\.me|telegram\.me)\//i, 2)[1].replace(/^\/+/, '').split(/[/?#]/)[0];
+    if (slug && !slug.startsWith('+') && slug.toLowerCase() !== 'joinchat') {
       clean = `@${slug.replace(/^@+/, '')}`;
+    } else if (slug && (slug.startsWith('+') || slug.toLowerCase() === 'joinchat')) {
+      throw new Error(
+        'لینک دعوت خصوصی تلگرام مستقیما توسط Bot API پشتیبانی نمی شود. لطفا ربات را به عنوان مدیر به کانال اضافه کنید یا شناسه عددی کانال (-100...) را وارد نمایید.',
+      );
     }
   }
   if (!clean) {
-    throw new Error('شناسه یا نام کاربری کانال تلگرام را وارد کنید.');
+    throw new Error('شناسه عددی، نام کاربری (@username) یا لینک عمومی کانال تلگرام را وارد کنید.');
   }
 
   return executeExpressTelegramCall({
@@ -2654,11 +2687,19 @@ export async function verifyExpressRubikaChannel(
   channelRef: string,
 ): Promise<Omit<StoredBotConnectedChannel, 'last_verified_at' | 'added_via'>> {
   let clean = String(channelRef || '').trim();
+  if (/^(?:https?:\/\/)?(?:www\.)?rubika\.ir\/joinc\//i.test(clean)) {
+    throw new Error(
+      'لینک دعوت خصوصی روبیکا مستقیما قابل استعلام از API ربات نیست. لطفا ربات را به عنوان مدیر در کانال قرار دهید و نام کاربری (@channel) یا شناسه چت کانال را وارد کنید.',
+    );
+  }
   if (clean.includes('rubika.ir/')) {
-    clean = `@${clean.split('rubika.ir/', 2)[1].replace(/^\/+/, '').split('/')[0].replace(/^@+/, '')}`;
+    const slug = clean.split('rubika.ir/', 2)[1].replace(/^\/+/, '').split(/[/?#]/)[0].replace(/^@+/, '');
+    if (slug) {
+      clean = `@${slug}`;
+    }
   }
   if (!clean) {
-    throw new Error('شناسه یا نام کاربری کانال روبیکا را وارد کنید.');
+    throw new Error('شناسه، نام کاربری (@username) یا لینک عمومی کانال روبیکا را وارد کنید.');
   }
   const resp = await fetch(`https://botapi.rubika.ir/v3/${token}/getChat`, {
     method: 'POST',
@@ -2774,7 +2815,7 @@ export async function verifyAndRecordExpressBotChannel(params: {
       added_via: addedVia,
     });
     const ok = rec.status === 'connected';
-    if (setAsDestination && ok) {
+    if (ok && (setAsDestination || !String(cfg.destination || '').trim())) {
       cfg.destination = rec.username || rec.chat_id;
     }
     return { ok, channel: rec, error: rec.error || '' };
@@ -2854,9 +2895,13 @@ export function handleExpressTelegramMyChatMember(
     error,
   });
 
+  if (status === 'connected' && !String(cfg.destination || '').trim()) {
+    cfg.destination = record.username || record.chat_id;
+  }
+
   const message =
     status === 'connected'
-      ? `کانال «${record.title}» (${record.username || record.chat_id}) با موفقیت به ربات متصل شد.\nبرای تنظیم این کانال به عنوان مقصد اصلی انتشار، از پنل مدیریت املاک کاشانه بخش ارتباطات اقدام کنید.`
+      ? `کانال «${record.title}» (${record.username || record.chat_id}) با موفقیت به ربات متصل شد.\nبرای تنظیم یا تغییر کانال اصلی انتشار، از پنل مدیریت املاک کاشانه بخش ارتباطات اقدام کنید.`
       : status === 'missing_permissions'
         ? `ربات به «${record.title}» اضافه شد، اما دسترسی مدیر/ارسال پیام (Post Messages) کامل نیست.\nجزئیات: ${error}`
         : `عضویت ربات در کانال «${record.title}» لغو یا محدود شد.`;

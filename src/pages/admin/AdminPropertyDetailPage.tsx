@@ -408,7 +408,6 @@ export function AdminPropertyDetailPage() {
         propertyId: property.id,
         ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
         ...(botCaption.trim() ? { captionOverride: botCaption.trim() } : {}),
-        ...(botDestination.trim() ? { destination: botDestination.trim() } : {}),
         ...(selectedBotMediaIds !== null ? { mediaIds: selectedBotMediaIds } : {}),
         ...(botPlatform === 'telegram' ? { sendLocation: sendBotLocation } : {}),
       });
@@ -983,14 +982,25 @@ export function AdminPropertyDetailPage() {
               </Select>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input
-                label="مقصد انتشار (اختیاری)"
-                dir="ltr"
-                value={botDestination}
-                onChange={(e) => setBotDestination(e.target.value)}
-                placeholder={botPreviewMeta?.destination || '@channel_or_chat_id'}
-              />
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#060F1D]">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  کانال متصل انتشار ({botPlatform === 'telegram' ? 'تلگرام' : botPlatform === 'telegram_supplemental' ? 'تلگرام مکمل' : 'روبیکا'}):
+                </span>
+                {botPreviewMeta?.destination ? (
+                  <span dir="ltr" className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                    {botPreviewMeta.destination}
+                  </span>
+                ) : (
+                  <Link
+                    to="/admin/integrations"
+                    onClick={() => setBotModalOpen(false)}
+                    className="font-semibold text-amber-700 underline hover:text-amber-800 dark:text-amber-400"
+                  >
+                    اتصال کانال از بخش مرکزی ربات ها
+                  </Link>
+                )}
+              </div>
               <div className="flex flex-wrap items-end gap-2">
                 <Button
                   type="button"

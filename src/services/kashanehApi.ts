@@ -36,6 +36,7 @@ import { setCentralPublicSiteUrl, syncDocumentFavicon } from '../lib/utils';
 import type {
   AboutContactConfig,
   AboutServiceCard,
+  ActiveAreasConfig,
   AdPolishResult,
   AdPreviewMediaItem,
   AdTemplate,
@@ -77,6 +78,9 @@ import type {
   BotPlatform,
   BotPreviewResult,
   CategoryInfo,
+  ManagedImageConfig,
+  RegisteredCustomerItem,
+  RegisteredCustomerSummary,
   ChatbotAdDraft,
   ChatbotAdEmojiLevel,
   ChatbotAdParagraphStyle,
@@ -1589,7 +1593,11 @@ export const kashanehApi = {
     return status;
   },
 
-  async reverseGeocodeMap(lat: number, lng: number): Promise<GeoReverseResult> {
+  async reverseGeocodeMap(
+    lat: number,
+    lng: number,
+    options?: { signal?: AbortSignal }
+  ): Promise<GeoReverseResult> {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       throw new ApiRequestError('مختصات جغرافیایی نامعتبر است.', 400);
     }
@@ -1599,8 +1607,8 @@ export const kashanehApi = {
     });
     const endpoint = `/api/v1/map/reverse/?${params.toString()}`;
     const raw = isRemoteBackendConfigured()
-      ? await drfFetch<Record<string, unknown>>(endpoint)
-      : await sameOriginFetch<Record<string, unknown>>(endpoint);
+      ? await drfFetch<Record<string, unknown>>(endpoint, { signal: options?.signal })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { signal: options?.signal });
     const mainStreet = String(raw.mainStreet ?? raw.main_street ?? raw.routeName ?? raw.route_name ?? '').trim();
     return {
       formattedAddress: String(raw.formattedAddress ?? raw.formatted_address ?? '').trim(),
@@ -1808,6 +1816,7 @@ export const kashanehApi = {
     name: string;
     category?: string;
     address?: string;
+    postalCode?: string;
     latitude: number;
     longitude: number;
     polygon?: LatLngPoint[];
@@ -1818,6 +1827,8 @@ export const kashanehApi = {
       name: payload.name.trim(),
       category: payload.category?.trim() ?? '',
       address: payload.address?.trim() ?? '',
+      postal_code: payload.postalCode?.trim() ?? '',
+      postalCode: payload.postalCode?.trim() ?? '',
       latitude: Number(payload.latitude.toFixed(6)),
       longitude: Number(payload.longitude.toFixed(6)),
       polygon: Array.isArray(payload.polygon) ? payload.polygon : [],
@@ -1835,6 +1846,7 @@ export const kashanehApi = {
       name: string;
       category?: string;
       address?: string;
+      postalCode?: string;
       latitude: number;
       longitude: number;
       polygon?: LatLngPoint[];
@@ -1846,6 +1858,8 @@ export const kashanehApi = {
       name: payload.name.trim(),
       category: payload.category?.trim() ?? '',
       address: payload.address?.trim() ?? '',
+      postal_code: payload.postalCode?.trim() ?? '',
+      postalCode: payload.postalCode?.trim() ?? '',
       latitude: Number(payload.latitude.toFixed(6)),
       longitude: Number(payload.longitude.toFixed(6)),
       polygon: Array.isArray(payload.polygon) ? payload.polygon : [],
@@ -1867,23 +1881,58 @@ export const kashanehApi = {
   },
 
   async listLocations(): Promise<LocationItem[]> {
-    if (isRemoteBackendConfigured()) {
-      const rawList = await drfFetch<Array<Record<string, unknown>>>('/api/v1/locations/');
-      return rawList.map((loc, idx) => {
-        const slug = String(loc.slug ?? `loc-${idx}`);
-        const fallbackLoc = INITIAL_LOCATIONS.find((item) => item.slug === slug) ?? INITIAL_LOCATIONS[0];
-        return {
-          slug,
-          name: String(loc.name ?? ''),
-          city: String(loc.city ?? 'تبریز'),
-          province: String(loc.province ?? 'آذربایجان شرقی'),
-          description: String(loc.description ?? fallbackLoc?.description ?? ''),
-          propertyCount: Number(loc.propertyCount ?? loc.property_count ?? 0) || 0,
-          imageUrl: String(loc.imageUrl ?? loc.image_url ?? fallbackLoc?.imageUrl ?? ''),
-        };
-      });
+    try {
+      const endpoint = '/api/v1/locations/';
+      const payload = isRemoteBackendConfigured()
+        ? await drfFetch<Array<Record<string, unknown>> | { results?: Array<Record<string, unknown>> }>(endpoint, { cache: 'no-store' })
+        : await sameOriginFetch<Array<Record<string, unknown>> | { results?: Array<Record<string, unknown>> }>(endpoint, { cache: 'no-store' });
+      const rawList = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.results)
+          ? payload.results
+          : [];
+      if (rawList.length > 0) {
+        return rawList.map((loc, idx) => {
+          const slug = String(loc.slug ?? `loc-${idx}`);
+          const fallbackLoc = INITIAL_LOCATIONS.find((item) => item.slug === slug) ?? INITIAL_LOCATIONS[0];
+          const imgCfg = loc.imageConfig && typeof loc.imageConfig === 'object'
+            ? (loc.imageConfig as ManagedImageConfig)
+            : undefined;
+          return {
+            slug,
+            name: String(loc.name ?? ''),
+            city: String(loc.city ?? 'تبریز'),
+            province: String(loc.province ?? 'آذربایجان شرقی'),
+            description: String(loc.description ?? fallbackLoc?.description ?? ''),
+            propertyCount: Number(loc.propertyCount ?? loc.property_count ?? 0) || 0,
+            imageUrl: String(loc.imageUrl ?? loc.image_url ?? imgCfg?.url ?? fallbackLoc?.imageUrl ?? ''),
+            imageConfig: imgCfg,
+            isActive: loc.isActive !== false,
+            order: typeof loc.order === 'number' ? loc.order : idx + 1,
+            districts: Array.isArray(loc.districts) ? loc.districts.map(String) : [],
+            linkQuery: typeof loc.linkQuery === 'string' ? loc.linkQuery : '',
+          };
+        });
+      }
+    } catch {
+      // Fallback below only if endpoint unreachable
     }
     return INITIAL_LOCATIONS;
+  },
+
+  async getActiveAreasConfig(): Promise<ActiveAreasConfig> {
+    return sameOriginFetch<ActiveAreasConfig>('/api/v1/cms/active-areas/', { cache: 'no-store' });
+  },
+
+  async getAdminActiveAreasConfig(): Promise<ActiveAreasConfig> {
+    return sameOriginFetch<ActiveAreasConfig>('/api/v1/admin/cms/active-areas/', { cache: 'no-store' });
+  },
+
+  async updateActiveAreasConfig(patch: Partial<ActiveAreasConfig>): Promise<ActiveAreasConfig> {
+    return sameOriginFetch<ActiveAreasConfig>('/api/v1/admin/cms/active-areas/', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
   },
 
   async listCategories(): Promise<CategoryInfo[]> {
@@ -2119,6 +2168,77 @@ export const kashanehApi = {
       refresh: String(raw.refresh ?? ''),
       user: normalizeRemoteCustomerUser(raw.user ?? {}),
     };
+  },
+
+  async requestRegisterOtp(payload: {
+    firstName: string;
+    lastName: string;
+    phone: string;
+    password: string;
+  }): Promise<OtpRequestResult> {
+    const endpoint = '/api/v1/auth/register/request-otp/';
+    const body = JSON.stringify({
+      first_name: payload.firstName,
+      last_name: payload.lastName,
+      phone: payload.phone,
+      password: payload.password,
+    });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body });
+    return {
+      message: String(raw.message ?? 'کد تایید ارسال شد.'),
+      maskedPhone: String(raw.maskedPhone ?? raw.masked_phone ?? payload.phone),
+      environment: (String(raw.environment ?? 'sandbox') === 'production' ? 'production' : 'sandbox'),
+      expiresInSeconds: Number(raw.expiresInSeconds ?? raw.expires_in_seconds ?? 120) || 120,
+      cooldownSeconds: Number(raw.cooldownSeconds ?? raw.cooldown_seconds ?? 60) || 60,
+      otpLength: Number(raw.otpLength ?? raw.otp_length ?? 6) || 6,
+    };
+  },
+
+  async verifyRegisterOtp(payload: { phone: string; code: string }): Promise<AuthSession> {
+    const endpoint = '/api/v1/auth/register/verify-otp/';
+    const body = JSON.stringify({ phone: payload.phone, code: payload.code });
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        })
+      : await sameOriginFetch<{ access?: string; refresh?: string; user?: Record<string, unknown> }>(endpoint, {
+          method: 'POST',
+          body,
+        });
+    return {
+      access: String(raw.access ?? ''),
+      refresh: String(raw.refresh ?? ''),
+      user: normalizeRemoteCustomerUser(raw.user ?? {}),
+    };
+  },
+
+  async listRegisteredUsers(params?: {
+    search?: string;
+    verified?: 'all' | 'verified' | 'unverified';
+    status?: 'all' | 'active' | 'inactive';
+  }): Promise<{ summary: RegisteredCustomerSummary; results: RegisteredCustomerItem[]; count: number }> {
+    const q = new URLSearchParams();
+    if (params?.search?.trim()) q.set('search', params.search.trim());
+    if (params?.verified && params.verified !== 'all') q.set('verified', params.verified);
+    if (params?.status && params.status !== 'all') q.set('status', params.status);
+    const endpoint = `/api/v1/admin/registered-users/${q.toString() ? `?${q.toString()}` : ''}`;
+    return sameOriginFetch<{ summary: RegisteredCustomerSummary; results: RegisteredCustomerItem[]; count: number }>(
+      endpoint,
+      { cache: 'no-store' }
+    );
+  },
+
+  async updateRegisteredUserStatus(userId: string, isActive: boolean): Promise<RegisteredCustomerItem> {
+    return sameOriginFetch<RegisteredCustomerItem>(
+      `/api/v1/admin/registered-users/${encodeURIComponent(userId)}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive }),
+      }
+    );
   },
 
   async requestPasswordReset(phone: string): Promise<{ message: string }> {
@@ -5021,8 +5141,8 @@ export const kashanehApi = {
     const endpoint = '/api/v1/cms/about-contact/';
     try {
       const raw = isRemoteBackendConfigured()
-        ? await drfFetch<Record<string, unknown>>(endpoint)
-        : await sameOriginFetch<Record<string, unknown>>(endpoint);
+        ? await drfFetch<Record<string, unknown>>(endpoint, { cache: 'no-store' })
+        : await sameOriginFetch<Record<string, unknown>>(endpoint, { cache: 'no-store' });
       return normalizeAboutContactConfig(raw);
     } catch {
       return INITIAL_ABOUT_CONTACT_CONFIG;
@@ -7296,6 +7416,7 @@ function normalizeSavedLocation(raw: Record<string, unknown>): SavedLocationItem
     name: String(raw.name ?? ''),
     category: String(raw.category ?? ''),
     address: String(raw.address ?? ''),
+    postalCode: String(raw.postalCode ?? raw.postal_code ?? ''),
     latitude: Number(raw.latitude ?? 0),
     longitude: Number(raw.longitude ?? 0),
     polygon: normalizeLatLngPointList(raw.polygon),
@@ -7349,8 +7470,15 @@ function normalizeAboutContactConfig(raw: Record<string, unknown>): AboutContact
 
   const latVal = src.officeLatitude ?? src.office_latitude;
   const lngVal = src.officeLongitude ?? src.office_longitude;
-  const parsedLat = typeof latVal === 'number' && Number.isFinite(latVal) ? latVal : latVal !== null && latVal !== undefined && String(latVal).trim() !== '' && Number.isFinite(Number(latVal)) ? Number(latVal) : null;
-  const parsedLng = typeof lngVal === 'number' && Number.isFinite(lngVal) ? lngVal : lngVal !== null && lngVal !== undefined && String(lngVal).trim() !== '' && Number.isFinite(Number(lngVal)) ? Number(lngVal) : null;
+  let parsedLat = typeof latVal === 'number' && Number.isFinite(latVal) ? latVal : latVal !== null && latVal !== undefined && String(latVal).trim() !== '' && Number.isFinite(Number(latVal)) ? Number(latVal) : null;
+  let parsedLng = typeof lngVal === 'number' && Number.isFinite(lngVal) ? lngVal : lngVal !== null && lngVal !== undefined && String(lngVal).trim() !== '' && Number.isFinite(Number(lngVal)) ? Number(lngVal) : null;
+  if ((parsedLat === null || parsedLng === null) && typeof src.defaultMapCenter === 'string') {
+    const parts = src.defaultMapCenter.split(',').map((s) => Number(s.trim()));
+    if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+      parsedLat = parts[0];
+      parsedLng = parts[1];
+    }
+  }
 
   return {
     aboutHeroBadge: String(
@@ -7371,6 +7499,10 @@ function normalizeAboutContactConfig(raw: Record<string, unknown>): AboutContact
     aboutOfficeImageLabel: String(
       src.aboutOfficeImageLabel ?? src.about_office_image_label ?? INITIAL_ABOUT_CONTACT_CONFIG.aboutOfficeImageLabel
     ),
+    aboutOfficeImageConfig:
+      src.aboutOfficeImageConfig && typeof src.aboutOfficeImageConfig === 'object'
+        ? (src.aboutOfficeImageConfig as ManagedImageConfig)
+        : undefined,
     aboutManagementTitle: String(
       src.aboutManagementTitle ?? src.about_management_title ?? INITIAL_ABOUT_CONTACT_CONFIG.aboutManagementTitle
     ),
@@ -7380,7 +7512,17 @@ function normalizeAboutContactConfig(raw: Record<string, unknown>): AboutContact
     aboutOwnerName: String(
       src.aboutOwnerName ?? src.about_owner_name ?? INITIAL_ABOUT_CONTACT_CONFIG.aboutOwnerName
     ),
-    aboutOwnerImageUrl: String(src.aboutOwnerImageUrl ?? src.about_owner_image_url ?? ''),
+    aboutOwnerImageUrl: String(
+      src.aboutOwnerImageUrl ??
+        src.about_owner_image_url ??
+        src.aboutManagementImageUrl ??
+        src.about_management_image_url ??
+        ''
+    ),
+    aboutOwnerImageConfig:
+      src.aboutOwnerImageConfig && typeof src.aboutOwnerImageConfig === 'object'
+        ? (src.aboutOwnerImageConfig as ManagedImageConfig)
+        : undefined,
     aboutOwnerMessage: String(
       src.aboutOwnerMessage ?? src.about_owner_message ?? INITIAL_ABOUT_CONTACT_CONFIG.aboutOwnerMessage
     ),
@@ -7412,12 +7554,22 @@ function normalizeAboutContactConfig(raw: Record<string, unknown>): AboutContact
     contactSocialSubtitle: String(
       src.contactSocialSubtitle ?? src.contact_social_subtitle ?? INITIAL_ABOUT_CONTACT_CONFIG.contactSocialSubtitle
     ),
+    contactImageUrl: String(src.contactImageUrl ?? src.contact_image_url ?? ''),
+    contactImageLabel: String(src.contactImageLabel ?? src.contact_image_label ?? ''),
+    contactImageConfig:
+      src.contactImageConfig && typeof src.contactImageConfig === 'object'
+        ? (src.contactImageConfig as ManagedImageConfig)
+        : undefined,
     contactMapTitle: String(
       src.contactMapTitle ?? src.contact_map_title ?? INITIAL_ABOUT_CONTACT_CONFIG.contactMapTitle
     ),
     contactMapSubtitle: String(
       src.contactMapSubtitle ?? src.contact_map_subtitle ?? INITIAL_ABOUT_CONTACT_CONFIG.contactMapSubtitle
     ),
+    contactMapMode:
+      String(src.contactMapMode ?? src.contact_map_mode ?? 'dynamic').toLowerCase() === 'static'
+        ? 'static'
+        : 'dynamic',
     mainPhone: String(src.mainPhone ?? src.main_phone ?? ''),
     officePhone: String(src.officePhone ?? src.office_phone ?? ''),
     supportPhone: String(src.supportPhone ?? src.support_phone ?? ''),
@@ -7448,10 +7600,30 @@ function toAboutContactSnakePayload(patch: Partial<AboutContactConfig>): Record<
   if (patch.aboutStoryParagraphs !== undefined) out.about_story_paragraphs = patch.aboutStoryParagraphs;
   if (patch.aboutOfficeImageUrl !== undefined) out.about_office_image_url = patch.aboutOfficeImageUrl;
   if (patch.aboutOfficeImageLabel !== undefined) out.about_office_image_label = patch.aboutOfficeImageLabel;
+  if (patch.aboutOfficeImageConfig !== undefined) {
+    out.about_office_image_config = patch.aboutOfficeImageConfig;
+    out.aboutOfficeImageConfig = patch.aboutOfficeImageConfig;
+  }
   if (patch.aboutManagementTitle !== undefined) out.about_management_title = patch.aboutManagementTitle;
   if (patch.aboutOwnerRoleTitle !== undefined) out.about_owner_role_title = patch.aboutOwnerRoleTitle;
   if (patch.aboutOwnerName !== undefined) out.about_owner_name = patch.aboutOwnerName;
   if (patch.aboutOwnerImageUrl !== undefined) out.about_owner_image_url = patch.aboutOwnerImageUrl;
+  if (patch.aboutOwnerImageConfig !== undefined) {
+    out.about_owner_image_config = patch.aboutOwnerImageConfig;
+    out.aboutOwnerImageConfig = patch.aboutOwnerImageConfig;
+  }
+  if (patch.contactImageUrl !== undefined) {
+    out.contact_image_url = patch.contactImageUrl;
+    out.contactImageUrl = patch.contactImageUrl;
+  }
+  if (patch.contactImageLabel !== undefined) {
+    out.contact_image_label = patch.contactImageLabel;
+    out.contactImageLabel = patch.contactImageLabel;
+  }
+  if (patch.contactImageConfig !== undefined) {
+    out.contact_image_config = patch.contactImageConfig;
+    out.contactImageConfig = patch.contactImageConfig;
+  }
   if (patch.aboutOwnerMessage !== undefined) out.about_owner_message = patch.aboutOwnerMessage;
   if (patch.aboutOwnerNote !== undefined) out.about_owner_note = patch.aboutOwnerNote;
   if (patch.aboutCards !== undefined) out.about_cards = patch.aboutCards;
@@ -7465,6 +7637,10 @@ function toAboutContactSnakePayload(patch: Partial<AboutContactConfig>): Record<
   if (patch.contactSocialSubtitle !== undefined) out.contact_social_subtitle = patch.contactSocialSubtitle;
   if (patch.contactMapTitle !== undefined) out.contact_map_title = patch.contactMapTitle;
   if (patch.contactMapSubtitle !== undefined) out.contact_map_subtitle = patch.contactMapSubtitle;
+  if (patch.contactMapMode !== undefined) {
+    out.contact_map_mode = patch.contactMapMode;
+    out.contactMapMode = patch.contactMapMode;
+  }
   if (patch.mainPhone !== undefined) out.main_phone = patch.mainPhone;
   if (patch.officePhone !== undefined) out.office_phone = patch.officePhone;
   if (patch.supportPhone !== undefined) out.support_phone = patch.supportPhone;

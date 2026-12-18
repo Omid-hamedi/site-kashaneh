@@ -27,7 +27,7 @@ ORDERED_CATEGORY_DEFINITIONS: tuple[CategoryDefinition, ...] = (
         default_prefix="APT",
         supports_floor=True,
         supports_bedrooms=True,
-        allowed_deals=("sale", "presale", "mortgage", "rent", "partnership"),
+        allowed_deals=("sale", "sell", "presale", "pre_sell", "mortgage", "rent", "partnership"),
     ),
     CategoryDefinition(
         slug="courtyard",
@@ -35,7 +35,7 @@ ORDERED_CATEGORY_DEFINITIONS: tuple[CategoryDefinition, ...] = (
         default_prefix="HAY",
         supports_floor=False,
         supports_bedrooms=True,
-        allowed_deals=("sale", "mortgage", "rent", "partnership"),
+        allowed_deals=("sale", "sell", "mortgage", "rent", "partnership"),
     ),
     CategoryDefinition(
         slug="shop",
@@ -43,7 +43,7 @@ ORDERED_CATEGORY_DEFINITIONS: tuple[CategoryDefinition, ...] = (
         default_prefix="MAG",
         supports_floor=True,
         supports_bedrooms=False,
-        allowed_deals=("sale", "mortgage", "rent", "partnership"),
+        allowed_deals=("sale", "sell", "mortgage", "rent", "partnership"),
     ),
     CategoryDefinition(
         slug="villa_garden",
@@ -51,7 +51,7 @@ ORDERED_CATEGORY_DEFINITIONS: tuple[CategoryDefinition, ...] = (
         default_prefix="BAG",
         supports_floor=False,
         supports_bedrooms=True,
-        allowed_deals=("sale", "mortgage", "rent", "partnership"),
+        allowed_deals=("sale", "sell", "mortgage", "rent", "partnership"),
     ),
     CategoryDefinition(
         slug="land",
@@ -59,7 +59,7 @@ ORDERED_CATEGORY_DEFINITIONS: tuple[CategoryDefinition, ...] = (
         default_prefix="ZAM",
         supports_floor=False,
         supports_bedrooms=False,
-        allowed_deals=("sale", "partnership"),
+        allowed_deals=("sale", "sell", "partnership"),
     ),
     CategoryDefinition(
         slug="industrial",
@@ -67,7 +67,7 @@ ORDERED_CATEGORY_DEFINITIONS: tuple[CategoryDefinition, ...] = (
         default_prefix="SUL",
         supports_floor=False,
         supports_bedrooms=False,
-        allowed_deals=("sale", "partnership"),
+        allowed_deals=("sale", "sell", "partnership"),
     ),
 )
 
@@ -77,7 +77,9 @@ CATEGORY_BY_SLUG: dict[str, CategoryDefinition] = {
 
 DEAL_TYPE_LABELS_FA: dict[str, str] = {
     "sale": "خرید",
+    "sell": "به فروش",
     "presale": "پیش خرید",
+    "pre_sell": "پیش فروش",
     "mortgage": "رهن کامل",
     "rent": "رهن و اجاره",
     "partnership": "مشارکت",

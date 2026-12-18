@@ -32,7 +32,9 @@ class Property(UUIDTimeStampedModel):
 
     class DealType(models.TextChoices):
         SALE = "sale", "خرید"
+        SELL = "sell", "به فروش"
         PRESALE = "presale", "پیش خرید"
+        PRE_SELL = "pre_sell", "پیش فروش"
         MORTGAGE = "mortgage", "رهن کامل"
         RENT = "rent", "رهن و اجاره"
         PARTNERSHIP = "partnership", "مشارکت"

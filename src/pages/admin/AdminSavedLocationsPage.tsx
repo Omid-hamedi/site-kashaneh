@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Eye,
   MapPin,
   Pencil,
@@ -25,6 +27,12 @@ import { Input, Textarea } from '../../components/ui/FormControls';
 import { EmptyState, ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateFa, toPersianDigits } from '../../lib/formatters';
+import {
+  formatCoordinatesPair,
+  normalizeAddressForCopy,
+  parseCoordinatesInput,
+  sanitizePostalCode,
+} from '../../lib/geoMath';
 import { cn } from '../../lib/utils';
 import { kashanehApi } from '../../services/kashanehApi';
 import type { LatLngPoint, SavedLocationItem } from '../../types/kashaneh';
@@ -44,10 +52,13 @@ export function AdminSavedLocationsPage() {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('مرجع');
   const [address, setAddress] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [postalManuallyEdited, setPostalManuallyEdited] = useState(false);
+  const [addressManuallyEdited, setAddressManuallyEdited] = useState(false);
   const [description, setDescription] = useState('');
-  const [latInput, setLatInput] = useState('');
-  const [lngInput, setLngInput] = useState('');
+  const [coordsInput, setCoordsInput] = useState('');
   const [polygon, setPolygon] = useState<LatLngPoint[]>([]);
+  const [copiedField, setCopiedField] = useState<'address' | 'postal' | 'coords' | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -77,17 +88,22 @@ export function AdminSavedLocationsPage() {
     return () => window.clearTimeout(timer);
   }, [searchTerm, loadLocations]);
 
-  const parsedLat = Number(latInput);
-  const parsedLng = Number(lngInput);
-  const hasValidCoords =
-    latInput.trim() !== '' &&
-    lngInput.trim() !== '' &&
-    Number.isFinite(parsedLat) &&
-    Number.isFinite(parsedLng) &&
-    parsedLat >= -90 &&
-    parsedLat <= 90 &&
-    parsedLng >= -180 &&
-    parsedLng <= 180;
+  const parsedCoords = parseCoordinatesInput(coordsInput);
+  const parsedLat = parsedCoords?.lat ?? NaN;
+  const parsedLng = parsedCoords?.lng ?? NaN;
+  const hasValidCoords = Boolean(parsedCoords);
+
+  const copyTextValue = async (val: string, field: 'address' | 'postal' | 'coords') => {
+    const clean = field === 'address' ? normalizeAddressForCopy(val) : val.trim();
+    if (!clean) return;
+    try {
+      await navigator.clipboard.writeText(clean);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField(null), 1800);
+    } catch {
+      // ignore clipboard error
+    }
+  };
 
   const resetForm = () => {
     setEditingId(null);
@@ -96,9 +112,11 @@ export function AdminSavedLocationsPage() {
     setName('');
     setCategory('مرجع');
     setAddress('');
+    setPostalCode('');
+    setPostalManuallyEdited(false);
+    setAddressManuallyEdited(false);
     setDescription('');
-    setLatInput('');
-    setLngInput('');
+    setCoordsInput('');
     setPolygon([]);
     setFormErrors({});
   };
@@ -106,8 +124,11 @@ export function AdminSavedLocationsPage() {
   const handleFocusOnMap = (item: SavedLocationItem) => {
     setFocusedId(item.id);
     setFocusLabel(`نمایش روی نقشه: ${item.name}`);
-    setLatInput(item.latitude.toFixed(6));
-    setLngInput(item.longitude.toFixed(6));
+    setCoordsInput(formatCoordinatesPair(item.latitude, item.longitude, 6));
+    setPostalCode(item.postalCode || '');
+    setPostalManuallyEdited(Boolean(item.postalCode));
+    setAddress(item.address || '');
+    setAddressManuallyEdited(Boolean(item.address));
     setPolygon(Array.isArray(item.polygon) ? item.polygon : []);
     setFormErrors({});
     if (editingId && editingId !== item.id) {
@@ -122,9 +143,11 @@ export function AdminSavedLocationsPage() {
     setName(item.name);
     setCategory(item.category || 'مرجع');
     setAddress(item.address || '');
+    setAddressManuallyEdited(Boolean(item.address));
+    setPostalCode(item.postalCode || '');
+    setPostalManuallyEdited(Boolean(item.postalCode));
     setDescription(item.description || '');
-    setLatInput(item.latitude.toFixed(6));
-    setLngInput(item.longitude.toFixed(6));
+    setCoordsInput(formatCoordinatesPair(item.latitude, item.longitude, 6));
     setPolygon(Array.isArray(item.polygon) ? item.polygon : []);
     setFormErrors({});
   };
@@ -139,10 +162,10 @@ export function AdminSavedLocationsPage() {
       errs.name = 'نام مکان نباید بیش از ۱۶۰ کاراکتر باشد.';
     }
 
-    if (!latInput.trim() || !lngInput.trim()) {
+    if (!coordsInput.trim()) {
       errs.coords = 'لطفا نقطه مورد نظر را روی نقشه انتخاب کنید یا مختصات معتبر وارد نمایید.';
     } else if (!hasValidCoords) {
-      errs.coords = 'عرض جغرافیایی باید بین ۹۰- تا ۹۰ و طول جغرافیایی بین ۱۸۰- تا ۱۸۰ باشد.';
+      errs.coords = 'قالب مختصات معتبر نیست. نمونه صحیح: 38.0962, 46.2738';
     }
 
     setFormErrors(errs);
@@ -155,6 +178,7 @@ export function AdminSavedLocationsPage() {
           name: cleanName,
           category: category.trim(),
           address: address.trim(),
+          postalCode: sanitizePostalCode(postalCode) || postalCode.trim(),
           latitude: parsedLat,
           longitude: parsedLng,
           polygon,
@@ -169,6 +193,7 @@ export function AdminSavedLocationsPage() {
           name: cleanName,
           category: category.trim(),
           address: address.trim(),
+          postalCode: sanitizePostalCode(postalCode) || postalCode.trim(),
           latitude: parsedLat,
           longitude: parsedLng,
           polygon,
@@ -180,6 +205,9 @@ export function AdminSavedLocationsPage() {
         showToast('مکان جدید ذخیره شد', created.name, 'success');
         setName('');
         setAddress('');
+        setPostalCode('');
+        setPostalManuallyEdited(false);
+        setAddressManuallyEdited(false);
         setDescription('');
         setPolygon([]);
       }
@@ -300,8 +328,10 @@ export function AdminSavedLocationsPage() {
                 coordinates={hasValidCoords ? { lat: parsedLat, lng: parsedLng } : null}
                 locationSelected={hasValidCoords}
                 onPickCoordinates={(coords) => {
-                  setLatInput(coords.lat.toFixed(6));
-                  setLngInput(coords.lng.toFixed(6));
+                  setCoordsInput(formatCoordinatesPair(coords.lat, coords.lng, 6));
+                  // Moving the pin updates address & postal code on the upcoming reverse response
+                  setAddressManuallyEdited(false);
+                  setPostalManuallyEdited(false);
                   setFormErrors((prev) => {
                     const next = { ...prev };
                     delete next.coords;
@@ -309,16 +339,16 @@ export function AdminSavedLocationsPage() {
                   });
                 }}
                 onClearLocation={() => {
-                  setLatInput('');
-                  setLngInput('');
+                  setCoordsInput('');
                   setFocusLabel(undefined);
                 }}
                 onSelectSearchResult={(item) => {
                   if (!name.trim()) {
                     setName(item.title);
                   }
-                  if (!address.trim() && item.address) {
+                  if (item.address) {
                     setAddress(item.address);
+                    setAddressManuallyEdited(false);
                   }
                   setFocusLabel(`نقطه جستجو: ${item.title}`);
                 }}
@@ -326,8 +356,12 @@ export function AdminSavedLocationsPage() {
                   if (!name.trim()) {
                     setName(res.neighbourhood || res.routeName || res.city || 'مکان منتخب');
                   }
-                  if (res.formattedAddress && !address.trim()) {
+                  if (res.formattedAddress && !addressManuallyEdited) {
                     setAddress(res.formattedAddress);
+                  }
+                  const validPostal = sanitizePostalCode(res.postalCode);
+                  if (!postalManuallyEdited) {
+                    setPostalCode(validPostal);
                   }
                   showToast(
                     'نشانی از سرویس نقشه دریافت شد',
@@ -381,39 +415,104 @@ export function AdminSavedLocationsPage() {
                 />
               </div>
 
-              <Input
-                label="نشانی یا آدرس مکان (اختیاری)"
-                placeholder="آدرس دقیق یا شناسایی شده از نقشه..."
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-              />
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    نشانی یا آدرس مکان (اختیاری)
+                  </label>
+                  {address.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void copyTextValue(address, 'address')}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0B1F3A] hover:underline dark:text-[#E2C265]"
+                    >
+                      {copiedField === 'address' ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>کپی آدرس</span>
+                    </button>
+                  )}
+                </div>
                 <Input
-                  label="عرض جغرافیایی (Latitude) *"
-                  type="number"
-                  step="0.000001"
-                  dir="ltr"
-                  placeholder={TABRIZ_DEFAULT_CENTER.lat.toFixed(6)}
-                  value={latInput}
-                  onChange={(e) => setLatInput(e.target.value)}
-                />
-                <Input
-                  label="طول جغرافیایی (Longitude) *"
-                  type="number"
-                  step="0.000001"
-                  dir="ltr"
-                  placeholder={TABRIZ_DEFAULT_CENTER.lng.toFixed(6)}
-                  value={lngInput}
-                  onChange={(e) => setLngInput(e.target.value)}
+                  placeholder="آدرس دقیق یا شناسایی شده از نقشه..."
+                  value={address}
+                  onChange={(e) => {
+                    setAddress(e.target.value);
+                    setAddressManuallyEdited(true);
+                  }}
                 />
               </div>
 
-              {formErrors.coords && (
-                <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                  {formErrors.coords}
-                </p>
-              )}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      مختصات *
+                    </label>
+                    {hasValidCoords && (
+                      <button
+                        type="button"
+                        onClick={() => void copyTextValue(coordsInput, 'coords')}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0B1F3A] hover:underline dark:text-[#E2C265]"
+                      >
+                        {copiedField === 'coords' ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>کپی مختصات</span>
+                      </button>
+                    )}
+                  </div>
+                  <Input
+                    dir="ltr"
+                    placeholder={`${TABRIZ_DEFAULT_CENTER.lat.toFixed(4)}, ${TABRIZ_DEFAULT_CENTER.lng.toFixed(4)}`}
+                    value={coordsInput}
+                    onChange={(e) => {
+                      setCoordsInput(e.target.value);
+                      setFormErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.coords;
+                        return next;
+                      });
+                    }}
+                    error={formErrors.coords}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      کد پستی
+                    </label>
+                    {postalCode.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => void copyTextValue(postalCode, 'postal')}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0B1F3A] hover:underline dark:text-[#E2C265]"
+                      >
+                        {copiedField === 'postal' ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>کپی کد پستی</span>
+                      </button>
+                    )}
+                  </div>
+                  <Input
+                    dir="ltr"
+                    placeholder="مثال: 5157912345"
+                    value={postalCode}
+                    onChange={(e) => {
+                      setPostalCode(e.target.value);
+                      setPostalManuallyEdited(true);
+                    }}
+                  />
+                </div>
+              </div>
 
               <Textarea
                 label="توضیحات یا آدرس یادداشت (اختیاری)"
@@ -519,9 +618,16 @@ export function AdminSavedLocationsPage() {
                               dir="ltr"
                               className="mt-1 inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-300"
                             >
-                              {toPersianDigits(item.latitude.toFixed(6))},{' '}
-                              {toPersianDigits(item.longitude.toFixed(6))}
+                              {formatCoordinatesPair(item.latitude, item.longitude, 6)}
                             </p>
+                            {item.postalCode && (
+                              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                کد پستی:{' '}
+                                <span dir="ltr" className="font-mono font-semibold tabular-nums">
+                                  {item.postalCode}
+                                </span>
+                              </p>
+                            )}
                           </div>
                           {isFocused && (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">

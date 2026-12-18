@@ -1117,20 +1117,25 @@ export function AdminCommunicationsPage() {
                       </div>
                     )}
 
-                    <Input
-                      label="مقصد اصلی / شناسه کانال یا شماره"
-                      dir="ltr"
-                      value={ch.destination}
-                      onChange={(e) => updateLocal(ch.id, { destination: e.target.value })}
-                    />
-
-                    <Input
-                      label="مقصد دوم / گروه همکاران (اختیاری)"
-                      dir="ltr"
-                      value={ch.secondaryDestination ?? ''}
-                      onChange={(e) => updateLocal(ch.id, { secondaryDestination: e.target.value })}
-                      placeholder="شناسه یا لینک مقصد دوم"
-                    />
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#060F1D]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-600 dark:text-slate-300">
+                          مقصد فعال انتشار (مدیریت مرکزی کانال ها):
+                        </span>
+                        <span
+                          dir="ltr"
+                          className="font-mono font-bold text-[#0B1F3A] dark:text-[#E2C265]"
+                        >
+                          {ch.destination?.trim() ||
+                            ch.connectedChannels?.find((c) => c.status === 'connected')?.username ||
+                            ch.connectedChannels?.find((c) => c.status === 'connected')?.chatId ||
+                            'هنوز کانالی متصل نشده است'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                        تمام مقصدهای انتشار فقط از بخش «افزودن به کانال» در همین صفحه مدیریت و انتخاب می شوند.
+                      </p>
+                    </div>
 
                     <Input
                       label="شناسه مدیران مجاز ربات (با کاما جدا کنید)"
@@ -1238,7 +1243,7 @@ export function AdminCommunicationsPage() {
 
                           <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
                             <Input
-                              label="بررسی و اتصال دستی کانال (@username یا شناسه عددی)"
+                              label="افزودن کانال (@username، لینک عمومی، لینک دعوت یا شناسه عددی)"
                               dir="ltr"
                               value={channelInputDrafts[ch.platform] ?? ''}
                               onChange={(e) =>
@@ -1249,8 +1254,8 @@ export function AdminCommunicationsPage() {
                               }
                               placeholder={
                                 ch.platform === 'rubika'
-                                  ? 'مثال: @my_rubika_channel یا شناسه چت'
-                                  : 'مثال: @my_telegram_channel یا -1001234567890'
+                                  ? '@channel یا https://rubika.ir/channel یا شناسه چت'
+                                  : '@channel یا https://t.me/channel یا -1001234567890'
                               }
                             />
                             <div className="flex flex-wrap items-center justify-between gap-2">

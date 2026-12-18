@@ -88,6 +88,15 @@ export interface StoredSmsIrConfig {
   updatedAt: string;
 }
 
+export interface StoredPendingRegistration {
+  phone: string;
+  firstName: string;
+  lastName: string;
+  passwordHash: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
 export interface StoredSmsIrState {
   config: StoredSmsIrConfig;
   sandboxTemplates: StoredSmsIrSandboxTemplate[];
@@ -95,6 +104,7 @@ export interface StoredSmsIrState {
   otpChallenges: StoredOtpChallenge[];
   customers: StoredCustomerUser[];
   customerSessions: StoredCustomerSession[];
+  pendingRegistrations?: StoredPendingRegistration[];
 }
 
 export interface SmsIrUserLoginAuditEntry {
@@ -637,7 +647,7 @@ export interface RegisterSmsRoutesDeps {
   getState: () => StoredSmsIrState;
   getJwtSecret: () => string;
   saveStore: () => void;
-  authorizeAdmin: (req: Request, res: Response, requiredPermission?: 'settings') => unknown;
+  authorizeAdmin: (req: Request, res: Response, requiredPermission?: 'settings' | 'user_logins') => unknown;
   pushLoginEvent: (entry: SmsIrUserLoginAuditEntry) => void;
   maskIp: (rawIp?: string) => string;
 }
@@ -1045,6 +1055,141 @@ export function registerSmsIrAndCustomerAuthRoutes(deps: RegisterSmsRoutesDeps):
       cooldownSeconds: result.cooldownSeconds,
       otp_length: result.otpLength,
       otpLength: result.otpLength,
+    });
+  });
+
+  // 2-Step OTP-Verified Signup (Step 1: validate & store pending registration + send OTP; NEVER create user yet)
+  app.post('/api/v1/auth/register/request-otp/', async (req: Request, res: Response) => {
+    const body = req.body || {};
+    const firstName = String(body.first_name ?? body.firstName ?? '').trim();
+    const lastName = String(body.last_name ?? body.lastName ?? '').trim();
+    const phone = normalizeIranPhone(body.phone);
+    const password = String(body.password ?? '');
+
+    if (!firstName || !lastName) {
+      return res.status(400).json({ detail: 'نام و نام خانوادگی الزامی است.' });
+    }
+    if (!phone) {
+      return res.status(400).json({ detail: 'شماره موبایل معتبر نیست. لطفا شماره خود را با ۰۹ وارد کنید.' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ detail: 'رمز عبور باید حداقل ۸ کاراکتر باشد.' });
+    }
+
+    const state = getState();
+    if (state.customers.some((u) => u.phone === phone)) {
+      return res.status(409).json({ detail: 'این شماره موبایل قبلا ثبت نام شده است.' });
+    }
+
+    const result = await dispatchOtpChallenge(phone, 'register_verify', clientIp(req));
+    if (!result.ok) {
+      return res.status(result.status).json({
+        detail: result.detail,
+        retryAfterSeconds: 'retryAfterSeconds' in result ? result.retryAfterSeconds : undefined,
+      });
+    }
+
+    const created = nowIso();
+    const pendingList = Array.isArray(state.pendingRegistrations)
+      ? state.pendingRegistrations.filter(
+          (p) => p.phone !== phone && new Date(p.expiresAt).getTime() > Date.now(),
+        )
+      : [];
+    const pendingExpiryMs = Math.max(result.expiresInSeconds, 300) * 1000;
+    pendingList.push({
+      phone,
+      firstName: firstName.slice(0, 80),
+      lastName: lastName.slice(0, 80),
+      passwordHash: hashCustomerPassword(password),
+      createdAt: created,
+      expiresAt: new Date(Date.now() + pendingExpiryMs).toISOString(),
+    });
+    state.pendingRegistrations = pendingList;
+    saveStore();
+
+    return res.json({
+      message: result.message,
+      masked_phone: result.maskedPhone,
+      maskedPhone: result.maskedPhone,
+      environment: result.environment,
+      expires_in_seconds: result.expiresInSeconds,
+      expiresInSeconds: result.expiresInSeconds,
+      cooldown_seconds: result.cooldownSeconds,
+      cooldownSeconds: result.cooldownSeconds,
+      otp_length: result.otpLength,
+      otpLength: result.otpLength,
+    });
+  });
+
+  // 2-Step OTP-Verified Signup (Step 2: verify OTP, create verified user, issue JWT)
+  app.post('/api/v1/auth/register/verify-otp/', (req: Request, res: Response) => {
+    const body = req.body || {};
+    const phone = normalizeIranPhone(body.phone);
+    if (!phone) {
+      return res.status(400).json({ detail: 'شماره موبایل معتبر نیست.' });
+    }
+
+    const state = getState();
+    const pendingList = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
+    const pending = pendingList.find(
+      (p) => p.phone === phone && new Date(p.expiresAt).getTime() > Date.now(),
+    );
+    if (!pending) {
+      return res.status(400).json({
+        detail: 'درخواست ثبت نام منقضی شده یا یافت نشد. لطفا اطلاعات را دوباره ثبت کنید.',
+      });
+    }
+
+    const ver = verifyOtpChallenge(phone, String(body.code || ''), 'register_verify');
+    if (!ver.ok) {
+      return res.status(ver.status).json({ detail: ver.detail });
+    }
+
+    if (state.customers.some((u) => u.phone === phone)) {
+      state.pendingRegistrations = pendingList.filter((p) => p.phone !== phone);
+      saveStore();
+      return res.status(409).json({ detail: 'این شماره موبایل قبلا ثبت نام شده است.' });
+    }
+
+    const created = nowIso();
+    const newUser: StoredCustomerUser = {
+      id: `usr-${crypto.randomUUID().slice(0, 10)}`,
+      firstName: pending.firstName,
+      lastName: pending.lastName,
+      fullName: `${pending.firstName} ${pending.lastName}`.trim(),
+      phone,
+      passwordHash: pending.passwordHash,
+      isPhoneVerified: true,
+      isActive: true,
+      joinedAt: created,
+      lastLoginAt: created,
+    };
+    state.customers.push(newUser);
+    state.pendingRegistrations = pendingList.filter((p) => p.phone !== phone);
+    const tokens = issueCustomerSession(newUser, getJwtSecret());
+
+    pushLoginEvent({
+      id: `ulog-${crypto.randomUUID().slice(0, 10)}`,
+      userId: newUser.id,
+      userName: newUser.fullName,
+      phone: newUser.phone,
+      role: 'user',
+      eventType: 'register',
+      eventTypeLabel: 'ثبت نام تایید شده با پیامک',
+      status: 'success',
+      statusLabel: 'موفق',
+      methodLabel: 'ثبت نام دو مرحله ای SMS.ir',
+      ipMasked: maskIp(clientIp(req)),
+      deviceLabel: deviceLabel(req),
+      createdAt: created,
+    });
+    saveStore();
+
+    return res.status(201).json({
+      access: tokens.access,
+      refresh: tokens.refresh,
+      user: serializeCustomerPublic(newUser),
+      message: 'ثبت نام و تایید شماره همراه با موفقیت انجام شد.',
     });
   });
 
@@ -1838,5 +1983,100 @@ export function registerSmsIrAndCustomerAuthRoutes(deps: RegisterSmsRoutesDeps):
     } catch (err) {
       return res.status(400).json({ detail: err instanceof SmsIrGatewayError ? err.message : 'خطا در استعلام تحویل' });
     }
+  });
+
+  // --- Admin Registered Users Management ---
+  app.get('/api/v1/admin/registered-users/', (req: Request, res: Response) => {
+    if (!authorizeAdmin(req, res, 'user_logins')) return;
+    const state = getState();
+    const search = String(req.query.search || req.query.q || '').trim().toLowerCase();
+    const verifiedFilter = String(req.query.verified || 'all').trim().toLowerCase();
+    const statusFilter = String(req.query.status || 'all').trim().toLowerCase();
+
+    const all = state.customers.map((u) => ({
+      id: u.id,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      fullName: u.fullName || `${u.firstName} ${u.lastName}`.trim(),
+      phone: u.phone,
+      email: '',
+      isPhoneVerified: Boolean(u.isPhoneVerified),
+      isActive: u.isActive !== false,
+      createdAt: u.joinedAt,
+      updatedAt: u.lastLoginAt || u.joinedAt,
+      lastLoginAt: u.lastLoginAt || null,
+    }));
+
+    const summary = {
+      total: all.length,
+      verifiedCount: all.filter((u) => u.isPhoneVerified).length,
+      unverifiedCount: all.filter((u) => !u.isPhoneVerified).length,
+      activeCount: all.filter((u) => u.isActive).length,
+      inactiveCount: all.filter((u) => !u.isActive).length,
+    };
+
+    let filtered = [...all];
+    if (search) {
+      filtered = filtered.filter(
+        (u) =>
+          u.fullName.toLowerCase().includes(search) ||
+          u.firstName.toLowerCase().includes(search) ||
+          u.lastName.toLowerCase().includes(search) ||
+          u.phone.includes(search),
+      );
+    }
+    if (verifiedFilter === 'verified') {
+      filtered = filtered.filter((u) => u.isPhoneVerified);
+    } else if (verifiedFilter === 'unverified') {
+      filtered = filtered.filter((u) => !u.isPhoneVerified);
+    }
+    if (statusFilter === 'active') {
+      filtered = filtered.filter((u) => u.isActive);
+    } else if (statusFilter === 'inactive') {
+      filtered = filtered.filter((u) => !u.isActive);
+    }
+
+    filtered.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    return res.json({
+      summary,
+      results: filtered,
+      count: filtered.length,
+    });
+  });
+
+  app.patch('/api/v1/admin/registered-users/:id/', (req: Request, res: Response) => {
+    if (!authorizeAdmin(req, res, 'user_logins')) return;
+    const userId = String(req.params.id || '').trim();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const state = getState();
+    const user = state.customers.find((u) => u.id === userId);
+    if (!user) {
+      return res.status(404).json({ detail: 'کاربر مورد نظر یافت نشد.' });
+    }
+    if (typeof body.isActive === 'boolean') {
+      user.isActive = body.isActive;
+      if (!body.isActive) {
+        for (const sess of state.customerSessions) {
+          if (sess.customerId === user.id) {
+            sess.isRevoked = true;
+          }
+        }
+      }
+    }
+    saveStore();
+    return res.json({
+      id: user.id,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      fullName: user.fullName || `${user.firstName} ${user.lastName}`.trim(),
+      phone: user.phone,
+      email: '',
+      isPhoneVerified: Boolean(user.isPhoneVerified),
+      isActive: user.isActive !== false,
+      createdAt: user.joinedAt,
+      updatedAt: user.lastLoginAt || user.joinedAt,
+      lastLoginAt: user.lastLoginAt || null,
+    });
   });
 }

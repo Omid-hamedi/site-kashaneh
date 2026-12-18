@@ -38,6 +38,7 @@ import {
   maskProxyUsername,
   probeTelegramProxyEndpoint,
   removeExpressConnectedChannel,
+  resolveExpressBotEffectiveDestination,
   resolveExpressBotToken,
   resolvePlatformEnvConfig,
   resolveTelethonRuntimeSecrets,
@@ -325,6 +326,7 @@ interface StoredSavedLocation {
   description: string;
   category?: string;
   address?: string;
+  postalCode?: string;
   polygon?: LatLngPoint[];
   createdBy: string;
   createdAt: string;
@@ -359,6 +361,43 @@ interface StoredAboutServiceCard {
   icon: 'target' | 'award' | 'handshake' | 'shield' | 'building' | 'check';
 }
 
+interface StoredManagedImageConfig {
+  url: string;
+  width?: number | null;
+  height?: number | null;
+  objectFit?: 'cover' | 'contain' | 'fill';
+  objectPosition?: string;
+  cropX?: number;
+  cropY?: number;
+  zoom?: number;
+  aspectRatio?: string;
+  alt?: string;
+}
+
+interface StoredActiveAreaItem {
+  slug: string;
+  name: string;
+  city: string;
+  province: string;
+  description: string;
+  imageUrl: string;
+  imageConfig?: StoredManagedImageConfig;
+  isActive: boolean;
+  order: number;
+  districts?: string[];
+  linkQuery?: string;
+}
+
+interface StoredActiveAreasConfig {
+  sectionTitle: string;
+  sectionSubtitle: string;
+  displayCount: number;
+  cardLayout: 'grid-4' | 'grid-3' | 'grid-2';
+  defaultImageUrl: string;
+  items: StoredActiveAreaItem[];
+  updatedAt: string;
+}
+
 interface StoredAboutContactConfig {
   aboutHeroBadge: string;
   aboutHeroTitle: string;
@@ -370,11 +409,14 @@ interface StoredAboutContactConfig {
   aboutCards: StoredAboutServiceCard[];
   aboutOfficeImageUrl: string;
   aboutOfficeImageLabel: string;
+  aboutOfficeImageConfig?: StoredManagedImageConfig;
   aboutManagementSectionTitle: string;
   aboutManagementRoleTitle: string;
   aboutManagementName: string;
   aboutManagementMessage: string;
   aboutManagementImageUrl: string;
+  aboutOwnerImageUrl?: string;
+  aboutOwnerImageConfig?: StoredManagedImageConfig;
   aboutManagementNote: string;
   contactHeroBadge: string;
   contactHeroTitle: string;
@@ -384,8 +426,12 @@ interface StoredAboutContactConfig {
   contactOfficeInfoTitle: string;
   contactSocialTitle: string;
   contactSocialNote: string;
+  contactImageUrl?: string;
+  contactImageLabel?: string;
+  contactImageConfig?: StoredManagedImageConfig;
   contactMapTitle: string;
   contactMapSubtitle: string;
+  contactMapMode?: 'static' | 'dynamic';
   contact: {
     mainPhone: string;
     officePhone: string;
@@ -398,6 +444,8 @@ interface StoredAboutContactConfig {
     instagramUrl: string;
     whatsappUrl: string;
     officeMapConfigured: boolean;
+    officeLatitude?: number | null;
+    officeLongitude?: number | null;
     defaultMapCenter: string;
     defaultMapZoom: number;
   };
@@ -569,6 +617,7 @@ interface PersistentStore {
   };
   siteSettings: StoredSiteSettings;
   aboutContactConfig: StoredAboutContactConfig;
+  activeAreasConfig?: StoredActiveAreasConfig;
   userLoginEvents: StoredUserLoginEvent[];
   media: StoredMediaItem[];
   chatbotSettings: {
@@ -862,9 +911,68 @@ function createDefaultAboutContactConfig(created: string): StoredAboutContactCon
       instagramUrl: '',
       whatsappUrl: '',
       officeMapConfigured: true,
+      officeLatitude: 38.0792,
+      officeLongitude: 46.2887,
       defaultMapCenter: '38.0792,46.2887',
       defaultMapZoom: 14,
     },
+    updatedAt: created,
+  };
+}
+
+function createDefaultActiveAreasConfig(created: string): StoredActiveAreasConfig {
+  return {
+    sectionTitle: 'محدوده های دارای فایل فعال',
+    sectionSubtitle: 'دسترسی سریع به فایل های ثبت شده در محله های پرمخاطب',
+    displayCount: 4,
+    cardLayout: 'grid-4',
+    defaultImageUrl: '/assets/kashaneh-studio-bg.png',
+    items: [
+      {
+        slug: 'valiasr-tabriz',
+        name: 'ولیعصر',
+        city: 'تبریز',
+        province: 'آذربایجان شرقی',
+        description: 'فایل های فعال ثبت شده در محدوده ولیعصر تبریز',
+        imageUrl: '/assets/kashaneh-studio-bg.png',
+        isActive: true,
+        order: 1,
+        districts: ['ولیعصر', 'کوی ولیعصر', 'پروین اعتصامی'],
+      },
+      {
+        slug: 'elgoli-tabriz',
+        name: 'ائل گلی',
+        city: 'تبریز',
+        province: 'آذربایجان شرقی',
+        description: 'فایل های فعال ثبت شده در محدوده ائل گلی تبریز',
+        imageUrl: '/assets/kashaneh-studio-bg.png',
+        isActive: true,
+        order: 2,
+        districts: ['ائل گلی', 'ایل گلی', 'شاهگلی'],
+      },
+      {
+        slug: 'zafaranieh-tabriz',
+        name: 'زعفرانیه تبریز',
+        city: 'تبریز',
+        province: 'آذربایجان شرقی',
+        description: 'فایل های فعال ثبت شده در محدوده زعفرانیه تبریز',
+        imageUrl: '/assets/kashaneh-studio-bg.png',
+        isActive: true,
+        order: 3,
+        districts: ['زعفرانیه'],
+      },
+      {
+        slug: 'roshdiyeh-tabriz',
+        name: 'رشدیه',
+        city: 'تبریز',
+        province: 'آذربایجان شرقی',
+        description: 'فایل های فعال ثبت شده در شهرک رشدیه تبریز',
+        imageUrl: '/assets/kashaneh-studio-bg.png',
+        isActive: true,
+        order: 4,
+        districts: ['رشدیه'],
+      },
+    ],
     updatedAt: created,
   };
 }
@@ -950,6 +1058,7 @@ function createInitialStore(): PersistentStore {
     },
     siteSettings: createDefaultSiteSettings(created, aboutContact),
     aboutContactConfig: aboutContact,
+    activeAreasConfig: createDefaultActiveAreasConfig(created),
     userLoginEvents: [
       {
         id: 'ulog-seed-1',
@@ -1154,6 +1263,13 @@ function loadStore(): PersistentStore {
         siteBrand: mergedSiteBrand,
         siteSettings: mergedSiteSettings,
         aboutContactConfig: mergedAboutContact,
+        activeAreasConfig:
+          parsed.activeAreasConfig && Array.isArray(parsed.activeAreasConfig.items)
+            ? {
+                ...createDefaultActiveAreasConfig(nowIso()),
+                ...parsed.activeAreasConfig,
+              }
+            : createDefaultActiveAreasConfig(nowIso()),
         userLoginEvents: Array.isArray(parsed.userLoginEvents)
           ? parsed.userLoginEvents
           : fallback.userLoginEvents,
@@ -4779,6 +4895,9 @@ async function startServer() {
       typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 80) : '';
     const address =
       typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 300) : '';
+    const postalCodeRaw = req.body?.postalCode ?? req.body?.postal_code;
+    const postalCode =
+      typeof postalCodeRaw === 'string' ? postalCodeRaw.trim().slice(0, 32) : '';
     const polygon = sanitizePolygonPoints(req.body?.polygon);
     const now = nowIso();
     const created: StoredSavedLocation = {
@@ -4789,6 +4908,7 @@ async function startServer() {
       description,
       ...(category ? { category } : {}),
       ...(address ? { address } : {}),
+      ...(postalCode ? { postalCode } : {}),
       ...(polygon.length >= 3 ? { polygon } : {}),
       createdBy: auth.account.username,
       createdAt: now,
@@ -4847,6 +4967,10 @@ async function startServer() {
     }
     if (req.body?.address !== undefined) {
       found.address = typeof req.body.address === 'string' ? req.body.address.trim().slice(0, 300) : '';
+    }
+    if (req.body?.postalCode !== undefined || req.body?.postal_code !== undefined) {
+      const postalRaw = req.body.postalCode ?? req.body.postal_code;
+      found.postalCode = typeof postalRaw === 'string' ? postalRaw.trim().slice(0, 32) : '';
     }
     if (req.body?.polygon !== undefined) {
       found.polygon = sanitizePolygonPoints(req.body.polygon);
@@ -5126,13 +5250,76 @@ async function startServer() {
   });
 
   // --- About Us & Contact Us CMS Settings (Public GET + Admin PUT/PATCH) ---
+  const sanitizeManagedImageCfg = (raw: unknown): StoredManagedImageConfig | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const obj = raw as Record<string, unknown>;
+    const url = typeof obj.url === 'string' ? obj.url.trim() : '';
+    if (url && !isSafeImageOrPathUrl(url)) return undefined;
+    const numInRange = (v: unknown, min: number, max: number): number | null => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      if (!Number.isFinite(n)) return null;
+      return Math.max(min, Math.min(max, n));
+    };
+    const fitRaw = String(obj.objectFit || 'cover');
+    const objectFit: 'cover' | 'contain' | 'fill' =
+      fitRaw === 'contain' || fitRaw === 'fill' ? fitRaw : 'cover';
+    return {
+      url,
+      width: numInRange(obj.width, 40, 2400),
+      height: numInRange(obj.height, 40, 2400),
+      objectFit,
+      objectPosition:
+        typeof obj.objectPosition === 'string' ? obj.objectPosition.slice(0, 40) : '50% 50%',
+      cropX: numInRange(obj.cropX, 0, 100) ?? 50,
+      cropY: numInRange(obj.cropY, 0, 100) ?? 50,
+      zoom: numInRange(obj.zoom, 1, 3) ?? 1,
+      aspectRatio:
+        typeof obj.aspectRatio === 'string' ? obj.aspectRatio.slice(0, 16) : 'auto',
+      alt: typeof obj.alt === 'string' ? obj.alt.slice(0, 180) : '',
+    };
+  };
+
+  const buildAboutContactResponse = () => {
+    const cur = store.aboutContactConfig;
+    let lat =
+      typeof cur.contact.officeLatitude === 'number' && Number.isFinite(cur.contact.officeLatitude)
+        ? cur.contact.officeLatitude
+        : null;
+    let lng =
+      typeof cur.contact.officeLongitude === 'number' && Number.isFinite(cur.contact.officeLongitude)
+        ? cur.contact.officeLongitude
+        : null;
+    if ((lat === null || lng === null) && cur.contact.defaultMapCenter) {
+      const parts = cur.contact.defaultMapCenter.split(',').map((s) => Number(s.trim()));
+      if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+        lat = parts[0];
+        lng = parts[1];
+      }
+    }
+    return {
+      ...cur,
+      aboutOwnerImageUrl: cur.aboutOwnerImageUrl ?? cur.aboutManagementImageUrl ?? '',
+      aboutManagementImageUrl: cur.aboutManagementImageUrl ?? cur.aboutOwnerImageUrl ?? '',
+      contact: {
+        ...cur.contact,
+        officeLatitude: lat,
+        officeLongitude: lng,
+      },
+      officeLatitude: lat,
+      officeLongitude: lng,
+    };
+  };
+
   app.get('/api/v1/cms/about-contact/', (_req: Request, res: Response) => {
-    res.json(store.aboutContactConfig);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildAboutContactResponse());
   });
 
   app.get('/api/v1/admin/cms/about-contact/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, 'content')) return;
-    res.json(store.aboutContactConfig);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildAboutContactResponse());
   });
 
   const updateAboutContactHandler = (req: Request, res: Response) => {
@@ -5165,13 +5352,23 @@ async function startServer() {
       'contactSocialNote',
       'contactMapTitle',
       'contactMapSubtitle',
+      'contactImageUrl',
+      'contactImageLabel',
     ];
+
+    const rawContactMapMode = body.contactMapMode ?? body.contact_map_mode;
+    if (typeof rawContactMapMode === 'string') {
+      const modeVal = rawContactMapMode.trim().toLowerCase();
+      cur.contactMapMode = modeVal === 'static' ? 'static' : 'dynamic';
+    }
 
     for (const key of strFields) {
       if (typeof body[key] === 'string') {
         const val = body[key].trim();
         if (
-          (key === 'aboutOfficeImageUrl' || key === 'aboutManagementImageUrl') &&
+          (key === 'aboutOfficeImageUrl' ||
+            key === 'aboutManagementImageUrl' ||
+            key === 'contactImageUrl') &&
           !isSafeImageOrPathUrl(val)
         ) {
           return res.status(400).json({ detail: 'نشانی تصویر معتبر نیست.' });
@@ -5234,6 +5431,29 @@ async function startServer() {
         return res.status(400).json({ detail: 'نشانی تصویر مدیریت معتبر نیست.' });
       }
       cur.aboutManagementImageUrl = val;
+      cur.aboutOwnerImageUrl = val;
+    }
+    const officeCfg = sanitizeManagedImageCfg(body.aboutOfficeImageConfig);
+    if (officeCfg) {
+      cur.aboutOfficeImageConfig = officeCfg;
+      if (typeof officeCfg.url === 'string') {
+        cur.aboutOfficeImageUrl = officeCfg.url;
+      }
+    }
+    const ownerCfg = sanitizeManagedImageCfg(body.aboutOwnerImageConfig);
+    if (ownerCfg) {
+      cur.aboutOwnerImageConfig = ownerCfg;
+      if (typeof ownerCfg.url === 'string') {
+        cur.aboutManagementImageUrl = ownerCfg.url;
+        cur.aboutOwnerImageUrl = ownerCfg.url;
+      }
+    }
+    const contactCfg = sanitizeManagedImageCfg(body.contactImageConfig);
+    if (contactCfg) {
+      cur.contactImageConfig = contactCfg;
+      if (typeof contactCfg.url === 'string') {
+        cur.contactImageUrl = contactCfg.url;
+      }
     }
     if (typeof body.aboutOwnerNote === 'string') {
       cur.aboutManagementNote = body.aboutOwnerNote.trim();
@@ -5316,6 +5536,8 @@ async function startServer() {
       rawLng !== undefined &&
       rawLat !== null &&
       rawLng !== null &&
+      String(rawLat).trim() !== '' &&
+      String(rawLng).trim() !== '' &&
       Number.isFinite(Number(rawLat)) &&
       Number.isFinite(Number(rawLng))
     ) {
@@ -5324,19 +5546,177 @@ async function startServer() {
         return res.status(400).json({ detail: coordCheck.detail });
       }
       const centerStr = `${coordCheck.latitude}, ${coordCheck.longitude}`;
+      cur.contact.officeLatitude = coordCheck.latitude;
+      cur.contact.officeLongitude = coordCheck.longitude;
       cur.contact.defaultMapCenter = centerStr;
+      cur.contact.officeMapConfigured = true;
       store.siteSettings.defaultMapCenter = centerStr;
+      store.siteSettings.officeMapConfigured = true;
     }
 
     cur.updatedAt = nowIso();
     store.siteSettings.updatedAt = cur.updatedAt;
     syncContactAndSiteSettings();
     saveStore();
-    return res.json(cur);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(buildAboutContactResponse());
   };
 
   app.put('/api/v1/admin/cms/about-contact/', updateAboutContactHandler);
   app.patch('/api/v1/admin/cms/about-contact/', updateAboutContactHandler);
+
+  // --- Active Areas («محدوده های دارای فایل فعال») CMS + Public Locations API ---
+  const ensureActiveAreas = (): StoredActiveAreasConfig => {
+    if (!store.activeAreasConfig || !Array.isArray(store.activeAreasConfig.items)) {
+      store.activeAreasConfig = createDefaultActiveAreasConfig(nowIso());
+    }
+    return store.activeAreasConfig;
+  };
+
+  const computeAreaLivePropertyCount = (area: StoredActiveAreaItem): number => {
+    const activeListings = store.properties.filter((p) => !p.isDeleted && p.status === 'active');
+    const tokens = new Set<string>(
+      [area.name, ...(Array.isArray(area.districts) ? area.districts : [])]
+        .map((s) => String(s || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const areaCity = String(area.city || '').trim().toLowerCase();
+    return activeListings.filter((p) => {
+      const pCity = String(p.city || '').trim().toLowerCase();
+      const pDistrict = String(p.district || '').trim().toLowerCase();
+      if (areaCity && pCity && pCity !== areaCity) return false;
+      if (tokens.size === 0) return Boolean(areaCity && pCity === areaCity);
+      for (const tok of tokens) {
+        if (pDistrict.includes(tok) || tok.includes(pDistrict)) {
+          if (pDistrict) return true;
+        }
+      }
+      return false;
+    }).length;
+  };
+
+  const buildPublicActiveAreas = () => {
+    const cfg = ensureActiveAreas();
+    const sorted = [...cfg.items]
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((item) => ({
+        ...item,
+        imageUrl: item.imageUrl || cfg.defaultImageUrl || '/assets/kashaneh-studio-bg.png',
+        propertyCount: computeAreaLivePropertyCount(item),
+      }));
+    return {
+      ...cfg,
+      items: sorted,
+    };
+  };
+
+  app.get('/api/v1/locations/', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = buildPublicActiveAreas();
+    const activeItems = data.items
+      .filter((item) => item.isActive !== false)
+      .slice(0, Math.max(1, Math.min(24, data.displayCount || 8)));
+    res.json({
+      results: activeItems,
+      meta: {
+        sectionTitle: data.sectionTitle,
+        sectionSubtitle: data.sectionSubtitle,
+        displayCount: data.displayCount,
+        cardLayout: data.cardLayout,
+        defaultImageUrl: data.defaultImageUrl,
+      },
+    });
+  });
+
+  app.get('/api/v1/cms/active-areas/', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = buildPublicActiveAreas();
+    res.json({
+      ...data,
+      items: data.items.filter((item) => item.isActive !== false),
+    });
+  });
+
+  app.get('/api/v1/admin/cms/active-areas/', (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'content')) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildPublicActiveAreas());
+  });
+
+  const updateActiveAreasHandler = (req: Request, res: Response) => {
+    if (!authorizeExpressAdmin(req, res, 'content')) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const cfg = ensureActiveAreas();
+
+    if (typeof body.sectionTitle === 'string') {
+      cfg.sectionTitle = body.sectionTitle.trim().slice(0, 140) || cfg.sectionTitle;
+    }
+    if (typeof body.sectionSubtitle === 'string') {
+      cfg.sectionSubtitle = body.sectionSubtitle.trim().slice(0, 260);
+    }
+    if (typeof body.displayCount === 'number' && Number.isFinite(body.displayCount)) {
+      cfg.displayCount = Math.max(1, Math.min(24, Math.round(body.displayCount)));
+    }
+    if (
+      body.cardLayout === 'grid-2' ||
+      body.cardLayout === 'grid-3' ||
+      body.cardLayout === 'grid-4'
+    ) {
+      cfg.cardLayout = body.cardLayout;
+    }
+    if (typeof body.defaultImageUrl === 'string') {
+      const defUrl = body.defaultImageUrl.trim();
+      if (defUrl && !isSafeImageOrPathUrl(defUrl)) {
+        return res.status(400).json({ detail: 'نشانی تصویر پیش فرض معتبر نیست.' });
+      }
+      cfg.defaultImageUrl = defUrl;
+    }
+    if (Array.isArray(body.items)) {
+      const nextItems: StoredActiveAreaItem[] = [];
+      for (let i = 0; i < body.items.length && i < 40; i += 1) {
+        const raw = body.items[i] as Record<string, unknown>;
+        if (!raw || typeof raw !== 'object') continue;
+        const name = String(raw.name || '').trim().slice(0, 100);
+        if (!name) continue;
+        const slugBase = String(raw.slug || name)
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, '-')
+          .replace(/[^a-z0-9\u0600-\u06ff-]/g, '');
+        const imgUrl = typeof raw.imageUrl === 'string' ? raw.imageUrl.trim() : '';
+        if (imgUrl && !isSafeImageOrPathUrl(imgUrl)) {
+          return res.status(400).json({ detail: `نشانی تصویر برای محدوده ${name} معتبر نیست.` });
+        }
+        const imgCfg = sanitizeManagedImageCfg(raw.imageConfig);
+        const districts = Array.isArray(raw.districts)
+          ? raw.districts.map((d) => String(d || '').trim()).filter(Boolean).slice(0, 30)
+          : [];
+        nextItems.push({
+          slug: slugBase || `area-${i + 1}`,
+          name,
+          city: String(raw.city || 'تبریز').trim().slice(0, 80),
+          province: String(raw.province || 'آذربایجان شرقی').trim().slice(0, 80),
+          description: String(raw.description || '').trim().slice(0, 260),
+          imageUrl: imgCfg?.url ?? imgUrl,
+          imageConfig: imgCfg,
+          isActive: raw.isActive !== false,
+          order: typeof raw.order === 'number' && Number.isFinite(raw.order) ? Math.round(raw.order) : i + 1,
+          districts,
+          linkQuery: typeof raw.linkQuery === 'string' ? raw.linkQuery.trim().slice(0, 180) : '',
+        });
+      }
+      cfg.items = nextItems;
+    }
+
+    cfg.updatedAt = nowIso();
+    store.activeAreasConfig = cfg;
+    saveStore();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(buildPublicActiveAreas());
+  };
+
+  app.put('/api/v1/admin/cms/active-areas/', updateActiveAreasHandler);
+  app.patch('/api/v1/admin/cms/active-areas/', updateActiveAreasHandler);
 
   // --- Real Media Upload / Library Management (Enriched Filters, Dependencies, Download, Batch) ---
   function computeMediaDependencies(item: StoredMediaItem) {
@@ -7822,7 +8202,7 @@ async function startServer() {
       });
       return res.json({
         platform,
-        destination: cfg.destination || '',
+        destination: resolveExpressBotEffectiveDestination(cfg),
         caption: rendered.renderedText,
         template_id: rendered.templateId,
         template_key: rendered.templateKey,

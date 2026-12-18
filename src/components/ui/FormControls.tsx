@@ -8,9 +8,11 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, label, error, hint, id, ...props }, ref) => {
+  ({ className, label, error, hint, id, type, inputMode, ...props }, ref) => {
     const generatedId = React.useId();
     const inputId = id ?? generatedId;
+    const resolvedInputMode =
+      inputMode ?? (type === 'tel' ? 'tel' : type === 'number' ? 'numeric' : undefined);
 
     return (
       <div className="w-full">
@@ -25,6 +27,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         <input
           ref={ref}
           id={inputId}
+          type={type}
+          inputMode={resolvedInputMode}
           aria-invalid={Boolean(error)}
           className={cn(
             'h-11 w-full rounded-xl border bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors',

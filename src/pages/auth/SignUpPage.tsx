@@ -1,12 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import { AuthShell } from '../../components/auth/AuthShell';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/FormControls';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { toEnglishDigits, toPersianDigits } from '../../lib/formatters';
 import {
   PHONE_PLACEHOLDER_FA,
   sanitizePhoneInput,
@@ -14,27 +23,45 @@ import {
   validatePhoneErrorFa,
 } from '../../lib/utils';
 import { ApiRequestError } from '../../services/httpClient';
+import { kashanehApi } from '../../services/kashanehApi';
 
 export function SignUpPage() {
-  const { register } = useAuth();
+  const { setAuthSession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTarget = searchParams.get('redirect') || '/';
 
-  // Strictly 4 fields: نام، نام خانوادگی، شماره تلفن، رمز عبور
+  // Step 1: registration form (4 fields)
+  const [step, setStep] = useState<'form' | 'otp'>('form');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
+  // Step 2: SMS OTP verification
+  const [otpCode, setOtpCode] = useState('');
+  const [maskedPhone, setMaskedPhone] = useState('');
+  const [otpLength, setOtpLength] = useState(6);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const [otpInfoMsg, setOtpInfoMsg] = useState<string | null>(null);
+
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
 
-  const validate = () => {
+  useEffect(() => {
+    if (step !== 'otp' || cooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [step, cooldownSec]);
+
+  const validateForm = () => {
     const errors: Record<string, string> = {};
     if (sanitizeText(firstName).length < 2) {
       errors.firstName = 'وارد کردن نام الزامی است (حداقل ۲ حرف).';
@@ -46,50 +73,101 @@ export function SignUpPage() {
     if (phoneErr) {
       errors.phone = phoneErr;
     }
-    if (password.length < 6) {
-      errors.password = 'رمز عبور باید حداقل ۶ کاراکتر باشد.';
+    if (password.length < 8) {
+      errors.password = 'رمز عبور باید حداقل ۸ کاراکتر باشد.';
     }
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const requestSignupOtp = async (isResend = false) => {
     setFormError(null);
-    setSuccessMsg(null);
-    if (!validate()) return;
-
-    setLoading(true);
+    if (!isResend) setSuccessMsg(null);
+    if (isResend) setResending(true);
+    else setLoading(true);
     try {
-      const user = await register({
+      const res = await kashanehApi.requestRegisterOtp({
         firstName: sanitizeText(firstName),
         lastName: sanitizeText(lastName),
-        phone: phone.trim(),
+        phone: toEnglishDigits(phone).trim(),
         password,
       });
-      setSuccessMsg(`حساب کاربری ${user.fullName} با موفقیت ایجاد شد.`);
-      showToast('ثبت نام موفق', `خوش آمدید ${user.fullName}`, 'success');
-      window.setTimeout(() => navigate(redirectTarget, { replace: true }), 350);
+      setMaskedPhone(res.maskedPhone || phone);
+      setOtpLength(res.otpLength || 6);
+      setCooldownSec(res.cooldownSeconds || 60);
+      setOtpInfoMsg(res.message || 'کد تایید پیامکی ارسال شد.');
+      setOtpCode('');
+      setStep('otp');
+      showToast('کد تایید ارسال شد', 'لطفا کد پیامک شده را وارد کنید.', 'info');
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setFormError(err.message);
         if (err.fieldErrors) setFieldErrors((prev) => ({ ...prev, ...err.fieldErrors }));
+      } else if (err instanceof Error) {
+        setFormError(err.message);
       } else {
-        setFormError('خطا در ایجاد حساب کاربری. لطفا دوباره تلاش کنید.');
+        setFormError('خطا در ارسال کد تایید پیامکی. لطفا دوباره تلاش کنید.');
+      }
+    } finally {
+      setLoading(false);
+      setResending(false);
+    }
+  };
+
+  const handleStepOneSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!validateForm()) return;
+    await requestSignupOtp(false);
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setSuccessMsg(null);
+    const cleanCode = toEnglishDigits(otpCode).replace(/\D/g, '');
+    if (cleanCode.length < 4) {
+      setFieldErrors({ otpCode: 'لطفا کد تایید پیامک شده را کامل وارد کنید.' });
+      return;
+    }
+    setFieldErrors({});
+    setLoading(true);
+    try {
+      const session = await kashanehApi.verifyRegisterOtp({
+        phone: toEnglishDigits(phone).trim(),
+        code: cleanCode,
+      });
+      setAuthSession(session);
+      setSuccessMsg(`حساب کاربری ${session.user.fullName} با موفقیت ایجاد و تایید شد.`);
+      showToast('ثبت نام موفق', `خوش آمدید ${session.user.fullName}`, 'success');
+      window.setTimeout(() => navigate(redirectTarget, { replace: true }), 350);
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setFormError(err.message);
+      } else if (err instanceof Error) {
+        setFormError(err.message);
+      } else {
+        setFormError('خطا در تایید کد پیامکی. لطفا دوباره تلاش کنید.');
       }
     } finally {
       setLoading(false);
     }
   };
 
+  const formattedCountdown = `${Math.floor(cooldownSec / 60)}:${String(cooldownSec % 60).padStart(2, '0')}`;
+
   return (
     <AuthShell
-      title="ثبت نام در املاک کاشانه"
-      subtitle="با ایجاد حساب کاربری می توانید آگهی ملک ثبت کنید، درخواست های خود را پیگیری کنید و املاک دلخواه را ذخیره نمایید."
+      title={step === 'form' ? 'ثبت نام در املاک کاشانه' : 'تایید شماره تلفن همراه'}
+      subtitle={
+        step === 'form'
+          ? 'با ایجاد حساب کاربری می توانید آگهی ملک ثبت کنید، درخواست های خود را پیگیری کنید و املاک دلخواه را ذخیره نمایید.'
+          : 'کد تایید ارسال شده به شماره همراه خود را برای تکمیل ثبت نام وارد کنید.'
+      }
     >
       <SeoHead
         title="ثبت نام | املاک کاشانه"
-        description="ایجاد حساب کاربری با نام، نام خانوادگی، شماره تلفن و رمز عبور در سامانه املاک کاشانه."
+        description="ایجاد حساب کاربری با نام، نام خانوادگی، شماره تلفن و تایید پیامکی در سامانه املاک کاشانه."
         canonicalPath="/register"
       />
 
@@ -113,78 +191,153 @@ export function SignUpPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Input
-            label="نام"
-            placeholder="مثال: علی"
-            value={firstName}
-            onChange={(e) => setFirstName(e.target.value)}
-            error={fieldErrors.firstName}
-          />
-          <Input
-            label="نام خانوادگی"
-            placeholder="مثال: رضایی"
-            value={lastName}
-            onChange={(e) => setLastName(e.target.value)}
-            error={fieldErrors.lastName}
-          />
-        </div>
-
-        <Input
-          label="شماره تلفن"
-          dir="ltr"
-          type="tel"
-          inputMode="numeric"
-          maxLength={13}
-          autoComplete="tel"
-          placeholder={PHONE_PLACEHOLDER_FA}
-          value={phone}
-          onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
-          error={fieldErrors.phone}
-        />
-
-        <div>
-          <label
-            htmlFor="register-password"
-            className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
-          >
-            رمز عبور
-          </label>
-          <div className="relative">
-            <input
-              id="register-password"
-              type={showPassword ? 'text' : 'password'}
-              dir="ltr"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-invalid={Boolean(fieldErrors.password)}
-              placeholder="حداقل ۶ کاراکتر"
-              className={`h-11 w-full rounded-xl border bg-white pl-11 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100 dark:focus:border-[#C59B27] ${
-                fieldErrors.password ? 'border-rose-500' : 'border-slate-200'
-              }`}
+      {step === 'form' ? (
+        <form onSubmit={handleStepOneSubmit} className="space-y-4" noValidate>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="نام"
+              placeholder="مثال: علی"
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              error={fieldErrors.firstName}
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
-              className="absolute left-3 top-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-            >
-              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-            </button>
+            <Input
+              label="نام خانوادگی"
+              placeholder="مثال: رضایی"
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              error={fieldErrors.lastName}
+            />
           </div>
-          {fieldErrors.password && (
-            <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
-              {fieldErrors.password}
-            </p>
-          )}
-        </div>
 
-        <Button type="submit" size="lg" className="w-full" isLoading={loading}>
-          ثبت نام و ایجاد حساب
-        </Button>
-      </form>
+          <Input
+            label="شماره تلفن"
+            dir="ltr"
+            type="tel"
+            inputMode="numeric"
+            maxLength={13}
+            autoComplete="tel"
+            placeholder={PHONE_PLACEHOLDER_FA}
+            value={phone}
+            onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
+            error={fieldErrors.phone}
+          />
+
+          <div>
+            <label
+              htmlFor="register-password"
+              className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              رمز عبور
+            </label>
+            <div className="relative">
+              <input
+                id="register-password"
+                type={showPassword ? 'text' : 'password'}
+                dir="ltr"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.password)}
+                placeholder="حداقل ۸ کاراکتر"
+                className={`h-11 w-full rounded-xl border bg-white pl-11 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100 dark:focus:border-[#C59B27] ${
+                  fieldErrors.password ? 'border-rose-500' : 'border-slate-200'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
+                className="absolute left-3 top-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+              </button>
+            </div>
+            {fieldErrors.password && (
+              <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
+                {fieldErrors.password}
+              </p>
+            )}
+          </div>
+
+          <Button type="submit" size="lg" className="w-full" isLoading={loading}>
+            ثبت نام و ایجاد حساب
+          </Button>
+        </form>
+      ) : (
+        <form onSubmit={handleVerifyOtp} className="space-y-4" noValidate>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[#C59B27]" />
+                <span>
+                  کد تایید به شماره{' '}
+                  <strong dir="ltr" className="font-mono tabular-nums">
+                    {toPersianDigits(maskedPhone || phone)}
+                  </strong>{' '}
+                  ارسال شد.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('form');
+                  setFormError(null);
+                  setOtpCode('');
+                }}
+                className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#0B1F3A] hover:underline dark:text-[#D4AF37]"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+                <span>ویرایش شماره</span>
+              </button>
+            </div>
+            {otpInfoMsg && (
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">{otpInfoMsg}</p>
+            )}
+          </div>
+
+          <Input
+            label={`کد تایید پیامکی (${toPersianDigits(otpLength)} رقمی)`}
+            dir="ltr"
+            type="tel"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={Math.max(6, otpLength)}
+            value={otpCode}
+            onChange={(e) =>
+              setOtpCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, otpLength))
+            }
+            error={fieldErrors.otpCode}
+            placeholder="کد ارسال شده را وارد کنید"
+            className="text-center font-mono text-lg tracking-[0.4em]"
+          />
+
+          <Button type="submit" size="lg" className="w-full" isLoading={loading}>
+            تایید و تکمیل ثبت نام
+          </Button>
+
+          <div className="flex items-center justify-between pt-1 text-xs text-slate-600 dark:text-slate-400">
+            {cooldownSec > 0 ? (
+              <span>
+                امکان ارسال مجدد کد تا{' '}
+                <strong className="tabular-nums text-[#0B1F3A] dark:text-[#D4AF37]">
+                  {toPersianDigits(formattedCountdown)}
+                </strong>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={resending}
+                onClick={() => void requestSignupOtp(true)}
+                className="inline-flex items-center gap-1.5 font-semibold text-[#0B1F3A] hover:underline disabled:opacity-60 dark:text-[#D4AF37]"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${resending ? 'animate-spin' : ''}`} />
+                <span>ارسال مجدد کد تایید</span>
+              </button>
+            )}
+          </div>
+        </form>
+      )}
 
       <div className="mt-6 border-t border-slate-100 pt-5 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400">
         قبلا ثبت نام کرده اید؟{' '}

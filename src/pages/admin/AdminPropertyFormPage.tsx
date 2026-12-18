@@ -24,6 +24,7 @@ import {
   type PropertySeoFormValues,
 } from '../../components/admin/PropertySeoEditorCard';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
+import { LocationCascadeFields } from '../../components/property/LocationCascadeFields';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Switch } from '../../components/ui/Dialog';
@@ -49,6 +50,10 @@ import {
   formatToman,
   prefixFromCategory,
 } from '../../lib/formatters';
+import {
+  formatCoordinatesPair,
+  parseCoordinatesInput,
+} from '../../lib/geoMath';
 import {
   PHONE_PLACEHOLDER_FA,
   sanitizePhoneInput,
@@ -364,6 +369,9 @@ export function AdminPropertyFormPage() {
   const [pendingSuggestedAddress, setPendingSuggestedAddress] = useState<string | null>(null);
   const [geoMetadata, setGeoMetadata] = useState<GeoReverseResult | undefined>(undefined);
   const lastAutoAddressRef = useRef<string>('');
+  const manualProvinceRef = useRef<boolean>(false);
+  const manualCityRef = useRef<boolean>(false);
+  const manualDistrictRef = useRef<boolean>(false);
   const [internalNotes, setInternalNotes] = useState(
     fromRequest ? `ایجاد شده از درخواست مشتری ${fromRequest.trackingCode}` : ''
   );
@@ -446,6 +454,9 @@ export function AdminPropertyFormPage() {
         setProvince(prop.province ?? 'آذربایجان شرقی');
         setCity(prop.city);
         setDistrict(prop.district);
+        manualProvinceRef.current = false;
+        manualCityRef.current = false;
+        manualDistrictRef.current = false;
         setPublicLocationLabel(prop.publicLocationLabel);
 
         const adminLoc = locResult.status === 'fulfilled' ? locResult.value : null;
@@ -961,7 +972,12 @@ export function AdminPropertyFormPage() {
     setLng('46.2887');
   };
 
-  const isPriceDeal = dealType === 'sale' || dealType === 'presale' || dealType === 'partnership';
+  const isPriceDeal =
+    dealType === 'sale' ||
+    dealType === 'sell' ||
+    dealType === 'presale' ||
+    dealType === 'pre_sell' ||
+    dealType === 'partnership';
 
   const validate = () => {
     const next: Record<string, string> = {};
@@ -1345,7 +1361,7 @@ export function AdminPropertyFormPage() {
 
   const effectiveSize = Number(area) || Number(landArea) || 0;
   const calculatedPricePerMeter =
-    (dealType === 'sale' || dealType === 'presale') && effectiveSize > 0 && Number(price) > 0
+    (dealType === 'sale' || dealType === 'sell' || dealType === 'presale' || dealType === 'pre_sell') && effectiveSize > 0 && Number(price) > 0
       ? Math.round(Number(price) / effectiveSize)
       : 0;
 
@@ -1564,70 +1580,29 @@ export function AdminPropertyFormPage() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-              <div data-field="province">
-                <Select
-                  label="استان"
-                  value={province}
-                  onChange={(e) => {
-                    const nextProv = e.target.value;
+              <div className="sm:col-span-3" data-field="province">
+                <LocationCascadeFields
+                  province={province}
+                  city={city}
+                  district={district}
+                  provinceError={errors.province}
+                  cityError={errors.city}
+                  districtError={errors.district}
+                  onProvinceChange={(nextProv, isManual) => {
                     setProvince(nextProv);
+                    if (isManual) manualProvinceRef.current = true;
                     clearFieldError('province');
-                    const matchedProv = iranProvinces.find((p) => p.name.trim() === nextProv.trim());
-                    void kashanehApi
-                      .listIranCities(matchedProv?.id || nextProv)
-                      .then((citiesList) => {
-                        if (citiesList.length > 0) {
-                          setIranCities(citiesList);
-                          if (!citiesList.some((c) => c.name.trim() === city.trim())) {
-                            setCity(citiesList[0].name);
-                            clearFieldError('city');
-                          }
-                        }
-                      })
-                      .catch(() => {});
                   }}
-                  error={errors.province}
-                >
-                  {!iranProvinces.some((p) => p.name.trim() === province.trim()) && province.trim() && (
-                    <option value={province}>{province}</option>
-                  )}
-                  {iranProvinces.map((p) => (
-                    <option key={p.id} value={p.name}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div data-field="city">
-                <Select
-                  label={loadingCities ? 'شهر (در حال بارگذاری...)' : 'شهر'}
-                  value={city}
-                  onChange={(e) => {
-                    setCity(e.target.value);
+                  onCityChange={(nextCity, isManual) => {
+                    setCity(nextCity);
+                    if (isManual) manualCityRef.current = true;
                     clearFieldError('city');
                   }}
-                  error={errors.city}
-                >
-                  {!iranCities.some((c) => c.name.trim() === city.trim()) && city.trim() && (
-                    <option value={city}>{city}</option>
-                  )}
-                  {iranCities.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div data-field="district">
-                <Input
-                  label="محله"
-                  placeholder="مثال: ولیعصر"
-                  value={district}
-                  onChange={(e) => {
-                    setDistrict(e.target.value);
+                  onDistrictChange={(nextDist, isManual) => {
+                    setDistrict(nextDist);
+                    if (isManual) manualDistrictRef.current = true;
                     clearFieldError('district');
                   }}
-                  error={errors.district}
                 />
               </div>
               <JalaliDatePicker
@@ -1758,22 +1733,24 @@ export function AdminPropertyFormPage() {
                     </div>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <Select
-                      label="نوع سند"
-                      value={documentType}
-                      onChange={(e) => {
-                        setDocumentType(e.target.value);
-                        clearFieldError('documentType');
-                      }}
-                      error={errors.documentType}
-                    >
-                      <option value="">مشخص نشده</option>
-                      {DOCUMENT_TYPE_OPTIONS.map((doc) => (
-                        <option key={doc} value={doc}>
-                          {doc}
-                        </option>
-                      ))}
-                    </Select>
+                    <div>
+                      <Input
+                        label="نوع سند (قابل انتخاب یا تایپ دستی)"
+                        list="admin-prop-doc-types-villa"
+                        value={documentType}
+                        onChange={(e) => {
+                          setDocumentType(e.target.value);
+                          clearFieldError('documentType');
+                        }}
+                        error={errors.documentType}
+                        placeholder="انتخاب یا تایپ نوع سند..."
+                      />
+                      <datalist id="admin-prop-doc-types-villa">
+                        {DOCUMENT_TYPE_OPTIONS.map((doc) => (
+                          <option key={doc} value={doc} />
+                        ))}
+                      </datalist>
+                    </div>
                     <Input
                       label="جهت ملک"
                       value={direction}
@@ -1977,22 +1954,22 @@ export function AdminPropertyFormPage() {
                     onChange={(e) => setDirection(e.target.value)}
                   />
                   <div data-field="documentType">
-                    <Select
-                      label="نوع سند (فیلد مستقل)"
+                    <Input
+                      label="نوع سند (قابل انتخاب یا تایپ دستی)"
+                      list="admin-prop-doc-types-general"
                       value={documentType}
                       onChange={(e) => {
                         setDocumentType(e.target.value);
                         clearFieldError('documentType');
                       }}
                       error={errors.documentType}
-                    >
-                      <option value="">مشخص نشده</option>
+                      placeholder="انتخاب یا تایپ نوع سند..."
+                    />
+                    <datalist id="admin-prop-doc-types-general">
                       {DOCUMENT_TYPE_OPTIONS.map((doc) => (
-                        <option key={doc} value={doc}>
-                          {doc}
-                        </option>
+                        <option key={doc} value={doc} />
                       ))}
-                    </Select>
+                    </datalist>
                   </div>
                 </div>
 
@@ -2520,19 +2497,24 @@ export function AdminPropertyFormPage() {
                 onReverseAddressResolved={(res) => {
                   setGeoMetadata(res);
                   const resolvedAddr = res.formattedAddress?.trim() || '';
-                  if (resolvedAddr) {
-                    const currentAddr = exactAddress.trim();
-                    const prevAuto = lastAutoAddressRef.current.trim();
-                    if (!currentAddr || currentAddr === prevAuto) {
-                      setExactAddress(resolvedAddr);
-                      lastAutoAddressRef.current = resolvedAddr;
-                      setPendingSuggestedAddress(null);
-                    } else if (currentAddr !== resolvedAddr) {
-                      setPendingSuggestedAddress(resolvedAddr);
-                    }
+                  if (
+                    resolvedAddr &&
+                    (!exactAddress.trim() || exactAddress.trim() === lastAutoAddressRef.current)
+                  ) {
+                    setExactAddress(resolvedAddr);
+                    lastAutoAddressRef.current = resolvedAddr;
+                    setPendingSuggestedAddress(null);
                   }
-                  if (!district.trim() && res.neighbourhood) {
-                    setDistrict(res.neighbourhood);
+                  if (res.state?.trim() && (!province.trim() || !manualProvinceRef.current)) {
+                    setProvince(res.state.trim());
+                    clearFieldError('province');
+                  }
+                  if (res.city?.trim() && (!city.trim() || !manualCityRef.current)) {
+                    setCity(res.city.trim());
+                    clearFieldError('city');
+                  }
+                  if (res.neighbourhood?.trim() && (!district.trim() || !manualDistrictRef.current)) {
+                    setDistrict(res.neighbourhood.trim());
                     clearFieldError('district');
                   }
                   if (!publicLocationLabel.trim()) {
@@ -2545,41 +2527,37 @@ export function AdminPropertyFormPage() {
                 }}
               />
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div data-field="lat">
-                  <Input
-                    label="عرض جغرافیایی انتخاب شده (Latitude)"
-                    type="number"
-                    step="0.000001"
-                    dir="ltr"
-                    value={locationSelected ? lat : ''}
-                    placeholder="38.079200"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setLat(val);
+              <div data-field="lat">
+                <Input
+                  label="مختصات"
+                  dir="ltr"
+                  value={
+                    locationSelected && lat.trim() && lng.trim()
+                      ? formatCoordinatesPair(Number(lat), Number(lng), 6) || `${lat}, ${lng}`
+                      : ''
+                  }
+                  placeholder="38.079200, 46.288700"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val.trim()) {
+                      setLat('');
+                      setLng('');
+                      setLocationSelected(false);
                       clearFieldError('lat');
-                      if (val.trim() && lng.trim()) setLocationSelected(true);
-                    }}
-                    error={errors.lat}
-                  />
-                </div>
-                <div data-field="lng">
-                  <Input
-                    label="طول جغرافیایی انتخاب شده (Longitude)"
-                    type="number"
-                    step="0.000001"
-                    dir="ltr"
-                    value={locationSelected ? lng : ''}
-                    placeholder="46.288700"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setLng(val);
                       clearFieldError('lng');
-                      if (val.trim() && lat.trim()) setLocationSelected(true);
-                    }}
-                    error={errors.lng}
-                  />
-                </div>
+                      return;
+                    }
+                    const parsed = parseCoordinatesInput(val);
+                    if (parsed) {
+                      setLat(String(parsed.lat));
+                      setLng(String(parsed.lng));
+                      setLocationSelected(true);
+                      clearFieldError('lat');
+                      clearFieldError('lng');
+                    }
+                  }}
+                  error={errors.lat || errors.lng}
+                />
               </div>
             </div>
 

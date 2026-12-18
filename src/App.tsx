@@ -100,6 +100,16 @@ const AdminPropertyFormPage = lazy(() =>
     default: m.AdminPropertyFormPage,
   }))
 );
+const AdminActiveAreasPage = lazy(() =>
+  import('./pages/admin/AdminActiveAreasPage').then((m) => ({
+    default: m.AdminActiveAreasPage,
+  }))
+);
+const AdminRegisteredUsersPage = lazy(() =>
+  import('./pages/admin/AdminRegisteredUsersPage').then((m) => ({
+    default: m.AdminRegisteredUsersPage,
+  }))
+);
 const AdminConfidentialPage = lazy(() =>
   import('./pages/admin/AdminConfidentialPage').then((m) => ({ default: m.AdminConfidentialPage }))
 );
@@ -320,7 +330,9 @@ export default function App() {
                   <Route path="/admin/chatbot" element={<AdminChatbotSettingsPage />} />
                   <Route path="/admin/map-settings" element={<AdminMapSettingsPage />} />
                   <Route path="/admin/saved-locations" element={<AdminSavedLocationsPage />} />
+                  <Route path="/admin/active-areas" element={<AdminActiveAreasPage />} />
                   <Route path="/admin/user-logins" element={<AdminUserLoginsPage />} />
+                  <Route path="/admin/registered-users" element={<AdminRegisteredUsersPage />} />
                   <Route
                     path="/admin/about-contact-settings"
                     element={<AdminAboutContactSettingsPage />}

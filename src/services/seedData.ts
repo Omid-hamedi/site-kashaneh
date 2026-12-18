@@ -1290,6 +1290,7 @@ export const INITIAL_ABOUT_CONTACT_CONFIG = {
   contactSocialSubtitle: 'از طریق کانال های رسمی کاشانه آخرین فایل های ویژه و فوری را دنبال کنید.',
   contactMapTitle: 'موقعیت دفتر مرکزی روی نقشه',
   contactMapSubtitle: 'برای مشاهده دقیق موقعیت دفتر املاک کاشانه از نقشه زیر استفاده کنید.',
+  contactMapMode: 'dynamic' as const,
   mainPhone: '',
   officePhone: '',
   supportPhone: '',

@@ -549,15 +549,16 @@ def execute_django_chatbot_ad_tool(
 
         from apps.bots.adapters import BotAdapterError, get_adapter_for_platform, sanitize_bot_error_message
         from apps.bots.models import BotChannelConfig, PublicationJob
+        from apps.bots.services import resolve_bot_effective_destination
         from config.central_config import load_central_config
 
         caption = (draft.edited_text or draft.rendered_text).strip()
         central_cfg = load_central_config()
         central_platform = getattr(central_cfg, platform)
         bot_cfg = BotChannelConfig.objects.filter(platform=platform).first()
-        dest = ((bot_cfg.destination if bot_cfg else "") or central_platform.default_destination).strip()
+        dest = resolve_bot_effective_destination(bot_cfg, central_platform)
         if not dest:
-            return {"ok": False, "detail": f"مقصد انتشار برای {platform} تنظیم نشده است."}, None
+            return {"ok": False, "detail": f"هنوز کانالی برای ربات {platform} متصل نشده است."}, None
 
         try:
             assert_no_confidential_leak(rendered_text=caption)

@@ -27,6 +27,7 @@ import {
   type TelegramProxyContextAccessor,
   executeExpressTelegramCall,
   isPlaceholderBotToken,
+  resolveExpressBotEffectiveDestination,
   resolveExpressBotToken,
   resolvePlatformEnvConfig,
   resolveTelethonRuntimeSecrets,
@@ -518,12 +519,16 @@ export async function dispatchExpressBotTextPost(params: {
       ? resolveExpressBotToken(cfg, encryptionSecret)
       : null;
   const effectiveToken = botTokenInfo?.token || '';
-  const destination = (destinationOverride || cfg.destination || envCfg.defaultDestination || '').trim();
+  const destination = resolveExpressBotEffectiveDestination(
+    cfg,
+    envCfg.defaultDestination,
+    destinationOverride,
+  );
   if (!destination) {
     return {
       ok: false,
       status: 400,
-      detail: `مقصد انتشار برای ربات ${platformFaLabel(platform)} تنظیم نشده است.`,
+      detail: `هنوز کانالی برای ربات ${platformFaLabel(platform)} متصل نشده است. از بخش مرکزی مدیریت ربات ها یک کانال را متصل کنید.`,
     };
   }
 

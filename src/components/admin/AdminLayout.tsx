@@ -74,6 +74,15 @@ export const ADMIN_NAV: AdminNavItem[] = [
   { id: 'reports', to: '/admin/reports', label: 'آمار و گزارش ها', icon: BarChart3, end: true, permission: 'reports', sectionKey: 'admin_reports' },
   { id: 'homepage', to: '/admin/homepage', label: 'مدیریت صفحه اصلی', icon: Home, end: true, permission: 'content', sectionKey: 'admin_homepage' },
   {
+    id: 'active_areas',
+    to: '/admin/active-areas',
+    label: 'محدوده های دارای فایل فعال',
+    icon: MapPin,
+    end: true,
+    permission: 'content',
+    sectionKey: 'admin_homepage',
+  },
+  {
     id: 'about_contact',
     to: '/admin/about-contact-settings',
     label: 'تنظیمات درباره ما و تماس با ما',
@@ -107,6 +116,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
   { id: 'chatbot', to: '/admin/chatbot', label: 'تنظیمات چت بات', icon: Bot, end: true, permission: 'chatbot', sectionKey: 'admin_chatbot' },
   { id: 'customer_requests', to: '/admin/customer-requests', label: 'ثبت درخواست مشتری', icon: Inbox, end: false, permission: 'requests', sectionKey: 'admin_requests' },
   { id: 'user_logins', to: '/admin/user-logins', label: 'ورود کاربران', icon: Users, end: true, permission: 'user_logins', sectionKey: 'admin_user_logins' },
+  { id: 'registered_users', to: '/admin/registered-users', label: 'کاربران ثبت نام شده', icon: Users, end: true, permission: 'user_logins', sectionKey: 'admin_user_logins' },
   { id: 'panel_layout', to: '/admin/panel-layout', label: 'مدیریت چیدمان پنل', icon: LayoutGrid, end: true, permission: 'panel_layout', sectionKey: 'admin_panel_layout' },
   { id: 'settings', to: '/admin/settings', label: 'تنظیمات عمومی سامانه', icon: Settings, end: true, permission: 'settings', sectionKey: 'admin_settings' },
   { id: 'users', to: '/admin/users', label: 'حساب ها و امنیت مدیران', icon: ShieldCheck, end: false, permission: 'primary_only' },
@@ -175,6 +185,7 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   }
   if (
     pathname.startsWith('/admin/homepage') ||
+    pathname.startsWith('/admin/active-areas') ||
     pathname.startsWith('/admin/about-contact-settings') ||
     pathname.startsWith('/admin/site-content') ||
     pathname.startsWith('/admin/seo')
@@ -197,7 +208,7 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   }
   if (pathname.startsWith('/admin/chatbot')) return ['chatbot'];
   if (pathname.startsWith('/admin/customer-requests')) return ['requests'];
-  if (pathname.startsWith('/admin/user-logins')) return ['user_logins'];
+  if (pathname.startsWith('/admin/user-logins') || pathname.startsWith('/admin/registered-users')) return ['user_logins'];
   if (pathname.startsWith('/admin/panel-layout')) return ['panel_layout'];
   if (pathname.startsWith('/admin/data-purge')) return ['data_purge'];
   if (pathname.startsWith('/admin/settings') || pathname.startsWith('/admin/logs')) {

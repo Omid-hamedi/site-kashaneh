@@ -211,3 +211,92 @@ export function buildOsmDirectionsUrl(
   }
   return `https://www.openstreetmap.org/directions?route=%3B${encodeURIComponent(dest)}`;
 }
+
+const PERSIAN_DIGITS_MAP: Record<string, string> = {
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+};
+
+export function toAsciiDigits(raw: string): string {
+  return String(raw || '').replace(/[۰-۹٠-٩]/g, (ch) => PERSIAN_DIGITS_MAP[ch] ?? ch);
+}
+
+export function formatCoordinatesPair(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  precision = 6
+): string {
+  if (
+    typeof lat !== 'number' ||
+    typeof lng !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
+    return '';
+  }
+  return `${lat.toFixed(precision)}, ${lng.toFixed(precision)}`;
+}
+
+export function parseCoordinatesInput(raw: string): LatLngPoint | null {
+  const normalized = toAsciiDigits(raw)
+    .replace(/،/g, ',')
+    .replace(/;/g, ',')
+    .trim();
+  if (!normalized) return null;
+  const parts = normalized
+    .split(/[,\s]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length !== 2) return null;
+  const lat = Number(parts[0]);
+  const lng = Number(parts[1]);
+  if (!isValidLatLng(lat, lng)) return null;
+  return normalizeLatLng(lat, lng, 6);
+}
+
+/**
+ * Normalizes Persian addresses for clipboard copy so numbers next to colons,
+ * hyphens, slashes, and punctuation keep exact visual reading order without ZWNJ.
+ */
+export function normalizeAddressForCopy(text: string): string {
+  const cleaned = String(text || '')
+    .replace(/\u200c/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  // Isolate numeric tokens containing punctuation (: - / .) with LTR isolate marks
+  // so numbers do not jump around in RTL/LTR clipboard viewers.
+  const isolated = cleaned.replace(
+    /([0-9۰-۹٠-٩]+(?:[:./-][0-9۰-۹٠-٩]+)+)/g,
+    '\u2066$1\u2069'
+  );
+  // Ensure colon followed by space + number stays cleanly ordered
+  return isolated
+    .replace(/\s*:\s*/g, ': ')
+    .replace(/\s*،\s*/g, '، ')
+    .trim();
+}
+
+export function sanitizePostalCode(raw: string | null | undefined): string {
+  const ascii = toAsciiDigits(String(raw ?? '')).replace(/\D/g, '');
+  return ascii.length >= 5 && ascii.length <= 12 ? ascii : '';
+}
+

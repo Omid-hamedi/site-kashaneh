@@ -254,6 +254,32 @@ export function ContactPage() {
               </div>
             </div>
 
+            {config.contactImageUrl && (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B172A]">
+                <img
+                  src={config.contactImageUrl}
+                  alt={config.contactImageLabel || 'دفتر مرکزی املاک کاشانه'}
+                  className="w-full"
+                  style={{
+                    height: config.contactImageConfig?.height
+                      ? `${config.contactImageConfig.height}px`
+                      : '220px',
+                    width: config.contactImageConfig?.width
+                      ? `${config.contactImageConfig.width}px`
+                      : '100%',
+                    marginInline: config.contactImageConfig?.width ? 'auto' : undefined,
+                    objectFit: config.contactImageConfig?.objectFit || 'cover',
+                    objectPosition: config.contactImageConfig?.objectPosition || '50% 50%',
+                  }}
+                />
+                {config.contactImageLabel && (
+                  <p className="px-4 py-2.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {config.contactImageLabel}
+                  </p>
+                )}
+              </div>
+            )}
+
             {config.officeMapConfigured &&
             config.officeLatitude !== null &&
             config.officeLongitude !== null ? (
@@ -275,6 +301,7 @@ export function ContactPage() {
                   district="دفتر مرکزی املاک کاشانه"
                   address={config.officeAddress}
                   approximateMode={false}
+                  staticMode={config.contactMapMode === 'static'}
                   allowRouting={true}
                   locationSelected={true}
                   coordinates={{

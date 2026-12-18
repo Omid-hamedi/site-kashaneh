@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
+import { LocationCascadeFields } from '../../components/property/LocationCascadeFields';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { FormattedPriceInput, Input, Select, Textarea } from '../../components/ui/FormControls';
@@ -52,9 +53,13 @@ export function SubmitAdPage() {
   // Property specs (all optional except basic selections)
   const [category, setCategory] = useState<PropertyCategorySlug>('apartment');
   const [dealType, setDealType] = useState<DealType>('sale');
-  const [province] = useState('آذربایجان شرقی');
+  const [province, setProvince] = useState('آذربایجان شرقی');
   const [city, setCity] = useState('تبریز');
   const [district, setDistrict] = useState('');
+  const manualProvinceRef = useRef(false);
+  const manualCityRef = useRef(false);
+  const manualDistrictRef = useRef(false);
+  const lastAutoAddressRef = useRef('');
   const [area, setArea] = useState('');
   const [proposedPrice, setProposedPrice] = useState('');
   const [proposedPricePerMeter, setProposedPricePerMeter] = useState('');
@@ -184,7 +189,12 @@ export function SubmitAdPage() {
     }
   };
 
-  const isPriceDeal = dealType === 'sale' || dealType === 'presale' || dealType === 'partnership';
+  const isPriceDeal =
+    dealType === 'sale' ||
+    dealType === 'sell' ||
+    dealType === 'presale' ||
+    dealType === 'pre_sell' ||
+    dealType === 'partnership';
 
   const handleProposedPriceChange = (val: string) => {
     setProposedPrice(val);
@@ -424,21 +434,24 @@ export function SubmitAdPage() {
                 </Select>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <Input label="استان" value={province} disabled />
-                <Input
-                  label="شهر"
-                  placeholder="تبریز"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                />
-                <Input
-                  label="محله / محدوده (اختیاری)"
-                  placeholder="مثال: ولیعصر، ائل گلی، رشدیه"
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                />
-              </div>
+              <LocationCascadeFields
+                province={province}
+                city={city}
+                district={district}
+                districtLabel="محله / محدوده (اختیاری)"
+                onProvinceChange={(val, isManual) => {
+                  setProvince(val);
+                  if (isManual) manualProvinceRef.current = true;
+                }}
+                onCityChange={(val, isManual) => {
+                  setCity(val);
+                  if (isManual) manualCityRef.current = true;
+                }}
+                onDistrictChange={(val, isManual) => {
+                  setDistrict(val);
+                  if (isManual) manualDistrictRef.current = true;
+                }}
+              />
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <Input
@@ -494,18 +507,20 @@ export function SubmitAdPage() {
                   />
                 )}
 
-                <Select
-                  label="نوع سند (اختیاری)"
-                  value={documentType}
-                  onChange={(e) => setDocumentType(e.target.value)}
-                >
-                  <option value="">نامشخص / انتخاب نشده</option>
-                  {DOCUMENT_TYPE_OPTIONS.map((doc) => (
-                    <option key={doc} value={doc}>
-                      {doc}
-                    </option>
-                  ))}
-                </Select>
+                <div>
+                  <Input
+                    label="نوع سند (اختیاری)"
+                    list="submit-ad-doc-types"
+                    value={documentType}
+                    onChange={(e) => setDocumentType(e.target.value)}
+                    placeholder="انتخاب یا تایپ نوع سند..."
+                  />
+                  <datalist id="submit-ad-doc-types">
+                    {DOCUMENT_TYPE_OPTIONS.map((doc) => (
+                      <option key={doc} value={doc} />
+                    ))}
+                  </datalist>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -561,28 +576,37 @@ export function SubmitAdPage() {
               />
 
               <InteractiveLocationMap
+                province={province || 'آذربایجان شرقی'}
                 city={city || 'تبریز'}
                 district={district || 'انتخاب موقعیت'}
                 approximateMode={false}
                 pickerMode={true}
                 searchable={true}
+                simpleMode={true}
+                default3d={true}
                 autoReverseOnPick={true}
                 locationSelected={Boolean(coordinates)}
                 coordinates={coordinates ?? null}
-                onPickCoordinates={setCoordinates}
+                onPickCoordinates={(coords) => setCoordinates(coords)}
                 onClearLocation={() => setCoordinates(undefined)}
                 onReverseAddressResolved={(res) => {
-                  if (res.formattedAddress && !exactAddress.trim()) {
-                    setExactAddress(res.formattedAddress);
+                  const nextAddr = res.formattedAddress?.trim() || '';
+                  if (
+                    nextAddr &&
+                    (!exactAddress.trim() || exactAddress.trim() === lastAutoAddressRef.current)
+                  ) {
+                    setExactAddress(nextAddr);
+                    lastAutoAddressRef.current = nextAddr;
                   }
-                  if (!district.trim() && res.neighbourhood) {
-                    setDistrict(res.neighbourhood);
+                  if (res.state?.trim() && (!province.trim() || !manualProvinceRef.current)) {
+                    setProvince(res.state.trim());
                   }
-                  showToast(
-                    'نشانی از سرویس نقشه دریافت شد',
-                    res.formattedAddress || res.neighbourhood || 'نشانی از مختصات استخراج شد.',
-                    'success'
-                  );
+                  if (res.city?.trim() && (!city.trim() || !manualCityRef.current)) {
+                    setCity(res.city.trim());
+                  }
+                  if (res.neighbourhood?.trim() && (!district.trim() || !manualDistrictRef.current)) {
+                    setDistrict(res.neighbourhood.trim());
+                  }
                 }}
               />
             </div>

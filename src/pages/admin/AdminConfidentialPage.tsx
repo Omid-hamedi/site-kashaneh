@@ -28,6 +28,11 @@ import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateTimeFa, toPersianDigits } from '../../lib/formatters';
+import {
+  formatCoordinatesPair,
+  normalizeAddressForCopy,
+  parseCoordinatesInput,
+} from '../../lib/geoMath';
 import { kashanehApi } from '../../services/kashanehApi';
 import type {
   ConfidentialAccessLog,
@@ -860,15 +865,36 @@ export function AdminConfidentialPage() {
                       />
                     </div>
 
-                    <Input
-                      label="نشانی مکانی نقشه (اختصاصی پرونده)"
-                      value={draftMapAddress}
-                      onChange={(e) => {
-                        mapAddressManuallyEditedRef.current = true;
-                        setDraftMapAddress(e.target.value);
-                      }}
-                      placeholder="نشانی دقیق یا شناسایی شده از نقشه..."
-                    />
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Input
+                        label="مختصات"
+                        dir="ltr"
+                        value={
+                          draftCoords ? formatCoordinatesPair(draftCoords.lat, draftCoords.lng, 6) : ''
+                        }
+                        placeholder="38.096200, 46.273800"
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          if (!raw) {
+                            setDraftCoords(null);
+                            return;
+                          }
+                          const parsed = parseCoordinatesInput(raw);
+                          if (parsed) {
+                            setDraftCoords(parsed);
+                          }
+                        }}
+                      />
+                      <Input
+                        label="نشانی مکانی نقشه (اختصاصی پرونده)"
+                        value={draftMapAddress}
+                        onChange={(e) => {
+                          mapAddressManuallyEditedRef.current = true;
+                          setDraftMapAddress(e.target.value);
+                        }}
+                        placeholder="نشانی دقیق یا شناسایی شده از نقشه..."
+                      />
+                    </div>
 
                     <Textarea
                       label="توضیحات محرمانه نقشه و نحوه دسترسی به ملک"
@@ -904,29 +930,81 @@ export function AdminConfidentialPage() {
                       </p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
-                      <p className="text-[11px] text-slate-500">کد پستی</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-slate-500">کد پستی</p>
+                        {savedMapData?.postalCode && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(savedMapData.postalCode);
+                              showToast('کپی شد', 'کد پستی در حافظه کپی شد.', 'success');
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-[#0B1F3A] hover:underline dark:text-[#E2C265]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            کپی
+                          </button>
+                        )}
+                      </div>
                       <p dir="ltr" className="mt-1 text-right font-mono font-bold text-[#0B1F3A] tabular-nums dark:text-white">
                         {savedMapData?.postalCode || 'ثبت نشده'}
                       </p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#060F1D]">
-                      <p className="text-[11px] text-slate-500">مختصات ثبت شده پرونده</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-slate-500">مختصات</p>
+                        {savedMapData?.locationSelected &&
+                          savedMapData.latitude !== null &&
+                          savedMapData.longitude !== null && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const pair = formatCoordinatesPair(
+                                  savedMapData.latitude,
+                                  savedMapData.longitude,
+                                  6
+                                );
+                                void navigator.clipboard.writeText(pair);
+                                showToast('کپی شد', 'مختصات در حافظه کپی شد.', 'success');
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-[#0B1F3A] hover:underline dark:text-[#E2C265]"
+                            >
+                              <Copy className="h-3 w-3" />
+                              کپی
+                            </button>
+                          )}
+                      </div>
                       <p dir="ltr" className="mt-1 text-right font-mono font-bold text-[#0B1F3A] tabular-nums dark:text-white">
                         {savedMapData?.locationSelected &&
                         savedMapData.latitude !== null &&
                         savedMapData.longitude !== null
-                          ? `${toPersianDigits(savedMapData.latitude.toFixed(6))}, ${toPersianDigits(savedMapData.longitude.toFixed(6))}`
+                          ? formatCoordinatesPair(savedMapData.latitude, savedMapData.longitude, 6)
                           : 'ثبت نشده'}
                       </p>
                     </div>
                     {(savedMapData?.mapAddress || savedMapData?.mapNotes) && (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 sm:col-span-2 lg:col-span-4 dark:border-slate-800 dark:bg-[#060F1D]">
                         {savedMapData.mapAddress && (
-                          <div>
-                            <span className="text-[11px] text-slate-500">نشانی مکانی نقشه: </span>
-                            <span className="font-medium text-slate-800 dark:text-slate-100">
-                              {savedMapData.mapAddress}
-                            </span>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <span className="text-[11px] text-slate-500">نشانی مکانی نقشه: </span>
+                              <span className="font-medium text-slate-800 dark:text-slate-100">
+                                {savedMapData.mapAddress}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(
+                                  normalizeAddressForCopy(savedMapData.mapAddress)
+                                );
+                                showToast('کپی شد', 'نشانی با ترتیب صحیح اعداد کپی شد.', 'success');
+                              }}
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#0B1F3A] hover:underline dark:text-[#E2C265]"
+                            >
+                              <Copy className="h-3 w-3" />
+                              کپی آدرس
+                            </button>
                           </div>
                         )}
                         {savedMapData.mapNotes && (

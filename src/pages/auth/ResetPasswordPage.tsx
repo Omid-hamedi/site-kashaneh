@@ -37,8 +37,8 @@ export function ResetPasswordPage() {
     if (token.trim().length < 4) {
       next.token = 'کد تایید بازیابی باید حداقل ۴ کاراکتر باشد.';
     }
-    if (newPassword.length < 6) {
-      next.newPassword = 'رمز عبور جدید باید حداقل ۶ کاراکتر باشد.';
+    if (newPassword.length < 8) {
+      next.newPassword = 'رمز عبور جدید باید حداقل ۸ کاراکتر باشد.';
     }
     if (newPassword !== confirmPassword) {
       next.confirmPassword = 'تکرار رمز عبور با رمز جدید مطابقت ندارد.';
@@ -143,7 +143,7 @@ export function ResetPasswordPage() {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 aria-invalid={Boolean(errors.newPassword)}
-                placeholder="حداقل ۶ کاراکتر"
+                placeholder="حداقل ۸ کاراکتر"
                 className={`h-11 w-full rounded-xl border bg-white pl-11 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-[#060F1D] dark:text-slate-100 dark:focus:border-[#C59B27] ${
                   errors.newPassword ? 'border-rose-500' : 'border-slate-200'
                 }`}

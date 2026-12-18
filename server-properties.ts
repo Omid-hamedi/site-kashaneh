@@ -9,7 +9,7 @@ import {
   sanitizePolygonPoints,
 } from './src/lib/geoMath.ts';
 
-export type ExpressDealType = 'sale' | 'presale' | 'mortgage' | 'rent' | 'partnership';
+export type ExpressDealType = 'sale' | 'sell' | 'presale' | 'pre_sell' | 'mortgage' | 'rent' | 'partnership';
 export type ExpressPropertyStatus =
   | 'active'
   | 'inactive'
@@ -1505,12 +1505,12 @@ export function computeExpressCategorySummaries(
   const activeProps = properties.filter((p) => !p.isDeleted && p.status === 'active');
   const coreOrder = ['apartment', 'courtyard', 'shop', 'villa_garden', 'land', 'industrial'];
   const coreMeta: Record<string, { prefix: string; title: string; deals: ExpressDealType[] }> = {
-    apartment: { prefix: 'APT', title: 'آپارتمان', deals: ['sale', 'presale', 'mortgage', 'rent'] },
-    courtyard: { prefix: 'HAY', title: 'حیاط', deals: ['sale', 'mortgage', 'rent'] },
-    shop: { prefix: 'MAG', title: 'مغازه', deals: ['sale', 'mortgage', 'rent'] },
-    villa_garden: { prefix: 'BAG', title: 'باغ و ویلا', deals: ['sale', 'rent'] },
-    land: { prefix: 'ZAM', title: 'زمین و کلنگی', deals: ['sale', 'partnership'] },
-    industrial: { prefix: 'SOL', title: 'سوله و کارخانه', deals: ['sale', 'partnership', 'rent'] },
+    apartment: { prefix: 'APT', title: 'آپارتمان', deals: ['sale', 'sell', 'presale', 'pre_sell', 'mortgage', 'rent', 'partnership'] },
+    courtyard: { prefix: 'HAY', title: 'حیاط', deals: ['sale', 'sell', 'mortgage', 'rent', 'partnership'] },
+    shop: { prefix: 'MAG', title: 'مغازه', deals: ['sale', 'sell', 'mortgage', 'rent', 'partnership'] },
+    villa_garden: { prefix: 'BAG', title: 'باغ و ویلا', deals: ['sale', 'sell', 'mortgage', 'rent', 'partnership'] },
+    land: { prefix: 'ZAM', title: 'زمین و کلنگی', deals: ['sale', 'sell', 'partnership'] },
+    industrial: { prefix: 'SOL', title: 'سوله و کارخانه', deals: ['sale', 'sell', 'partnership', 'rent'] },
   };
 
   const results: Array<{
@@ -1553,7 +1553,7 @@ export function computeExpressCategorySummaries(
       title: cfg.title,
       subtitle: `کدهای ${cfg.prefix}`,
       description: `فهرست فایل های فعال در دسته ${cfg.title}`,
-      allowedDeals: ['sale', 'presale', 'mortgage', 'rent', 'partnership'],
+      allowedDeals: ['sale', 'sell', 'presale', 'pre_sell', 'mortgage', 'rent', 'partnership'],
       count: activeProps.filter((p) => p.category === cfg.category).length,
     });
   }
@@ -1634,7 +1634,9 @@ export function buildExpressAdminOverview(params: {
   };
   const dealLabels: Record<string, string> = {
     sale: 'فروش',
+    sell: 'به فروش',
     presale: 'پیش خرید',
+    pre_sell: 'پیش فروش',
     mortgage: 'رهن کامل',
     rent: 'رهن و اجاره',
     partnership: 'مشارکت',
@@ -1660,7 +1662,12 @@ export function buildExpressAdminOverview(params: {
     registeredUsersCount: usersCount,
     totalRequestsCount: requests.length,
     saleCount: properties.filter(
-      (p) => p.dealType === 'sale' || p.dealType === 'presale' || p.dealType === 'partnership',
+      (p) =>
+        p.dealType === 'sale' ||
+        p.dealType === 'sell' ||
+        p.dealType === 'presale' ||
+        p.dealType === 'pre_sell' ||
+        p.dealType === 'partnership',
     ).length,
     rentMortgageCount: properties.filter((p) => p.dealType === 'rent' || p.dealType === 'mortgage').length,
     featuredCount: properties.filter((p) => p.isFeatured).length,

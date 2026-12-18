@@ -29,6 +29,7 @@ interface AuthContextValue {
     phone: string;
     password: string;
   }) => Promise<UserAccount>;
+  setAuthSession: (nextSession: AuthSession) => void;
   logout: () => void;
   toggleFavorite: (propertyId: string) => Promise<boolean>;
 }
@@ -127,6 +128,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const setAuthSession = useCallback((nextSession: AuthSession) => {
+    setSession(nextSession);
+  }, []);
+
   const logout = useCallback(() => {
     const current = session?.user;
     if (current && current.role === 'user') {
@@ -207,6 +212,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         adminLogin,
         verifyAdminSession,
         register,
+        setAuthSession,
         logout,
         toggleFavorite,
       }}

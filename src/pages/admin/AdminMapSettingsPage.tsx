@@ -459,7 +459,8 @@ export function AdminMapSettingsPage() {
               pickerMode
               searchable
               mapHeightClass="h-72 sm:h-80"
-              styleOverride={activeStyle?.styleUrl}
+              activeStyleIdOverride={settings.activeStyleId}
+              onStyleChange={(styleId) => void handleActivateStyle(styleId)}
               configOverrides={settings}
               onPickCoordinates={(coords) => updateField('defaultCenter', coords)}
             />
@@ -661,41 +662,37 @@ export function AdminMapSettingsPage() {
             </div>
           </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <div>
+          <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="col-span-2 sm:col-span-1 lg:col-span-2">
               <label className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                عرض جغرافیایی مرکز
+                مختصات مرکز پیش فرض
               </label>
               <input
-                type="number"
-                step="0.0001"
+                type="text"
                 dir="ltr"
-                value={settings.defaultCenter.lat}
-                onChange={(e) =>
-                  updateField('defaultCenter', {
-                    ...settings.defaultCenter,
-                    lat: Number(e.target.value) || 38.0792,
-                  })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                طول جغرافیایی مرکز
-              </label>
-              <input
-                type="number"
-                step="0.0001"
-                dir="ltr"
-                value={settings.defaultCenter.lng}
-                onChange={(e) =>
-                  updateField('defaultCenter', {
-                    ...settings.defaultCenter,
-                    lng: Number(e.target.value) || 46.2887,
-                  })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                value={`${Number(settings.defaultCenter.lat).toFixed(4)}, ${Number(settings.defaultCenter.lng).toFixed(4)}`}
+                onChange={(e) => {
+                  const parts = e.target.value
+                    .replace(/،/g, ',')
+                    .split(/[,\s]+/)
+                    .filter(Boolean);
+                  if (parts.length === 2) {
+                    const lat = Number(parts[0]);
+                    const lng = Number(parts[1]);
+                    if (
+                      Number.isFinite(lat) &&
+                      Number.isFinite(lng) &&
+                      lat >= -90 &&
+                      lat <= 90 &&
+                      lng >= -180 &&
+                      lng <= 180
+                    ) {
+                      updateField('defaultCenter', { lat, lng });
+                    }
+                  }
+                }}
+                placeholder="38.0792, 46.2887"
+                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
             <div>

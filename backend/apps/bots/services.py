@@ -149,6 +149,28 @@ def preview_property_for_platform(
     }
 
 
+def resolve_bot_effective_destination(
+    bot_cfg: BotChannelConfig | None,
+    central_platform: Any = None,
+    destination_override: str | None = None,
+) -> str:
+    override = str(destination_override or "").strip()
+    if override:
+        return override
+    if bot_cfg is not None:
+        direct = str(bot_cfg.destination or "").strip()
+        if direct:
+            return direct
+        for item in bot_cfg.connected_channels or []:
+            if isinstance(item, dict) and item.get("status") == "connected":
+                cand = str(item.get("username") or item.get("chat_id") or "").strip()
+                if cand:
+                    return cand
+    if central_platform is not None:
+        return str(getattr(central_platform, "default_destination", "") or "").strip()
+    return ""
+
+
 def publish_property_to_platform(
     *,
     prop: Property,
@@ -163,8 +185,9 @@ def publish_property_to_platform(
 ) -> PublicationJob:
     """
     Publish an active East Azerbaijan property to a configured bot destination.
-    Guarantees NO duplicate active posts per (property, platform, destination)
-    and NEVER includes confidential owner or exact-location data.
+    Every explicit publish request creates an independent PublicationJob so
+    repeated/consecutive resends of text, photos, and videos work reliably,
+    while NEVER leaking confidential owner or exact-location data.
     """
     if platform not in PLATFORM_CAPABILITIES:
         raise ValidationError({"platform": "پلتفرم ربات نامعتبر است."})
@@ -179,26 +202,16 @@ def publish_property_to_platform(
     )
     central_cfg = load_central_config()
     central_platform = getattr(central_cfg, platform)
-    target_dest = (destination_override or bot_cfg.destination or central_platform.default_destination).strip()
+    target_dest = resolve_bot_effective_destination(
+        bot_cfg, central_platform, destination_override
+    )
 
     if not target_dest:
-        raise ValidationError({"destination": "شناسه کانال یا مقصد برای انتشار در ربات تنظیم نشده است."})
+        raise ValidationError(
+            {"destination": "هنوز کانالی برای این ربات متصل نشده است. از بخش مرکزی مدیریت ربات ها کانال را متصل کنید."}
+        )
 
     with transaction.atomic():
-        existing_active = (
-            PublicationJob.objects.select_for_update()
-            .filter(
-                property=prop,
-                platform=platform,
-                destination=target_dest,
-                is_active_post=True,
-                status=PublicationJob.Status.SUCCESS,
-            )
-            .first()
-        )
-        if existing_active:
-            return existing_active
-
         PublicationJob.objects.filter(
             property=prop, platform=platform, destination=target_dest, is_active_post=True
         ).update(is_active_post=False)
@@ -593,7 +606,7 @@ def verify_and_save_bot_channel(
         },
     )
     ok = record["status"] == "connected"
-    if set_as_destination and ok:
+    if ok and (set_as_destination or not str(bot_cfg.destination or "").strip()):
         bot_cfg.destination = record.get("username") or record["chat_id"]
         bot_cfg.save(update_fields=["destination", "updated_at"])
 

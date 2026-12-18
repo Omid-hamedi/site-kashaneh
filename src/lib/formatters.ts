@@ -26,7 +26,9 @@ export const ORDERED_CATEGORIES: Array<{
 
 export const ALL_DEAL_TYPES: Array<{ value: DealType; label: string }> = [
   { value: 'sale', label: 'خرید' },
+  { value: 'sell', label: 'به فروش' },
   { value: 'presale', label: 'پیش خرید' },
+  { value: 'pre_sell', label: 'پیش فروش' },
   { value: 'mortgage', label: 'رهن' },
   { value: 'rent', label: 'اجاره' },
   { value: 'partnership', label: 'مشارکت' },
@@ -34,20 +36,20 @@ export const ALL_DEAL_TYPES: Array<{ value: DealType; label: string }> = [
 
 export function allowedDealTypesForCategory(category?: PropertyCategorySlug | 'all' | string): DealType[] {
   if (!category || category === 'all') {
-    return ['sale', 'presale', 'mortgage', 'rent', 'partnership'];
+    return ['sale', 'sell', 'presale', 'pre_sell', 'mortgage', 'rent', 'partnership'];
   }
   switch (category) {
     case 'apartment':
-      return ['sale', 'presale', 'mortgage', 'rent', 'partnership'];
+      return ['sale', 'sell', 'presale', 'pre_sell', 'mortgage', 'rent', 'partnership'];
     case 'courtyard':
     case 'shop':
     case 'villa_garden':
-      return ['sale', 'mortgage', 'rent', 'partnership'];
+      return ['sale', 'sell', 'mortgage', 'rent', 'partnership'];
     case 'land':
     case 'industrial':
-      return ['sale', 'partnership'];
+      return ['sale', 'sell', 'partnership'];
     default:
-      return ['sale', 'mortgage', 'rent', 'partnership'];
+      return ['sale', 'sell', 'mortgage', 'rent', 'partnership'];
   }
 }
 
@@ -92,6 +94,10 @@ export function facilityOptionsForCategory(category?: PropertyCategorySlug | 'al
 
 export const DOCUMENT_TYPE_OPTIONS = [
   'تک برگ',
+  'تک برگ سبز',
+  'تک برگ جدید',
+  'سند دفترچه ای',
+  'سند عادی',
   'مالکیت',
   'قولنامه معتبر',
   'ششدانگ',
@@ -205,8 +211,12 @@ export function dealTypeLabel(dealType: DealType): string {
   switch (dealType) {
     case 'sale':
       return 'خرید';
+    case 'sell':
+      return 'به فروش';
     case 'presale':
       return 'پیش خرید';
+    case 'pre_sell':
+      return 'پیش فروش';
     case 'mortgage':
       return 'رهن';
     case 'rent':
@@ -222,7 +232,11 @@ export function customerRequestDealTypeLabel(dealType: DealType): string {
   switch (dealType) {
     case 'sale':
       return 'فروش';
+    case 'sell':
+      return 'به فروش';
     case 'presale':
+      return 'پیش فروش';
+    case 'pre_sell':
       return 'پیش فروش';
     default:
       return dealTypeLabel(dealType);

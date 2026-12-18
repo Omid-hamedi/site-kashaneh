@@ -10,18 +10,17 @@ import {
   Save,
   ShieldAlert,
   Trash2,
-  Upload,
   UserCheck,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { AdminSection } from '../../components/admin/AdminSection';
+import { ManagedImageEditor } from '../../components/admin/ManagedImageEditor';
 import { getSafeHttpUrl } from '../../components/layout/SocialBrandIcons';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Switch } from '../../components/ui/Dialog';
 import { Input, Select, Textarea } from '../../components/ui/FormControls';
-import { SafeImage } from '../../components/ui/SafeImage';
 import { ErrorState, TableSkeleton } from '../../components/ui/StateViews';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSiteExperience } from '../../contexts/SiteExperienceContext';
@@ -55,11 +54,6 @@ export function AdminAboutContactSettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [officeUploadPreview, setOfficeUploadPreview] = useState<string | null>(null);
-  const [ownerUploadPreview, setOwnerUploadPreview] = useState<string | null>(null);
-  const [uploadingOfficeImg, setUploadingOfficeImg] = useState(false);
-  const [uploadingOwnerImg, setUploadingOwnerImg] = useState(false);
-
   const loadConfig = async () => {
     setLoading(true);
     setError(null);
@@ -76,90 +70,6 @@ export function AdminAboutContactSettingsPage() {
   useEffect(() => {
     void loadConfig();
   }, []);
-
-  useEffect(() => {
-    return () => {
-      if (officeUploadPreview) URL.revokeObjectURL(officeUploadPreview);
-      if (ownerUploadPreview) URL.revokeObjectURL(ownerUploadPreview);
-    };
-  }, [officeUploadPreview, ownerUploadPreview]);
-
-  const handleImageUpload = async (
-    target: 'office' | 'owner',
-    fileList: FileList | null
-  ) => {
-    const file = fileList?.[0];
-    if (!file || !config || !isAdmin) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      showToast('فرمت نامعتبر', 'تصویر باید با فرمت JPG، PNG یا WebP باشد.', 'error');
-      return;
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      showToast('حجم فایل زیاد است', 'حداکثر حجم مجاز برای تصویر ۱۵ مگابایت است.', 'error');
-      return;
-    }
-
-    const preview = URL.createObjectURL(file);
-    if (target === 'office') {
-      setOfficeUploadPreview((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return preview;
-      });
-      setUploadingOfficeImg(true);
-    } else {
-      setOwnerUploadPreview((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return preview;
-      });
-      setUploadingOwnerImg(true);
-    }
-
-    try {
-      const asset = await kashanehApi.uploadMediaFile(file, {
-        scope: 'cms',
-        title:
-          target === 'office'
-            ? config.aboutOfficeImageLabel || 'تصویر دفتر املاک کاشانه'
-            : config.aboutOwnerName || 'تصویر مدیریت املاک کاشانه',
-        alt:
-          target === 'office'
-            ? config.aboutOfficeImageLabel || 'تصویر دفتر املاک کاشانه'
-            : config.aboutOwnerName || 'تصویر مدیریت املاک کاشانه',
-      });
-
-      setConfig((prev) =>
-        prev
-          ? {
-              ...prev,
-              ...(target === 'office'
-                ? { aboutOfficeImageUrl: asset.url }
-                : { aboutOwnerImageUrl: asset.url }),
-            }
-          : prev
-      );
-      showToast('تصویر روی سرور بارگذاری شد', 'برای ثبت نهایی تغییرات، دکمه ذخیره را بزنید.', 'success');
-    } catch (err) {
-      showToast(
-        'خطا در بارگذاری تصویر',
-        err instanceof Error ? err.message : 'دوباره تلاش کنید.',
-        'error'
-      );
-    } finally {
-      if (target === 'office') {
-        setUploadingOfficeImg(false);
-        setOfficeUploadPreview((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return null;
-        });
-      } else {
-        setUploadingOwnerImg(false);
-        setOwnerUploadPreview((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return null;
-        });
-      }
-    }
-  };
 
   const handleParagraphChange = (idx: number, val: string) => {
     if (!config) return;
@@ -385,76 +295,29 @@ export function AdminAboutContactSettingsPage() {
               ))}
             </div>
 
-            {/* Office Image Upload */}
-            <div className="grid grid-cols-1 gap-5 rounded-xl border border-slate-200 bg-slate-50 p-4 lg:grid-cols-12 dark:border-slate-800 dark:bg-[#060F1D]">
-              <div className="lg:col-span-5">
-                <div className="aspect-[16/10] overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#0B172A]">
-                  {officeUploadPreview || config.aboutOfficeImageUrl ? (
-                    <SafeImage
-                      src={officeUploadPreview || config.aboutOfficeImageUrl}
-                      alt={config.aboutOfficeImageLabel}
-                    />
-                  ) : (
-                    <div className="flex h-full flex-col items-center justify-center p-4 text-center text-xs text-slate-400">
-                      <Building2 className="mb-2 h-8 w-8 text-[#C59B27]" />
-                      تصویر دفتر هنوز بارگذاری نشده است
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-col justify-between space-y-3 lg:col-span-7">
-                <div>
-                  <p className="text-sm font-bold text-[#0B1F3A] dark:text-white">
-                    تصویر دفتر املاک کاشانه
-                  </p>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    انتخاب مستقیم تصویر از کامپیوتر (JPG، PNG یا WebP تا ۱۵ مگابایت)
-                  </p>
-                </div>
-                <Input
-                  label="زیرنویس تصویر دفتر"
-                  disabled={!isAdmin}
-                  value={config.aboutOfficeImageLabel}
-                  onChange={(e) => setConfig({ ...config, aboutOfficeImageLabel: e.target.value })}
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <label
-                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#13294B] dark:bg-[#C59B27] dark:text-[#060F1D] ${
-                      !isAdmin || uploadingOfficeImg ? 'pointer-events-none opacity-60' : ''
-                    }`}
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingOfficeImg
-                        ? 'در حال بارگذاری...'
-                        : config.aboutOfficeImageUrl
-                        ? 'جایگزینی تصویر دفتر'
-                        : 'انتخاب تصویر دفتر از سیستم'}
-                    </span>
-                    <input
-                      type="file"
-                      disabled={!isAdmin || uploadingOfficeImg}
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={(e) => {
-                        void handleImageUpload('office', e.target.files);
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                  {config.aboutOfficeImageUrl && isAdmin && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setConfig({ ...config, aboutOfficeImageUrl: '' })}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-                      حذف تصویر
-                    </Button>
-                  )}
-                </div>
-              </div>
+            {/* Office Image Editor */}
+            <div className="space-y-3">
+              <ManagedImageEditor
+                title="تصویر دفتر املاک کاشانه"
+                description="آپلود، جایگزینی، حذف، تغییر اندازه نمایشی و برش تصویر دفتر مرکزی."
+                imageUrl={config.aboutOfficeImageUrl || ''}
+                value={config.aboutOfficeImageConfig}
+                onChange={(nextCfg) =>
+                  setConfig({
+                    ...config,
+                    aboutOfficeImageUrl: nextCfg.url,
+                    aboutOfficeImageConfig: nextCfg,
+                  })
+                }
+                defaultAspectRatio="16/9"
+                previewHeightClass="h-56"
+              />
+              <Input
+                label="زیرنویس تصویر دفتر"
+                disabled={!isAdmin}
+                value={config.aboutOfficeImageLabel}
+                onChange={(e) => setConfig({ ...config, aboutOfficeImageLabel: e.target.value })}
+              />
             </div>
           </AdminSection>
 
@@ -469,59 +332,26 @@ export function AdminAboutContactSettingsPage() {
           >
 
             <div className="grid grid-cols-1 gap-5 rounded-xl border border-slate-200 bg-slate-50 p-4 lg:grid-cols-12 dark:border-slate-800 dark:bg-[#060F1D]">
-              <div className="lg:col-span-4">
-                <div className="mx-auto aspect-[3/4] max-w-[220px] overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#0B172A]">
-                  {ownerUploadPreview || config.aboutOwnerImageUrl ? (
-                    <SafeImage
-                      src={ownerUploadPreview || config.aboutOwnerImageUrl}
-                      alt={config.aboutOwnerName}
-                    />
-                  ) : (
-                    <div className="flex h-full flex-col items-center justify-center p-4 text-center text-xs text-slate-400">
-                      <UserCheck className="mb-2 h-8 w-8 text-[#C59B27]" />
-                      تصویر مدیریت هنوز بارگذاری نشده است
-                    </div>
-                  )}
-                </div>
-                <div className="mt-3 flex flex-wrap justify-center gap-2">
-                  <label
-                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#0B1F3A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#13294B] dark:bg-[#C59B27] dark:text-[#060F1D] ${
-                      !isAdmin || uploadingOwnerImg ? 'pointer-events-none opacity-60' : ''
-                    }`}
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingOwnerImg
-                        ? 'در حال بارگذاری...'
-                        : config.aboutOwnerImageUrl
-                        ? 'تغییر تصویر'
-                        : 'آپلود تصویر مدیریت'}
-                    </span>
-                    <input
-                      type="file"
-                      disabled={!isAdmin || uploadingOwnerImg}
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={(e) => {
-                        void handleImageUpload('owner', e.target.files);
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                  {config.aboutOwnerImageUrl && isAdmin && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setConfig({ ...config, aboutOwnerImageUrl: '' })}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-500" />
-                    </Button>
-                  )}
-                </div>
+              <div className="lg:col-span-5">
+                <ManagedImageEditor
+                  title="تصویر مدیریت / مالک مجموعه"
+                  description="کادربندی و برش تصویر پرتره مدیریت با پیش نمایش قبل از ذخیره."
+                  imageUrl={config.aboutOwnerImageUrl || ''}
+                  value={config.aboutOwnerImageConfig}
+                  onChange={(nextCfg) =>
+                    setConfig({
+                      ...config,
+                      aboutOwnerImageUrl: nextCfg.url,
+                      aboutOwnerImageConfig: nextCfg,
+                    })
+                  }
+                  defaultAspectRatio="4/3"
+                  previewHeightClass="h-52"
+                  compact
+                />
               </div>
 
-              <div className="space-y-4 lg:col-span-8">
+              <div className="space-y-4 lg:col-span-7">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <Input
                     label="عنوان بخش مدیریت"
@@ -814,6 +644,30 @@ export function AdminAboutContactSettingsPage() {
               />
             </div>
 
+            <div className="space-y-3">
+              <ManagedImageEditor
+                title="تصویر صفحه تماس با ما (اختیاری)"
+                description="بنر یا تصویر معرفی دفتر که در بالای نقشه صفحه تماس با ما نمایش داده می شود."
+                imageUrl={config.contactImageUrl || ''}
+                value={config.contactImageConfig}
+                onChange={(nextCfg) =>
+                  setConfig({
+                    ...config,
+                    contactImageUrl: nextCfg.url,
+                    contactImageConfig: nextCfg,
+                  })
+                }
+                defaultAspectRatio="16/9"
+                previewHeightClass="h-44"
+              />
+              <Input
+                label="زیرنویس تصویر صفحه تماس با ما"
+                disabled={!isAdmin}
+                value={config.contactImageLabel || ''}
+                onChange={(e) => setConfig({ ...config, contactImageLabel: e.target.value })}
+              />
+            </div>
+
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#060F1D]">
               <div className="flex items-center gap-2 text-xs font-bold text-[#0B1F3A] dark:text-white">
                 <MapPin className="h-4 w-4 text-[#C59B27]" />
@@ -831,6 +685,69 @@ export function AdminAboutContactSettingsPage() {
                   disabled={!isAdmin}
                   value={config.contactMapSubtitle}
                   onChange={(e) => setConfig({ ...config, contactMapSubtitle: e.target.value })}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    حالت نمایش نقشه املاک (درباره ما و تماس با ما)
+                  </label>
+                  <select
+                    disabled={!isAdmin}
+                    value={config.contactMapMode === 'static' ? 'static' : 'dynamic'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        contactMapMode: e.target.value === 'static' ? 'static' : 'dynamic',
+                      })
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#0B1F3A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="dynamic">حالت پویا (زوم و جابه جایی فعال)</option>
+                    <option value="static">حالت ثابت (فقط زوم، بدون جابه جایی)</option>
+                  </select>
+                </div>
+
+                <Input
+                  label="مختصات"
+                  dir="ltr"
+                  disabled={!isAdmin}
+                  placeholder="38.079200, 46.288700"
+                  value={
+                    config.officeLatitude !== null && config.officeLongitude !== null
+                      ? `${config.officeLatitude.toFixed(6)}, ${config.officeLongitude.toFixed(6)}`
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/،/g, ',').trim();
+                    const parts = cleaned.split(/[,\s]+/).filter(Boolean);
+                    if (parts.length === 2) {
+                      const lat = Number(parts[0]);
+                      const lng = Number(parts[1]);
+                      if (
+                        Number.isFinite(lat) &&
+                        Number.isFinite(lng) &&
+                        lat >= -90 &&
+                        lat <= 90 &&
+                        lng >= -180 &&
+                        lng <= 180
+                      ) {
+                        setConfig({
+                          ...config,
+                          officeMapConfigured: true,
+                          officeLatitude: lat,
+                          officeLongitude: lng,
+                        });
+                      }
+                    } else if (!cleaned) {
+                      setConfig({
+                        ...config,
+                        officeLatitude: null,
+                        officeLongitude: null,
+                      });
+                    }
+                  }}
                 />
               </div>
 
@@ -857,37 +774,6 @@ export function AdminAboutContactSettingsPage() {
                   })
                 }
               />
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Input
-                  label="عرض جغرافیایی دفتر (Latitude)"
-                  type="number"
-                  step="0.000001"
-                  dir="ltr"
-                  disabled={!isAdmin}
-                  value={config.officeLatitude ?? ''}
-                  onChange={(e) =>
-                    setConfig({
-                      ...config,
-                      officeLatitude: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                />
-                <Input
-                  label="طول جغرافیایی دفتر (Longitude)"
-                  type="number"
-                  step="0.000001"
-                  dir="ltr"
-                  disabled={!isAdmin}
-                  value={config.officeLongitude ?? ''}
-                  onChange={(e) =>
-                    setConfig({
-                      ...config,
-                      officeLongitude: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                />
-              </div>
             </div>
           </AdminSection>
 

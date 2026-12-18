@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import mapLibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import {
   AlertTriangle,
   Box,
@@ -34,10 +35,12 @@ import {
   buildOsmViewUrl,
   createCircleGeoJsonPolygon,
   formatAreaFa,
+  formatCoordinatesPair,
   formatDistanceFa,
   formatDurationFa,
   haversineMeters,
   isValidLatLng,
+  normalizeAddressForCopy,
   normalizeLatLng,
   polygonAreaSquareMeters,
   polylineLengthMeters,
@@ -66,6 +69,8 @@ type SimpleGeoJsonFeatureCollection = {
   type: 'FeatureCollection';
   features: SimpleGeoJsonFeature[];
 };
+
+maplibregl.setWorkerUrl(mapLibreWorkerUrl);
 
 let rtlPluginInitialized = false;
 function ensureMapLibreRtlPlugin(): void {
@@ -139,6 +144,7 @@ export interface InteractiveLocationMapProps {
   approximateMode?: boolean;
   pickerMode?: boolean;
   locked?: boolean;
+  staticMode?: boolean;
   searchable?: boolean;
   autoReverseOnPick?: boolean;
   enableShareAndGeocode?: boolean;
@@ -162,6 +168,10 @@ export interface InteractiveLocationMapProps {
   allowPolygonDraw?: boolean;
   allowRouting?: boolean;
   styleOverride?: string;
+  activeStyleIdOverride?: string;
+  onStyleChange?: (styleId: string) => void;
+  simpleMode?: boolean;
+  default3d?: boolean;
   configOverrides?: Partial<PublicMapConfig>;
   searchPlaceholder?: string;
   focusLabel?: string;
@@ -271,6 +281,7 @@ export function InteractiveLocationMap({
   approximateMode = true,
   pickerMode = false,
   locked = false,
+  staticMode = false,
   searchable,
   autoReverseOnPick = false,
   enableShareAndGeocode = false,
@@ -294,6 +305,10 @@ export function InteractiveLocationMap({
   allowPolygonDraw = false,
   allowRouting = true,
   styleOverride,
+  activeStyleIdOverride,
+  onStyleChange,
+  simpleMode = false,
+  default3d = false,
   configOverrides,
   searchPlaceholder = 'جستجوی خیابان، محله، میدان یا نام مکان...',
   focusLabel,
@@ -317,11 +332,11 @@ export function InteractiveLocationMap({
     typeof window !== 'undefined' ? window.innerWidth < 768 : false;
 
   const [selectedStyleId, setSelectedStyleId] = useState<string>(
-    effectiveConfig.activeStyleId || 'liberty'
+    activeStyleIdOverride || effectiveConfig.activeStyleId || 'liberty'
   );
   useEffect(() => {
-    setSelectedStyleId(effectiveConfig.activeStyleId || 'liberty');
-  }, [effectiveConfig.activeStyleId]);
+    setSelectedStyleId(activeStyleIdOverride || effectiveConfig.activeStyleId || 'liberty');
+  }, [activeStyleIdOverride, effectiveConfig.activeStyleId]);
 
   const activeStyleUrl = useMemo(() => {
     if (styleOverride?.trim()) return styleOverride.trim();
@@ -330,18 +345,21 @@ export function InteractiveLocationMap({
     return effectiveConfig.activeStyleUrl || 'https://tiles.openfreemap.org/styles/liberty';
   }, [styleOverride, styles, selectedStyleId, effectiveConfig.activeStyleUrl]);
 
-  const [local3dBuildings, setLocal3dBuildings] = useState<boolean>(effectiveConfig.show3dBuildings);
+  const effectiveDefault3d = Boolean(default3d || simpleMode || effectiveConfig.show3dBuildings);
+  const [local3dBuildings, setLocal3dBuildings] = useState<boolean>(effectiveDefault3d);
   const [localShowLabels, setLocalShowLabels] = useState<boolean>(effectiveConfig.showLabels);
   const [localShowStreetNames, setLocalShowStreetNames] = useState<boolean>(effectiveConfig.showStreetNames);
   const [localShowPlaceNames, setLocalShowPlaceNames] = useState<boolean>(effectiveConfig.showPlaceNames);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
-    setLocal3dBuildings(effectiveConfig.show3dBuildings);
+    setLocal3dBuildings(default3d || simpleMode ? true : effectiveConfig.show3dBuildings);
     setLocalShowLabels(effectiveConfig.showLabels);
     setLocalShowStreetNames(effectiveConfig.showStreetNames);
     setLocalShowPlaceNames(effectiveConfig.showPlaceNames);
   }, [
+    default3d,
+    simpleMode,
     effectiveConfig.show3dBuildings,
     effectiveConfig.showLabels,
     effectiveConfig.showStreetNames,
@@ -444,10 +462,13 @@ export function InteractiveLocationMap({
   const [geocodeLoading, setGeocodeLoading] = useState(false);
   const [geocodeError, setGeocodeError] = useState<string | null>(null);
   const [geocodeResults, setGeocodeResults] = useState<GeoGeocodeResult[]>([]);
-  const [copiedKey, setCopiedKey] = useState<'address' | 'coords' | 'share' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'address' | 'coords' | 'share' | 'postal' | null>(null);
 
   const searchSeqRef = useRef(0);
   const reverseSeqRef = useRef(0);
+  const reverseAbortRef = useRef<AbortController | null>(null);
+  const latestCoordsRef = useRef<LatLngPoint | null>(effectiveCoords);
+  latestCoordsRef.current = effectiveCoords;
   const skipNextAutoSearchRef = useRef(false);
   const searchWrapperRef = useRef<HTMLDivElement | null>(null);
 
@@ -495,18 +516,33 @@ export function InteractiveLocationMap({
 
   const triggerReverseLookup = useCallback(async (lat: number, lng: number) => {
     const seq = ++reverseSeqRef.current;
+    if (reverseAbortRef.current) {
+      reverseAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    reverseAbortRef.current = controller;
+
+    // Clear stale address immediately so old location never appears as current
+    setLastReverseResult(null);
+    setSelectedPlaceLabel(null);
     setReverseLoading(true);
     setReverseError(null);
     try {
-      const result = await kashanehApi.reverseGeocodeMap(lat, lng);
-      if (seq !== reverseSeqRef.current) return;
+      const result = await kashanehApi.reverseGeocodeMap(lat, lng, { signal: controller.signal });
+      if (seq !== reverseSeqRef.current || controller.signal.aborted) return;
       setLastReverseResult(result);
       if (result.formattedAddress) {
         setSelectedPlaceLabel(result.formattedAddress);
+      } else {
+        setSelectedPlaceLabel(null);
       }
       onReverseRef.current?.(result);
     } catch (err) {
-      if (seq !== reverseSeqRef.current) return;
+      if (seq !== reverseSeqRef.current || controller.signal.aborted) return;
+      const errName = (err as { name?: string })?.name;
+      if (errName === 'AbortError') return;
+      setLastReverseResult(null);
+      setSelectedPlaceLabel(null);
       setReverseError(err instanceof Error ? err.message : 'خطا در تبدیل مختصات به نشانی.');
     } finally {
       if (seq === reverseSeqRef.current) {
@@ -515,10 +551,23 @@ export function InteractiveLocationMap({
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (reverseAbortRef.current) {
+        reverseAbortRef.current.abort();
+      }
+    };
+  }, []);
+
   const commitPickedCoordinates = useCallback(
     (lat: number, lng: number, shouldReverse = autoReverseOnPick) => {
       const safe = normalizeLatLng(lat, lng, 6);
       setPreviewCoords(safe);
+      latestCoordsRef.current = safe;
+      // Invalidate previous reverse-geocode state whenever coordinates change
+      setLastReverseResult(null);
+      setSelectedPlaceLabel(null);
+      setReverseError(null);
       onPickRef.current?.(safe);
       if (shouldReverse) {
         void triggerReverseLookup(safe.lat, safe.lng);
@@ -970,7 +1019,7 @@ export function InteractiveLocationMap({
       zoom: targetZoom,
       minZoom: effectiveConfig.minZoom || 4,
       maxZoom: effectiveConfig.maxZoom || 19,
-      pitch: local3dBuildings ? Math.max(effectiveConfig.defaultPitch || 0, 42) : effectiveConfig.defaultPitch || 0,
+      pitch: local3dBuildings ? Math.max(effectiveConfig.defaultPitch || 0, simpleMode || default3d ? 45 : 42) : effectiveConfig.defaultPitch || 0,
       bearing: effectiveConfig.defaultBearing || 0,
       interactive: !locked,
       dragRotate: effectiveConfig.allowRotation && !locked,
@@ -1070,32 +1119,57 @@ export function InteractiveLocationMap({
     // Intentionally re-init only on retry or webgl/locked toggle or style URL override swap
   }, [retryNonce, webglSupported, activeStyleUrl]);
 
-  // Apply lock / interaction changes dynamically
+  // Apply lock / staticMode interaction changes dynamically
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const handlers = [
+
+    if (locked) {
+      for (const h of [
+        map.dragPan,
+        map.scrollZoom,
+        map.boxZoom,
+        map.doubleClickZoom,
+        map.keyboard,
+        map.touchZoomRotate,
+        map.dragRotate,
+      ]) {
+        h?.disable();
+      }
+      setActiveTool('none');
+      return;
+    }
+
+    if (staticMode) {
+      // Static mode: zooming stays enabled, panning & rotation are disabled
+      map.dragPan?.disable();
+      map.boxZoom?.disable();
+      map.dragRotate?.disable();
+      map.keyboard?.disable();
+      map.scrollZoom?.enable();
+      map.doubleClickZoom?.enable();
+      map.touchZoomRotate?.enable();
+      map.touchZoomRotate?.disableRotation?.();
+      setActiveTool('none');
+      return;
+    }
+
+    for (const h of [
       map.dragPan,
       map.scrollZoom,
       map.boxZoom,
       map.doubleClickZoom,
       map.keyboard,
       map.touchZoomRotate,
-    ];
-    for (const h of handlers) {
-      if (!h) continue;
-      if (locked) h.disable();
-      else h.enable();
+    ]) {
+      h?.enable();
     }
-    if (!locked && effectiveConfig.allowRotation) {
-      map.dragRotate.enable();
+    if (effectiveConfig.allowRotation) {
+      map.dragRotate?.enable();
     } else {
-      map.dragRotate.disable();
+      map.dragRotate?.disable();
     }
-    if (locked) {
-      setActiveTool('none');
-    }
-  }, [locked, effectiveConfig.allowRotation]);
+  }, [locked, staticMode, effectiveConfig.allowRotation]);
 
   // Apply camera updates on target coordinate changes
   useEffect(() => {
@@ -1335,14 +1409,33 @@ export function InteractiveLocationMap({
     }
   };
 
-  const handleCopyText = async (value: string, key: 'address' | 'coords' | 'share') => {
+  const handleCopyText = async (
+    value: string,
+    key: 'address' | 'coords' | 'share' | 'postal'
+  ) => {
     if (!value) return;
+    const payload = key === 'address' ? normalizeAddressForCopy(value) : value.trim();
     try {
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(payload);
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      // ignore clipboard errors
+      // fallback copy for restricted iframe clipboard contexts
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = payload;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setCopiedKey(key);
+        window.setTimeout(() => setCopiedKey(null), 2000);
+      } catch {
+        // ignore clipboard errors
+      }
     }
   };
 
@@ -1392,7 +1485,7 @@ export function InteractiveLocationMap({
 
   const coordsString =
     effectiveCoords && isLocationSelected
-      ? `${effectiveCoords.lat.toFixed(6)}, ${effectiveCoords.lng.toFixed(6)}`
+      ? formatCoordinatesPair(effectiveCoords.lat, effectiveCoords.lng, 6)
       : '';
 
   const showControlsBar =
@@ -1508,7 +1601,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Map Toolbar (Style, 3D, Labels, Tools) */}
-      {!locked && (
+      {!locked && !simpleMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/70">
           <div className="flex flex-wrap items-center gap-1.5">
             {styles.length > 0 && (
@@ -1679,7 +1772,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Style selector drawer */}
-      {stylePanelOpen && !locked && (
+      {stylePanelOpen && !locked && !simpleMode && (
         <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-[#0B1F3A] dark:text-white">
@@ -1709,7 +1802,10 @@ export function InteractiveLocationMap({
               <button
                 key={st.id}
                 type="button"
-                onClick={() => setSelectedStyleId(st.id)}
+                onClick={() => {
+                  setSelectedStyleId(st.id);
+                  onStyleChange?.(st.id);
+                }}
                 className={`rounded-lg border px-2.5 py-1.5 font-medium transition ${
                   selectedStyleId === st.id
                     ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
@@ -1837,7 +1933,15 @@ export function InteractiveLocationMap({
       )}
 
       {/* Map Canvas / WebGL Fallback */}
-      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900">
+      <div
+        className="relative overflow-hidden overscroll-contain rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900"
+        onWheelCapture={(e) => {
+          // Keep scroll zoom strictly confined inside the map frame so the page does not jump
+          if (!locked && containerRef.current?.contains(e.target as Node)) {
+            e.stopPropagation();
+          }
+        }}
+      >
         {!webglSupported ? (
           <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 p-6 text-center text-xs text-slate-600 dark:text-slate-300">
             <AlertTriangle className="h-8 w-8 text-amber-500" />
@@ -1860,7 +1964,12 @@ export function InteractiveLocationMap({
           </div>
         ) : (
           <>
-            <div ref={containerRef} className={`w-full ${isFullscreen ? 'h-[70vh]' : mapHeightClass}`} />
+            <div
+              ref={containerRef}
+              className={`w-full overscroll-contain ${
+                locked ? 'touch-pan-y' : 'touch-none'
+              } ${isFullscreen ? 'h-[70vh]' : mapHeightClass}`}
+            />
 
             {/* Locked overlay badge */}
             {locked && (
@@ -1953,6 +2062,7 @@ export function InteractiveLocationMap({
       </div>
 
       {/* Location Summary, Polygon Area, Routing & Structured Reverse Info */}
+      {!simpleMode && (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="space-y-1">
           <div className="font-semibold text-[#0B1F3A] dark:text-white">
@@ -1961,7 +2071,12 @@ export function InteractiveLocationMap({
           </div>
           {!approximateMode && coordsString && (
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
-              <span dir="ltr">Lat/Lng: {coordsString}</span>
+              <span>
+                مختصات:{' '}
+                <span dir="ltr" className="inline-block font-mono tabular-nums">
+                  {coordsString}
+                </span>
+              </span>
               <button
                 type="button"
                 onClick={() => void handleCopyText(coordsString, 'coords')}
@@ -1983,7 +2098,12 @@ export function InteractiveLocationMap({
           {!approximateMode && effectivePicker && effectiveCoords && (
             <button
               type="button"
-              onClick={() => void triggerReverseLookup(effectiveCoords.lat, effectiveCoords.lng)}
+              onClick={() => {
+                const latest = latestCoordsRef.current;
+                if (latest) {
+                  void triggerReverseLookup(latest.lat, latest.lng);
+                }
+              }}
               disabled={reverseLoading}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
@@ -2004,9 +2124,10 @@ export function InteractiveLocationMap({
           )}
         </div>
       </div>
+      )}
 
       {/* Routing Result / Honest Error */}
-      {(routeResult || routeError) && (
+      {!simpleMode && (routeResult || routeError) && (
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
             routeError
@@ -2059,7 +2180,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Reverse Geocode Structured Details */}
-      {lastReverseResult && !approximateMode && (
+      {!simpleMode && lastReverseResult && !approximateMode && (
         <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-bold text-[#0B1F3A] dark:text-white">
@@ -2096,8 +2217,31 @@ export function InteractiveLocationMap({
                   key={label}
                   className="rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-800/70"
                 >
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">{label}</div>
-                  <div className="font-semibold text-slate-800 dark:text-slate-100">{val}</div>
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    <span>{label}</span>
+                    {label === 'کد پستی' && val && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText(val, 'postal')}
+                        className="inline-flex items-center gap-0.5 text-[#0B1F3A] hover:underline dark:text-[#C59B27]"
+                      >
+                        {copiedKey === 'postal' ? (
+                          <Check className="h-2.5 w-2.5" />
+                        ) : (
+                          <Copy className="h-2.5 w-2.5" />
+                        )}
+                        <span>کپی</span>
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    dir={label === 'کد پستی' ? 'ltr' : undefined}
+                    className={`font-semibold text-slate-800 dark:text-slate-100 ${
+                      label === 'کد پستی' ? 'text-right font-mono tabular-nums' : ''
+                    }`}
+                  >
+                    {val}
+                  </div>
                 </div>
               ))}
           </div>
@@ -2105,7 +2249,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Admin Forward Geocoding + Service Status */}
-      {showAdminTools && (
+      {!simpleMode && showAdminTools && (
         <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-[#0B1F3A] dark:text-white">

@@ -89,6 +89,15 @@ export function HomePage() {
   const [featuredTotalCount, setFeaturedTotalCount] = useState(0);
   const [latest, setLatest] = useState<Property[]>([]);
   const [locations, setLocations] = useState<LocationItem[]>([]);
+  const [areasMeta, setAreasMeta] = useState<{
+    sectionTitle: string;
+    sectionSubtitle: string;
+    cardLayout: 'grid-4' | 'grid-3' | 'grid-2';
+  }>({
+    sectionTitle: 'محدوده های دارای فایل فعال (آذربایجان شرقی)',
+    sectionSubtitle: 'فهرست محله ها و شهرهای دارای فایل ثبت شده در سامانه',
+    cardLayout: 'grid-4',
+  });
   const [categories, setCategories] = useState<CategoryInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,13 +114,21 @@ export function HomePage() {
     setLoading(true);
     setError(null);
     try {
-      const [hpRes, regularRes, featuredRes, locsRes, catsRes] = await Promise.all([
+      const [hpRes, regularRes, featuredRes, locsRes, catsRes, areasCfgRes] = await Promise.all([
         kashanehApi.getHomepageConfig(),
         kashanehApi.listProperties({ page: 1, pageSize: 12, sort: 'newest' }),
         kashanehApi.listFeaturedProperties({ page: 1, pageSize: 12, sort: 'newest' }),
         kashanehApi.listLocations(),
         kashanehApi.listCategories(),
+        kashanehApi.getActiveAreasConfig().catch(() => null),
       ]);
+      if (areasCfgRes) {
+        setAreasMeta({
+          sectionTitle: areasCfgRes.sectionTitle || 'محدوده های دارای فایل فعال (آذربایجان شرقی)',
+          sectionSubtitle: areasCfgRes.sectionSubtitle || 'فهرست محله ها و شهرهای دارای فایل ثبت شده در سامانه',
+          cardLayout: areasCfgRes.cardLayout || 'grid-4',
+        });
+      }
       setHomepage(hpRes);
 
       const publishedRegular =
@@ -638,27 +655,43 @@ export function HomePage() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="mb-8">
               <h2 className="text-2xl font-bold text-[#0B1F3A] dark:text-white">
-                محدوده های دارای فایل فعال (آذربایجان شرقی)
+                {areasMeta.sectionTitle}
               </h2>
               <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-                فهرست محله ها و شهرهای دارای فایل ثبت شده در سامانه
+                {areasMeta.sectionSubtitle}
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {locations.map((loc) => (
+            <div
+              className={cn(
+                'grid grid-cols-1 gap-5 sm:grid-cols-2',
+                areasMeta.cardLayout === 'grid-2'
+                  ? 'lg:grid-cols-2'
+                  : areasMeta.cardLayout === 'grid-3'
+                    ? 'lg:grid-cols-3'
+                    : 'lg:grid-cols-4'
+              )}
+            >
+              {locations.map((loc) => {
+                const targetUrl = loc.linkQuery?.trim()
+                  ? `/properties${loc.linkQuery.startsWith('?') ? loc.linkQuery : `?${loc.linkQuery}`}`
+                  : `/properties?city=${encodeURIComponent(loc.city)}&district=${encodeURIComponent(loc.name)}`;
+                const imgCfg = loc.imageConfig;
+                return (
                 <Link
                   key={loc.slug}
-                  to={`/properties?city=${encodeURIComponent(loc.city)}&district=${encodeURIComponent(
-                    loc.name
-                  )}`}
+                  to={targetUrl}
                   className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-[#0B1F3A] dark:border-slate-800"
                 >
                   <div className="aspect-[16/10] w-full overflow-hidden">
                     <SafeImage
                       src={loc.imageUrl}
-                      alt={`املاک ${loc.name} ${loc.city}`}
-                      className="opacity-75 transition-transform duration-300 group-hover:scale-105"
+                      alt={imgCfg?.alt || `املاک ${loc.name} ${loc.city}`}
+                      className="h-full w-full opacity-75 transition-transform duration-300 group-hover:scale-105"
+                      style={{
+                        objectFit: imgCfg?.objectFit || 'cover',
+                        objectPosition: imgCfg?.objectPosition || '50% 50%',
+                      }}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#060F1D]/95 via-[#060F1D]/45 to-transparent" />
                   </div>
@@ -674,7 +707,8 @@ export function HomePage() {
                     <p className="mt-1 line-clamp-2 text-xs text-slate-200">{loc.description}</p>
                   </div>
                 </Link>
-              ))}
+              );
+              })}
             </div>
           </div>
         </section>
