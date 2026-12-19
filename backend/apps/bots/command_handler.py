@@ -244,6 +244,48 @@ def get_bot_menu_buttons(
     return rows
 
 
+_PERSIAN_ARABIC_TRANS = str.maketrans(
+    {
+        "ي": "ی",
+        "ى": "ی",
+        "ك": "ک",
+        "ة": "ه",
+        "ؤ": "و",
+        "أ": "ا",
+        "إ": "ا",
+        "٠": "0",
+        "١": "1",
+        "٢": "2",
+        "٣": "3",
+        "٤": "4",
+        "٥": "5",
+        "٦": "6",
+        "٧": "7",
+        "٨": "8",
+        "٩": "9",
+        "۰": "0",
+        "۱": "1",
+        "۲": "2",
+        "۳": "3",
+        "۴": "4",
+        "۵": "5",
+        "۶": "6",
+        "۷": "7",
+        "۸": "8",
+        "۹": "9",
+        "\u200c": " ",
+        "\u200b": "",
+        "\ufeff": "",
+    }
+)
+
+
+def normalize_persian_text(raw_text: str) -> str:
+    """Normalize Arabic variants, Persian/Arabic digits, and whitespace without ZWNJ."""
+    translated = str(raw_text or "").translate(_PERSIAN_ARABIC_TRANS)
+    return " ".join(translated.strip().split())
+
+
 def parse_incoming_text_to_command(
     raw_text: str,
     *,
@@ -254,7 +296,7 @@ def parse_incoming_text_to_command(
     Map incoming slash commands, button callback IDs, or natural Persian user messages
     to a read-only command and optional search query without storing user personal data.
     """
-    cleaned = " ".join(str(raw_text or "").strip().split())
+    cleaned = normalize_persian_text(raw_text)
     if not cleaned:
         return ("/invalid_callback", "") if is_callback else ("/start", "")
 
@@ -269,6 +311,10 @@ def parse_incoming_text_to_command(
     if lowered.startswith("cmd:search_q:"):
         term = cleaned[len("cmd:search_q:") :].strip()
         return ("/search", term) if term else ("/search", "")
+
+    if lowered.startswith("cmd:detail:"):
+        ref = cleaned[len("cmd:detail:") :].strip()
+        return ("/detail", ref) if ref else ("/detail", "")
 
     if lowered.startswith("menu:"):
         sub = cleaned[len("menu:") :].strip()

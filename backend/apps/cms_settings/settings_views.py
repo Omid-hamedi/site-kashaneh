@@ -217,8 +217,24 @@ class SeoSettingsSerializer(serializers.ModelSerializer):
             "enable_canonical_urls",
             "auto_generate_sitemap",
             "robots_txt",
+            "google_site_verification",
             "updated_at",
         )
+
+    def validate_google_site_verification(self, value: str) -> str:
+        import re
+
+        cleaned = (value or "").strip()
+        if not cleaned:
+            return ""
+        match = re.search(r'content\s*=\s*["\']([^"\']+)["\']', cleaned, flags=re.IGNORECASE)
+        if match:
+            cleaned = match.group(1).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", cleaned):
+            raise serializers.ValidationError(
+                "کد تایید Google Search Console نامعتبر است. فقط مقدار content را وارد کنید."
+            )
+        return cleaned
 
 
 class PublicCommissionConfigView(APIView):
@@ -266,6 +282,20 @@ class PublicSiteSettingsView(APIView):
 
 
 def _sync_robots_with_central_sitemap(raw_robots: str, base_url: str, include_sitemap: bool) -> str:
+    disallow_defaults = [
+        "/admin/",
+        "/admin/login",
+        "/login",
+        "/register",
+        "/signup",
+        "/forgot-password",
+        "/reset-password",
+        "/favorites",
+        "/compare",
+        "/my-requests",
+        "/shared/",
+        "/api/",
+    ]
     lines = [
         line.rstrip()
         for line in (raw_robots or "").splitlines()
@@ -274,9 +304,12 @@ def _sync_robots_with_central_sitemap(raw_robots: str, base_url: str, include_si
     base_lines = lines if any(l.strip() for l in lines) else [
         "User-agent: *",
         "Allow: /",
-        "Disallow: /admin/",
-        "Disallow: /admin/login",
     ]
+    lower_set = {l.strip().lower() for l in base_lines}
+    for path_item in disallow_defaults:
+        directive = f"Disallow: {path_item}"
+        if directive.lower() not in lower_set:
+            base_lines.append(directive)
     if include_sitemap and base_url:
         base_lines.append(f"Sitemap: {base_url.rstrip('/')}/sitemap.xml")
     return "\n".join(base_lines).strip() + "\n"
@@ -284,12 +317,29 @@ def _sync_robots_with_central_sitemap(raw_robots: str, base_url: str, include_si
 
 def _build_central_sitemap_urls(base_url: str) -> list[dict[str, str]]:
     clean_base = base_url.rstrip("/")
+    static_defs = [
+        ("/", "daily", "1.0"),
+        ("/properties", "daily", "0.9"),
+        ("/properties/special", "daily", "0.85"),
+        ("/properties/category/apartment", "daily", "0.85"),
+        ("/properties/category/courtyard", "daily", "0.85"),
+        ("/properties/category/shop", "daily", "0.8"),
+        ("/properties/category/villa_garden", "daily", "0.8"),
+        ("/properties/category/land", "daily", "0.8"),
+        ("/properties/category/industrial", "daily", "0.75"),
+        ("/tools", "weekly", "0.7"),
+        ("/tools/calculator", "weekly", "0.7"),
+        ("/tools/commission", "weekly", "0.7"),
+        ("/submit-ad", "weekly", "0.75"),
+        ("/about", "monthly", "0.65"),
+        ("/contact", "monthly", "0.65"),
+        ("/faq", "monthly", "0.65"),
+        ("/terms", "monthly", "0.4"),
+        ("/privacy", "monthly", "0.4"),
+    ]
     static_urls = [
-        {"loc": f"{clean_base}/", "lastmod": ""},
-        {"loc": f"{clean_base}/properties", "lastmod": ""},
-        {"loc": f"{clean_base}/tools", "lastmod": ""},
-        {"loc": f"{clean_base}/about", "lastmod": ""},
-        {"loc": f"{clean_base}/contact", "lastmod": ""},
+        {"loc": f"{clean_base}{path}", "lastmod": "", "changefreq": freq, "priority": prio}
+        for path, freq, prio in static_defs
     ]
     active_props = Property.objects.filter(
         status=Property.Status.ACTIVE,
@@ -303,6 +353,8 @@ def _build_central_sitemap_urls(base_url: str) -> list[dict[str, str]]:
         {
             "loc": f"{clean_base}/properties/{p['slug'] or p['code']}",
             "lastmod": p["updated_at"].isoformat(),
+            "changefreq": "daily",
+            "priority": "0.8",
         }
         for p in active_props
     ]
@@ -357,7 +409,11 @@ class PublicSitemapXmlView(APIView):
         url_nodes = []
         for entry in items:
             lastmod_tag = f"<lastmod>{xml_escape(entry['lastmod'])}</lastmod>" if entry.get("lastmod") else ""
-            url_nodes.append(f"<url><loc>{xml_escape(entry['loc'])}</loc>{lastmod_tag}</url>")
+            freq_tag = f"<changefreq>{xml_escape(entry['changefreq'])}</changefreq>" if entry.get("changefreq") else ""
+            prio_tag = f"<priority>{xml_escape(entry['priority'])}</priority>" if entry.get("priority") else ""
+            url_nodes.append(
+                f"  <url><loc>{xml_escape(entry['loc'])}</loc>{lastmod_tag}{freq_tag}{prio_tag}</url>"
+            )
         xml_body = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

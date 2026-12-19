@@ -26,7 +26,7 @@ export const ORDERED_CATEGORIES: Array<{
 
 export const ALL_DEAL_TYPES: Array<{ value: DealType; label: string }> = [
   { value: 'sale', label: 'خرید' },
-  { value: 'sell', label: 'به فروش' },
+  { value: 'sell', label: 'فروش' },
   { value: 'presale', label: 'پیش خرید' },
   { value: 'pre_sell', label: 'پیش فروش' },
   { value: 'mortgage', label: 'رهن' },
@@ -212,7 +212,7 @@ export function dealTypeLabel(dealType: DealType): string {
     case 'sale':
       return 'خرید';
     case 'sell':
-      return 'به فروش';
+      return 'فروش';
     case 'presale':
       return 'پیش خرید';
     case 'pre_sell':
@@ -233,7 +233,7 @@ export function customerRequestDealTypeLabel(dealType: DealType): string {
     case 'sale':
       return 'فروش';
     case 'sell':
-      return 'به فروش';
+      return 'فروش';
     case 'presale':
       return 'پیش فروش';
     case 'pre_sell':

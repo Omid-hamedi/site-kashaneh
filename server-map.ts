@@ -32,6 +32,8 @@ export interface StoredMapStyleItem {
   isBuiltIn: boolean;
   isOpenFreeMap: boolean;
   isActive: boolean;
+  isEnabled?: boolean;
+  isDefault?: boolean;
   lastTestedAt: string | null;
   testStatus: 'not_tested' | 'ok' | 'error';
   testError: string;
@@ -41,6 +43,7 @@ export interface StoredMapStyleItem {
 
 export interface StoredMapSettings {
   activeStyleId: string;
+  defaultStyleId?: string;
   styles: StoredMapStyleItem[];
   defaultCenter: LatLngPoint;
   defaultZoom: number;
@@ -328,6 +331,7 @@ export const IRAN_PROVINCES_AND_CITIES: Array<{
 export function createDefaultMapSettings(nowIso: string = new Date().toISOString()): StoredMapSettings {
   return {
     activeStyleId: 'liberty',
+    defaultStyleId: 'liberty',
     styles: OPENFREEMAP_DEFAULT_STYLES.map((item) => ({
       id: item.id,
       name: item.name,
@@ -336,6 +340,8 @@ export function createDefaultMapSettings(nowIso: string = new Date().toISOString
       isBuiltIn: true,
       isOpenFreeMap: true,
       isActive: item.id === 'liberty',
+      isEnabled: true,
+      isDefault: item.id === 'liberty',
       lastTestedAt: null,
       testStatus: 'not_tested',
       testError: '',
@@ -408,12 +414,15 @@ export function ensureMapSettingsState(
               ...(existing.capabilities || {}),
             },
             updatedAt: existing.updatedAt || b.updatedAt,
+            isEnabled: existing.isEnabled !== false,
           }
         : {}),
       styleUrl: b.styleUrl,
       isBuiltIn: true,
       isOpenFreeMap: true,
       isActive: false,
+      isEnabled: existing ? existing.isEnabled !== false : true,
+      isDefault: false,
     });
   }
 
@@ -430,6 +439,8 @@ export function ensureMapSettingsState(
       isBuiltIn: false,
       isOpenFreeMap: styleUrl.includes('tiles.openfreemap.org'),
       isActive: false,
+      isEnabled: item.isEnabled !== false,
+      isDefault: false,
       lastTestedAt: item.lastTestedAt ?? null,
       testStatus: item.testStatus ?? 'not_tested',
       testError: typeof item.testError === 'string' ? item.testError : '',
@@ -445,12 +456,25 @@ export function ensureMapSettingsState(
   }
 
   const allStyles = [...mergedBuiltIns, ...customStyles];
+  if (!allStyles.some((s) => s.isEnabled !== false)) {
+    const liberty = allStyles.find((s) => s.id === 'liberty') || allStyles[0];
+    if (liberty) liberty.isEnabled = true;
+  }
+  const enabledStyles = allStyles.filter((s) => s.isEnabled !== false);
+  const requestedDefaultId =
+    typeof raw.defaultStyleId === 'string' && enabledStyles.some((s) => s.id === raw.defaultStyleId)
+      ? raw.defaultStyleId
+      : enabledStyles.some((s) => s.id === 'liberty')
+        ? 'liberty'
+        : enabledStyles[0]?.id || 'liberty';
   const requestedActiveId =
-    typeof raw.activeStyleId === 'string' && allStyles.some((s) => s.id === raw.activeStyleId)
+    typeof raw.activeStyleId === 'string' && enabledStyles.some((s) => s.id === raw.activeStyleId)
       ? raw.activeStyleId
-      : 'liberty';
+      : requestedDefaultId;
 
   for (const s of allStyles) {
+    s.isEnabled = s.isEnabled !== false;
+    s.isDefault = s.id === requestedDefaultId;
     s.isActive = s.id === requestedActiveId;
   }
 
@@ -467,6 +491,7 @@ export function ensureMapSettingsState(
 
   return {
     activeStyleId: requestedActiveId,
+    defaultStyleId: requestedDefaultId,
     styles: allStyles,
     defaultCenter: validCenter,
     defaultZoom,
@@ -509,20 +534,27 @@ export function ensureMapSettingsState(
 }
 
 export function serializePublicMapConfig(settings: StoredMapSettings) {
+  const enabledStyles = settings.styles.filter((s) => s.isEnabled !== false);
+  const publicStyles = enabledStyles.length > 0 ? enabledStyles : settings.styles.slice(0, 1);
   const activeStyle =
-    settings.styles.find((s) => s.id === settings.activeStyleId) || settings.styles[0];
+    publicStyles.find((s) => s.id === settings.activeStyleId) ||
+    publicStyles.find((s) => s.id === settings.defaultStyleId) ||
+    publicStyles[0];
   return {
     engine: 'maplibre-openfreemap' as const,
-    activeStyleId: settings.activeStyleId,
+    activeStyleId: activeStyle?.id || settings.activeStyleId,
+    defaultStyleId: settings.defaultStyleId || activeStyle?.id || 'liberty',
     activeStyleUrl: activeStyle?.styleUrl || 'https://tiles.openfreemap.org/styles/liberty',
-    styles: settings.styles.map((s) => ({
+    styles: publicStyles.map((s) => ({
       id: s.id,
       name: s.name,
       description: s.description,
       styleUrl: s.styleUrl,
       isBuiltIn: s.isBuiltIn,
       isOpenFreeMap: s.isOpenFreeMap,
-      isActive: s.id === settings.activeStyleId,
+      isActive: s.id === (activeStyle?.id || settings.activeStyleId),
+      isEnabled: s.isEnabled !== false,
+      isDefault: s.id === (settings.defaultStyleId || 'liberty'),
       capabilities: s.capabilities,
       testStatus: s.testStatus,
     })),
@@ -1112,8 +1144,80 @@ export function registerExpressMapRoutes(app: Express, ctx: MapSettingsStoreCont
     if (!found) {
       return res.status(404).json({ detail: 'استایل نقشه مورد نظر یافت نشد.' });
     }
+    if (found.isEnabled === false) {
+      return res.status(400).json({ detail: 'این استایل غیرفعال است. ابتدا آن را فعال کنید.' });
+    }
     current.activeStyleId = found.id;
     const now = new Date().toISOString();
+    current.updatedAt = now;
+    const next = ensureMapSettingsState(current, now);
+    ctx.setMapSettings(next);
+    ctx.saveStore();
+    return res.json(next);
+  });
+
+  app.post('/api/v1/admin/map/styles/:id/default/', (req: Request, res: Response) => {
+    if (!ctx.authorizeAdmin(req, res, 'map_settings', { crudAction: 'edit' })) return;
+    const styleId = String(req.params.id || '').trim();
+    const current = ensureMapSettingsState(ctx.getMapSettings());
+    const found = current.styles.find((s) => s.id === styleId);
+    if (!found) {
+      return res.status(404).json({ detail: 'استایل نقشه مورد نظر یافت نشد.' });
+    }
+    found.isEnabled = true;
+    current.defaultStyleId = found.id;
+    const now = new Date().toISOString();
+    found.updatedAt = now;
+    current.updatedAt = now;
+    const next = ensureMapSettingsState(current, now);
+    ctx.setMapSettings(next);
+    ctx.saveStore();
+    return res.json(next);
+  });
+
+  app.patch('/api/v1/admin/map/styles/:id/', (req: Request, res: Response) => {
+    if (!ctx.authorizeAdmin(req, res, 'map_settings', { crudAction: 'edit' })) return;
+    const styleId = String(req.params.id || '').trim();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const current = ensureMapSettingsState(ctx.getMapSettings());
+    const found = current.styles.find((s) => s.id === styleId);
+    if (!found) {
+      return res.status(404).json({ detail: 'استایل نقشه مورد نظر یافت نشد.' });
+    }
+    const nextEnabled =
+      typeof body.isEnabled === 'boolean'
+        ? body.isEnabled
+        : typeof body.is_enabled === 'boolean'
+          ? body.is_enabled
+          : found.isEnabled !== false;
+
+    if (!nextEnabled) {
+      const remainingEnabled = current.styles.filter((s) => s.id !== styleId && s.isEnabled !== false);
+      if (remainingEnabled.length === 0) {
+        return res.status(400).json({ detail: 'حداقل یک استایل نقشه باید فعال باقی بماند.' });
+      }
+      found.isEnabled = false;
+      if (current.defaultStyleId === styleId) {
+        current.defaultStyleId = remainingEnabled[0].id;
+      }
+      if (current.activeStyleId === styleId) {
+        current.activeStyleId = current.defaultStyleId || remainingEnabled[0].id;
+      }
+    } else {
+      found.isEnabled = true;
+    }
+
+    if (body.isDefault === true || body.is_default === true) {
+      found.isEnabled = true;
+      current.defaultStyleId = found.id;
+    }
+    if (body.isActive === true || body.is_active === true) {
+      found.isEnabled = true;
+      current.activeStyleId = found.id;
+    }
+
+    const now = new Date().toISOString();
+    found.updatedAt = now;
     current.updatedAt = now;
     const next = ensureMapSettingsState(current, now);
     ctx.setMapSettings(next);

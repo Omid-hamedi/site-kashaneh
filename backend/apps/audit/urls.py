@@ -14,6 +14,10 @@ from .views import (
     AdminDataPurgeRestoreView,
     AdminDataPurgeSoftDeleteView,
     AdminDataPurgeSummaryView,
+    AdminLogCleanupRunListView,
+    AdminLogCleanupRunView,
+    AdminLogCleanupSettingsView,
+    AdminLogCleanupSummaryView,
 )
 
 urlpatterns = [
@@ -31,4 +35,8 @@ urlpatterns = [
     path("admin/data-purge/dependencies/", AdminDataPurgeDependenciesView.as_view(), name="admin-data-purge-dependencies"),
     path("admin/data-purge/permanent-delete/", AdminDataPurgePermanentDeleteView.as_view(), name="admin-data-purge-permanent-delete"),
     path("admin/data-purge/audit-logs/", AdminDataPurgeAuditLogListView.as_view(), name="admin-data-purge-audit-logs"),
+    path("admin/log-cleanup/summary/", AdminLogCleanupSummaryView.as_view(), name="admin-log-cleanup-summary"),
+    path("admin/log-cleanup/settings/", AdminLogCleanupSettingsView.as_view(), name="admin-log-cleanup-settings"),
+    path("admin/log-cleanup/run/", AdminLogCleanupRunView.as_view(), name="admin-log-cleanup-run"),
+    path("admin/log-cleanup/runs/", AdminLogCleanupRunListView.as_view(), name="admin-log-cleanup-runs"),
 ]

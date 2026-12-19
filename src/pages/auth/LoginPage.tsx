@@ -150,6 +150,7 @@ export function LoginPage() {
         title="ورود به حساب کاربری | املاک کاشانه"
         description="ورود به حساب کاربری با شماره تلفن و رمز عبور یا کد یکبار مصرف پیامکی در سامانه املاک کاشانه."
         canonicalPath="/login"
+        noIndex
       />
 
       {/* Tabs */}

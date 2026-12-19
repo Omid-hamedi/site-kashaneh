@@ -25,4 +25,8 @@ app.conf.beat_schedule = {
         "task": "apps.bots.tasks.check_telegram_proxies_health_task",
         "schedule": crontab(minute="*/5"),
     },
+    "run-scheduled-log-cleanup-hourly": {
+        "task": "apps.audit.tasks.run_scheduled_log_cleanup",
+        "schedule": crontab(minute=40),
+    },
 }

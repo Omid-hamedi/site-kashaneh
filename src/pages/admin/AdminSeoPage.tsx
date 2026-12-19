@@ -237,7 +237,7 @@ export function AdminSeoPage() {
       const updated = await kashanehApi.updateSeoSettings({
         ...seo,
         lastSitemapGeneratedAt: new Date().toISOString(),
-        indexedUrlsCount: properties.filter((p) => !p.noIndex && p.status === 'active').length + 16,
+        indexedUrlsCount: properties.filter((p) => !p.noIndex && p.status === 'active').length + 18,
       });
       setSeo(updated);
       showToast(
@@ -746,6 +746,50 @@ export function AdminSeoPage() {
                 value={seo.defaultOgDescription ?? ''}
                 onChange={(e) => setSeo({ ...seo, defaultOgDescription: e.target.value })}
               />
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3 dark:border-slate-700 dark:bg-[#060F1D]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#0B1F3A] dark:text-white">
+                    اتصال به Google Search Console
+                  </p>
+                  <Badge variant={seo.googleSiteVerification ? 'success' : 'neutral'}>
+                    {seo.googleSiteVerification ? 'کد تایید ثبت شده' : 'نیاز به ثبت کد'}
+                  </Badge>
+                </div>
+                <Input
+                  label="کد تایید متا تگ گوگل (google-site-verification)"
+                  dir="ltr"
+                  value={seo.googleSiteVerification ?? ''}
+                  onChange={(e) => setSeo({ ...seo, googleSiteVerification: e.target.value })}
+                  placeholder="مثال: abCdEf1234567890_XyZ (فقط مقدار content)"
+                />
+                <p className="text-[11px] leading-6 text-slate-600 dark:text-slate-400">
+                  پس از افزودن دامنه واقعی در Search Console و انتخاب روش HTML Tag، مقدار content را اینجا ذخیره کنید تا در تگ head تمام صفحات عمومی قرار گیرد. سپس نشانی sitemap.xml را در بخش Sitemaps ثبت نمایید.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const base =
+                        publicSiteUrl ||
+                        seo.effectivePublicSiteUrl ||
+                        (typeof window !== 'undefined' ? window.location.origin : '');
+                      const target = `${base.replace(/\/+$/, '')}/sitemap.xml`;
+                      try {
+                        await navigator.clipboard.writeText(target);
+                        showToast('نشانی sitemap.xml کپی شد', target, 'success');
+                      } catch {
+                        showToast('کپی دستی', target, 'info');
+                      }
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    کپی نشانی Sitemap XML
+                  </Button>
+                </div>
+              </div>
 
               <div className="flex flex-wrap gap-6 pt-1">
                 <Switch

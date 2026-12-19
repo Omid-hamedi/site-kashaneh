@@ -221,6 +221,8 @@ services:
       DJANGO_ENV: production
       DJANGO_SETTINGS_MODULE: config.settings.prod
       DJANGO_DEBUG: "false"
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,tiles.openfreemap.org,nominatim.openstreetmap.org,photon.komoot.io,router.project-osrm.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,frontend,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,tiles.openfreemap.org,nominatim.openstreetmap.org,photon.komoot.io,router.project-osrm.org
     command: python manage.py run_rubika_bot
     depends_on:
       db:
@@ -228,6 +230,8 @@ services:
       redis:
         condition: service_healthy
     volumes:
+      - media_data:/app/media
+      - private_media_data:/app/private_media
       - logs_data:/app/logs
     networks:
       - kashaneh_internal

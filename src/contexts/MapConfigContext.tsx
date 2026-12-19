@@ -11,6 +11,8 @@ export const DEFAULT_OPENFREEMAP_STYLES: MapStyleItem[] = [
     isBuiltIn: true,
     isOpenFreeMap: true,
     isActive: true,
+    isEnabled: true,
+    isDefault: true,
     lastTestedAt: null,
     testStatus: 'not_tested',
     testError: '',
@@ -108,6 +110,7 @@ export const DEFAULT_OPENFREEMAP_STYLES: MapStyleItem[] = [
 export const FALLBACK_PUBLIC_MAP_CONFIG: PublicMapConfig = {
   engine: 'openfreemap-maplibre',
   activeStyleId: 'liberty',
+  defaultStyleId: 'liberty',
   activeStyleUrl: 'https://tiles.openfreemap.org/styles/liberty',
   styles: DEFAULT_OPENFREEMAP_STYLES,
   defaultCenter: { lat: 38.0792, lng: 46.2887 },

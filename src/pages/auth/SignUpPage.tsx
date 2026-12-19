@@ -169,6 +169,7 @@ export function SignUpPage() {
         title="ثبت نام | املاک کاشانه"
         description="ایجاد حساب کاربری با نام، نام خانوادگی، شماره تلفن و تایید پیامکی در سامانه املاک کاشانه."
         canonicalPath="/register"
+        noIndex
       />
 
       {formError && (

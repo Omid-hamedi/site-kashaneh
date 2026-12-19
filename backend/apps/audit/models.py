@@ -89,3 +89,56 @@ class IdempotencyRecord(UUIDTimeStampedModel):
                 name="uniq_idempotency_scope_actor",
             )
         ]
+
+
+class LogCleanupSettings(UUIDTimeStampedModel):
+    """Singleton configuration for automated and manual database log cleanup."""
+
+    class Interval(models.TextChoices):
+        WEEKLY = "weekly", "هفتگی (بیشتر از ۷ روز)"
+        MONTHLY = "monthly", "ماهانه (بیشتر از ۱ ماه تقویمی)"
+        YEARLY = "yearly", "سالانه (بیشتر از ۱ سال تقویمی)"
+
+    singleton_key = models.CharField(max_length=24, unique=True, default="default")
+    auto_cleanup_enabled = models.BooleanField(default=False)
+    interval = models.CharField(max_length=16, choices=Interval.choices, default=Interval.MONTHLY)
+    batch_size = models.PositiveIntegerField(default=500)
+    protect_security_logs = models.BooleanField(default=True)
+    security_logs_retention_months = models.PositiveSmallIntegerField(default=12)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_status = models.CharField(max_length=16, default="never")
+    last_deleted_count = models.PositiveIntegerField(default=0)
+    next_scheduled_run_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "kashaneh_log_cleanup_settings"
+
+
+class LogCleanupRun(UUIDTimeStampedModel):
+    """Immutable report for every log cleanup run; never purged by routine cleanup."""
+
+    class TriggerType(models.TextChoices):
+        MANUAL = "manual", "دستی"
+        SCHEDULED = "scheduled", "خودکار (Celery Beat)"
+
+    class Status(models.TextChoices):
+        SUCCESS = "success", "موفق"
+        PARTIAL = "partial", "موفق نسبی"
+        ERROR = "error", "خطا"
+
+    trigger_type = models.CharField(max_length=16, choices=TriggerType.choices, default=TriggerType.MANUAL)
+    interval = models.CharField(max_length=16, default="monthly")
+    cutoff_date = models.DateTimeField()
+    actor_username = models.CharField(max_length=64)
+    actor_label = models.CharField(max_length=140, blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.SUCCESS)
+    total_deleted = models.PositiveIntegerField(default=0)
+    breakdown = models.JSONField(default=dict, blank=True)
+    security_logs_deleted = models.PositiveIntegerField(default=0)
+    duration_ms = models.PositiveIntegerField(default=0)
+    error_details = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "kashaneh_log_cleanup_runs"
+        ordering = ["-created_at"]
+

@@ -630,7 +630,7 @@ export function AdminCommunicationsPage() {
                 <AdminSection
                   key={ch.id}
                   title={ch.name}
-                  description={`بستر: ${PLATFORM_LABELS[ch.platform]}${ch.botUsername ? ` | @${ch.botUsername}` : ''}`}
+                  description={`بستر: ${PLATFORM_LABELS[ch.platform]}${ch.botUsername ? ` | @${ch.botUsername.replace(/^@+/, '')}` : ''}`}
                   icon={isTelethon ? <ShieldCheck className="h-4 w-4" /> : <Send className="h-4 w-4" />}
                   badge={
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -696,11 +696,17 @@ export function AdminCommunicationsPage() {
                           آخرین Heartbeat:{' '}
                           {ch.lastHeartbeatAt ? formatDateTimeFa(ch.lastHeartbeatAt) : 'ثبت نشده'}
                         </div>
-                        <div className="col-span-2 tabular-nums">
+                        <div className="tabular-nums">
                           آخرین پیام دریافتی:{' '}
                           {ch.lastMessageReceivedAt
                             ? formatDateTimeFa(ch.lastMessageReceivedAt)
-                            : 'هنوز پیامی دریافت نشده'}
+                            : 'ثبت نشده'}
+                        </div>
+                        <div className="tabular-nums">
+                          آخرین پاسخ ارسالی:{' '}
+                          {ch.lastMessageRepliedAt
+                            ? formatDateTimeFa(ch.lastMessageRepliedAt)
+                            : 'ثبت نشده'}
                         </div>
                       </div>
                       {ch.lastErrorMessage && (
@@ -1283,6 +1289,11 @@ export function AdminCommunicationsPage() {
                                 بررسی و اتصال کانال
                               </Button>
                             </div>
+                            {ch.platform === 'rubika' && (
+                              <p className="text-[11px] leading-5 text-amber-800 dark:text-amber-300">
+                                توجه: در نسخه رسمی Rubika Bot API v3 متد استعلام دقیق مجوز ادمین (معادل getChatMember در تلگرام) وجود ندارد و getChat فقط قابل مشاهده بودن کانال را تایید می کند؛ لینک های دعوت خصوصی (joinc) پذیرفته نمی شوند و دسترسی نهایی ارسال در اولین انتشار واقعی بررسی می شود.
+                              </p>
+                            )}
                           </div>
 
                           {Array.isArray(ch.connectedChannels) && ch.connectedChannels.length > 0 && (

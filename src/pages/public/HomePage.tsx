@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -82,7 +82,7 @@ function selectCuratedFeatured(
 }
 
 export function HomePage() {
-  const { isVisibleAnyDevice, getResponsiveVisibilityClass } = useSiteExperience();
+  const { isVisibleAnyDevice, getResponsiveVisibilityClass, publicSiteUrl } = useSiteExperience();
   const [homepage, setHomepage] = useState<HomepageConfig>(INITIAL_HOMEPAGE_CONFIG);
   const [regularProperties, setRegularProperties] = useState<Property[]>([]);
   const [featured, setFeatured] = useState<Property[]>([]);
@@ -230,12 +230,58 @@ export function HomePage() {
 
   const approvedTestimonials = homepage.testimonials.filter((t) => t.approved);
 
+  const homeSchemaData = useMemo(() => {
+    const cleanBase = (publicSiteUrl || (typeof window !== 'undefined' ? window.location.origin : ''))
+      .trim()
+      .replace(/\/+$/, '');
+    const agentNode: Record<string, unknown> = {
+      '@type': 'RealEstateAgent',
+      name: 'املاک کاشانه',
+      description:
+        'املاک کاشانه مرجع تخصصی خرید، فروش، رهن و اجاره آپارتمان، خانه حیاط دار، مغازه، باغ ویلا، زمین و سوله در تبریز و آذربایجان شرقی.',
+      areaServed: [
+        { '@type': 'City', name: 'تبریز' },
+        { '@type': 'AdministrativeArea', name: 'آذربایجان شرقی' },
+      ],
+    };
+    if (cleanBase) {
+      agentNode.url = `${cleanBase}/`;
+    }
+    const graph: Array<Record<string, unknown>> = [agentNode];
+    if (cleanBase) {
+      graph.push({
+        '@type': 'WebSite',
+        name: 'املاک کاشانه',
+        url: `${cleanBase}/`,
+        inLanguage: 'fa-IR',
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${cleanBase}/properties?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
+      });
+    }
+    return {
+      '@context': 'https://schema.org',
+      '@graph': graph,
+    };
+  }, [publicSiteUrl]);
+
   return (
     <PublicLayout>
       <SeoHead
-        title="املاک کاشانه | سامانه تخصصی خرید، فروش، رهن و اجاره در تبریز و آذربایجان شرقی"
-        description="املاک کاشانه سامانه تخصصی مشاوره و معاملات آپارتمان، حیاط، مغازه، باغ و ویلا، زمین و کلنگی، سوله و کارخانه."
+        title="املاک کاشانه | خرید، فروش، رهن و اجاره ملک در تبریز"
+        description="املاک کاشانه مرجع تخصصی خرید، فروش، رهن و اجاره آپارتمان، خانه حیاط دار، مغازه، باغ ویلا، زمین و سوله در تبریز و آذربایجان شرقی."
+        keywords={[
+          'خرید آپارتمان در تبریز',
+          'فروش خانه در تبریز',
+          'رهن و اجاره آپارتمان در تبریز',
+          'خرید زمین در تبریز',
+          'خرید و فروش ملک در آذربایجان شرقی',
+          'مشاور املاک در تبریز',
+        ]}
         canonicalPath="/"
+        schemaData={homeSchemaData}
       />
 
       {/* Hero Visual Slider Section + Quick Search */}
@@ -251,6 +297,7 @@ export function HomePage() {
             src={activeSlide.imageUrl}
             alt={activeSlide.title}
             loading="eager"
+            fetchPriority="high"
             className="h-full w-full object-cover opacity-55 transition-opacity duration-500"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#060F1D]/95 via-[#0B1F3A]/65 to-[#060F1D]/45" />

@@ -93,6 +93,7 @@ export interface StoredSeoSettings {
   enableCanonicalUrls: boolean;
   autoGenerateSitemap: boolean;
   robotsTxt: string;
+  googleSiteVerification?: string;
   lastSitemapGeneratedAt: string;
   indexedUrlsCount: number;
   updatedAt: string;
@@ -101,10 +102,18 @@ export interface StoredSeoSettings {
 export function createDefaultSeoSettings(now: string): StoredSeoSettings {
   return {
     siteTitleTemplate: '%s | املاک کاشانه',
-    defaultTitle: 'املاک کاشانه | سامانه تخصصی خرید، فروش، رهن و اجاره در آذربایجان شرقی',
+    defaultTitle: 'املاک کاشانه | خرید، فروش، رهن و اجاره ملک در تبریز',
     defaultDescription:
-      'جستجوی تخصصی املاک در استان آذربایجان شرقی و تبریز شامل آپارتمان، حیاط، مغازه، باغ و ویلا، زمین و کلنگی و سوله و کارخانه.',
-    defaultKeywords: ['املاک تبریز', 'خرید آپارتمان تبریز', 'رهن و اجاره تبریز', 'املاک کاشانه'],
+      'جستجوی تخصصی املاک در تبریز و آذربایجان شرقی شامل آپارتمان، خانه حیاط دار، مغازه، باغ و ویلا، زمین و کلنگی و سوله و کارخانه.',
+    defaultKeywords: [
+      'خرید آپارتمان در تبریز',
+      'فروش خانه در تبریز',
+      'رهن و اجاره آپارتمان در تبریز',
+      'خرید زمین در تبریز',
+      'خرید و فروش ملک در آذربایجان شرقی',
+      'مشاور املاک در تبریز',
+      'املاک کاشانه',
+    ],
     ogSiteName: 'املاک کاشانه',
     defaultOgTitle: 'املاک کاشانه | مرجع تخصصی املاک تبریز و آذربایجان شرقی',
     defaultOgDescription:
@@ -116,7 +125,9 @@ export function createDefaultSeoSettings(now: string): StoredSeoSettings {
     enableSchemaMarkup: true,
     enableCanonicalUrls: true,
     autoGenerateSitemap: true,
-    robotsTxt: 'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nSitemap: /sitemap.xml',
+    robotsTxt:
+      'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nDisallow: /login\nDisallow: /register\nDisallow: /signup\nDisallow: /forgot-password\nDisallow: /reset-password\nDisallow: /favorites\nDisallow: /compare\nDisallow: /my-requests\nDisallow: /shared/\nDisallow: /api/\nSitemap: /sitemap.xml',
+    googleSiteVerification: '',
     lastSitemapGeneratedAt: now,
     indexedUrlsCount: 24,
     updatedAt: now,

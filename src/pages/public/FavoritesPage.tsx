@@ -50,6 +50,7 @@ export function FavoritesPage() {
         title="املاک ذخیره شده | املاک کاشانه"
         description="مشاهده فهرست املاک ذخیره شده و مورد علاقه در حساب کاربری املاک کاشانه."
         canonicalPath="/favorites"
+        noIndex
       />
 
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">

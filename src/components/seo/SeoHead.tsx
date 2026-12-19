@@ -46,7 +46,7 @@ export function SeoHead({
   ogSiteName = 'کاشانه',
   schemaData,
 }: SeoHeadProps) {
-  const { publicSiteUrl } = useSiteExperience();
+  const { publicSiteUrl, googleSiteVerification } = useSiteExperience();
   const keywordsJoined = keywords?.filter(Boolean).join('، ') ?? '';
 
   useEffect(() => {
@@ -62,6 +62,9 @@ export function SeoHead({
       removeMeta('name', 'keywords');
     }
     upsertMeta('name', 'robots', noIndex ? 'noindex, nofollow' : 'index, follow');
+    if (googleSiteVerification && googleSiteVerification.trim()) {
+      upsertMeta('name', 'google-site-verification', googleSiteVerification.trim());
+    }
 
     upsertMeta('property', 'og:title', resolvedOgTitle);
     upsertMeta('property', 'og:description', resolvedOgDesc);
@@ -115,6 +118,7 @@ export function SeoHead({
     ogSiteName,
     schemaData,
     publicSiteUrl,
+    googleSiteVerification,
   ]);
 
   return null;

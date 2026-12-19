@@ -12,12 +12,14 @@ import {
   RotateCcw,
   Save,
   Smartphone,
+  Star,
   Trash2,
   Wrench,
   XCircle,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
+import { MapStyleThumbnail } from '../../components/property/MapStyleThumbnail';
 import { Button } from '../../components/ui/Button';
 import { useMapConfig } from '../../contexts/MapConfigContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -236,6 +238,42 @@ export function AdminMapSettingsPage() {
       showToast(
         'خطا در فعال سازی استایل',
         err instanceof Error ? err.message : 'تغییر استایل انجام نشد.',
+        'error'
+      );
+    }
+  };
+
+  const handleSetDefaultStyle = async (styleId: string) => {
+    try {
+      const updated = await kashanehApi.setDefaultAdminMapStyle(styleId);
+      setSettings(updated);
+      await reloadMapConfig();
+      showToast('استایل پیش فرض تنظیم شد', 'این استایل به عنوان پیش فرض نقشه های جدید ذخیره شد.', 'success');
+    } catch (err) {
+      showToast(
+        'خطا در تنظیم استایل پیش فرض',
+        err instanceof Error ? err.message : 'تغییر استایل پیش فرض انجام نشد.',
+        'error'
+      );
+    }
+  };
+
+  const handleToggleStyleEnabled = async (styleId: string, nextEnabled: boolean) => {
+    try {
+      const updated = await kashanehApi.updateAdminMapStyle(styleId, { isEnabled: nextEnabled });
+      setSettings(updated);
+      await reloadMapConfig();
+      showToast(
+        nextEnabled ? 'استایل فعال شد' : 'استایل غیرفعال شد',
+        nextEnabled
+          ? 'این استایل در انتخاب گر عمومی نقشه ها نمایش داده می شود.'
+          : 'این استایل از انتخاب گر عمومی نقشه ها مخفی شد.',
+        'info'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در تغییر وضعیت استایل',
+        err instanceof Error ? err.message : 'حداقل یک استایل باید فعال بماند.',
         'error'
       );
     }
@@ -483,29 +521,46 @@ export function AdminMapSettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {settings.styles.map((style) => {
               const testRes = testResults[style.id];
               const isTesting = testingStyleId === style.id;
+              const isStyleActive = Boolean(style.isActive || style.id === settings.activeStyleId);
+              const isStyleDefault = Boolean(style.isDefault || style.id === settings.defaultStyleId);
+              const isStyleEnabled = style.isEnabled !== false;
               return (
                 <div
                   key={style.id}
-                  className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                    style.isActive || style.id === settings.activeStyleId
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 transition ${
+                    isStyleActive
                       ? 'border-[#C59B27] bg-[#C59B27]/5 dark:bg-[#C59B27]/10'
                       : 'border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-[#060F1D]/60'
                   }`}
                 >
                   <div>
+                    <div className="mb-3">
+                      <MapStyleThumbnail
+                        styleId={style.id}
+                        name={style.name}
+                        isActive={isStyleActive}
+                        isDefault={isStyleDefault}
+                        isDisabled={!isStyleEnabled}
+                        supports3d={style.capabilities.supports3dBuildings}
+                      />
+                    </div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-xs font-extrabold text-[#0B1F3A] dark:text-white">
                         {style.name}
                       </h3>
-                      {(style.isActive || style.id === settings.activeStyleId) && (
-                        <span className="shrink-0 rounded-full bg-[#C59B27] px-2 py-0.5 text-[10px] font-bold text-[#060F1D]">
-                          فعال
-                        </span>
-                      )}
+                      <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={isStyleEnabled}
+                          onChange={(e) => void handleToggleStyleEnabled(style.id, e.target.checked)}
+                          className="h-3.5 w-3.5 rounded accent-[#0B1F3A]"
+                        />
+                        <span>{isStyleEnabled ? 'مجاز' : 'مخفی'}</span>
+                      </label>
                     </div>
                     <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
                       {style.description || 'استایل برداری MapLibre GL JS'}
@@ -518,6 +573,16 @@ export function AdminMapSettingsPage() {
                     </p>
 
                     <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
+                      {isStyleActive && (
+                        <span className="rounded bg-[#C59B27] px-1.5 py-0.5 font-bold text-[#060F1D]">
+                          فعال فعلی
+                        </span>
+                      )}
+                      {isStyleDefault && (
+                        <span className="rounded bg-[#0B1F3A] px-1.5 py-0.5 font-bold text-[#E2C265]">
+                          پیش فرض سایت
+                        </span>
+                      )}
                       {style.capabilities.supports3dBuildings && (
                         <span className="rounded bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
                           پشتیبانی سه بعدی
@@ -541,14 +606,25 @@ export function AdminMapSettingsPage() {
                     </div>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                    {!(style.isActive || style.id === settings.activeStyleId) && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-800">
+                    {!isStyleActive && isStyleEnabled && (
                       <Button
                         size="sm"
                         onClick={() => void handleActivateStyle(style.id)}
                         className="text-[11px] px-2.5 py-1.5"
                       >
                         فعال سازی
+                      </Button>
+                    )}
+                    {!isStyleDefault && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleSetDefaultStyle(style.id)}
+                        className="text-[11px] px-2.5 py-1.5"
+                      >
+                        <Star className="h-3 w-3 text-[#C59B27]" />
+                        پیش فرض
                       </Button>
                     )}
                     <Button

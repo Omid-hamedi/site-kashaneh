@@ -1382,6 +1382,8 @@ def _default_built_in_styles(now_iso: str) -> list[dict[str, Any]]:
             "isBuiltIn": True,
             "isOpenFreeMap": True,
             "isActive": item["id"] == "liberty",
+            "isEnabled": True,
+            "isDefault": item["id"] == "liberty",
             "lastTestedAt": None,
             "testStatus": "not_tested",
             "testError": "",
@@ -1417,6 +1419,8 @@ def _merge_styles(raw_styles: Any, active_style_id: str, now_iso: str) -> tuple[
                     "testStatus": existing.get("testStatus") or "not_tested",
                     "testError": str(existing.get("testError") or ""),
                     "capabilities": caps,
+                    "isEnabled": existing.get("isEnabled", True) is not False,
+                    "isDefault": bool(existing.get("isDefault", False)),
                     "updatedAt": existing.get("updatedAt") or now_iso,
                 }
             )
@@ -1442,6 +1446,8 @@ def _merge_styles(raw_styles: Any, active_style_id: str, now_iso: str) -> tuple[
                 "isBuiltIn": False,
                 "isOpenFreeMap": "tiles.openfreemap.org" in style_url,
                 "isActive": False,
+                "isEnabled": item.get("isEnabled", True) is not False,
+                "isDefault": bool(item.get("isDefault", False)),
                 "lastTestedAt": item.get("lastTestedAt"),
                 "testStatus": item.get("testStatus") or "not_tested",
                 "testError": str(item.get("testError") or ""),
@@ -1456,8 +1462,17 @@ def _merge_styles(raw_styles: Any, active_style_id: str, now_iso: str) -> tuple[
             }
         )
 
-    eff_active = active_style_id if any(s["id"] == active_style_id for s in merged) else "liberty"
+    enabled = [s for s in merged if s.get("isEnabled", True) is not False]
+    if not enabled and merged:
+        merged[0]["isEnabled"] = True
+        enabled = [merged[0]]
+    default_id = next((s["id"] for s in enabled if s.get("isDefault")), None) or (
+        "liberty" if any(s["id"] == "liberty" for s in enabled) else enabled[0]["id"]
+    )
+    eff_active = active_style_id if any(s["id"] == active_style_id for s in enabled) else default_id
     for s in merged:
+        s["isEnabled"] = s.get("isEnabled", True) is not False
+        s["isDefault"] = s["id"] == default_id
         s["isActive"] = s["id"] == eff_active
     return merged, eff_active
 
@@ -1518,13 +1533,17 @@ def serialize_map_settings(obj: MapSettingsConfig) -> dict[str, Any]:
 
 def serialize_public_map_config(obj: MapSettingsConfig) -> dict[str, Any]:
     admin_dict = serialize_map_settings(obj)
+    enabled_styles = [s for s in admin_dict["styles"] if s.get("isEnabled", True) is not False]
+    public_styles = enabled_styles or admin_dict["styles"][:1]
+    default_id = next((s["id"] for s in public_styles if s.get("isDefault")), public_styles[0]["id"])
     active_style = next(
-        (s for s in admin_dict["styles"] if s["id"] == admin_dict["activeStyleId"]),
-        admin_dict["styles"][0],
+        (s for s in public_styles if s["id"] == admin_dict["activeStyleId"]),
+        public_styles[0],
     )
     return {
         "engine": "maplibre-openfreemap",
-        "activeStyleId": admin_dict["activeStyleId"],
+        "activeStyleId": active_style["id"],
+        "defaultStyleId": default_id,
         "activeStyleUrl": active_style["styleUrl"],
         "styles": [
             {
@@ -1534,11 +1553,13 @@ def serialize_public_map_config(obj: MapSettingsConfig) -> dict[str, Any]:
                 "styleUrl": s["styleUrl"],
                 "isBuiltIn": s["isBuiltIn"],
                 "isOpenFreeMap": s["isOpenFreeMap"],
-                "isActive": s["isActive"],
+                "isActive": s["id"] == active_style["id"],
+                "isEnabled": s.get("isEnabled", True) is not False,
+                "isDefault": s["id"] == default_id,
                 "capabilities": s["capabilities"],
                 "testStatus": s["testStatus"],
             }
-            for s in admin_dict["styles"]
+            for s in public_styles
         ],
         "defaultCenter": admin_dict["defaultCenter"],
         "defaultZoom": admin_dict["defaultZoom"],

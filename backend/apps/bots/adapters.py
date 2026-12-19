@@ -134,6 +134,29 @@ class BotApiError(BotAdapterError):
         self.detail = detail or message
 
 
+class BotRateLimitError(BotApiError):
+    """Raised when the platform API returns HTTP 429 or TOO_REQUESTS throttling."""
+
+    error_kind = "rate_limit"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = 429,
+        api_status: str = "TOO_REQUESTS",
+        detail: str = "",
+        retry_after: int = 5,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status_code,
+            api_status=api_status,
+            detail=detail or message,
+        )
+        self.retry_after = max(1, min(120, int(retry_after or 5)))
+
+
 class BotUnsupportedOperationError(BotAdapterError):
     """Raised honestly when the messaging platform does not support edit/delete."""
 
@@ -165,12 +188,13 @@ def _extract_button_id_from_dict(container: Any) -> str:
 def build_rubika_inline_keypad(buttons: list[list[dict[str, Any]]] | None) -> dict[str, Any] | None:
     """
     Build and strictly validate a Rubika Bot API v3 inline_keypad payload.
-    Guarantees unique button ids across the entire keypad and valid Simple button objects.
+    Guarantees unique button ids across the entire keypad and valid Simple or Link button objects.
     """
     if not buttons:
         return None
     rows: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    link_counter = 0
     for row in buttons:
         if not isinstance(row, list):
             continue
@@ -178,9 +202,36 @@ def build_rubika_inline_keypad(buttons: list[list[dict[str, Any]]] | None) -> di
         for b in row:
             if not isinstance(b, dict):
                 continue
-            btn_id = str(b.get("id") or b.get("callback_data") or "").strip()
             btn_text = str(b.get("text") or b.get("button_text") or "").strip()
-            if not btn_id or not btn_text:
+            btn_url = str(b.get("url") or "").strip()
+            btn_id = str(b.get("id") or b.get("callback_data") or "").strip()
+            if not btn_text:
+                continue
+            if btn_url:
+                if not btn_url.lower().startswith(("https://", "http://")):
+                    continue
+                if not btn_id:
+                    link_counter += 1
+                    btn_id = f"link_{link_counter}"
+                    while btn_id in seen_ids:
+                        link_counter += 1
+                        btn_id = f"link_{link_counter}"
+                if btn_id in seen_ids:
+                    raise BotApiError(
+                        f"شناسه دکمه تکراری در ساخت منوی روبیکا یافت شد: {btn_id}",
+                        detail=f"duplicate_button_id:{btn_id}",
+                    )
+                seen_ids.add(btn_id)
+                btn_row.append(
+                    {
+                        "id": btn_id,
+                        "type": "Link",
+                        "button_text": btn_text,
+                        "url": btn_url,
+                    }
+                )
+                continue
+            if not btn_id:
                 continue
             if btn_id in seen_ids:
                 raise BotApiError(
@@ -712,12 +763,19 @@ class RubikaAdapter(BaseBotAdapter):
             self._session = requests.Session()
         return self._session
 
-    def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post(
+        self,
+        method: str,
+        payload: dict[str, Any],
+        *,
+        timeout_override: int | None = None,
+    ) -> dict[str, Any]:
         self._require_token()
         session = self._get_session()
         url = f"{RUBIKA_API_BASE}/{self.cfg.token_or_secret}/{method}"
+        effective_timeout = max(self.timeout, int(timeout_override)) if timeout_override else self.timeout
         try:
-            resp = session.post(url, json=payload, timeout=self.timeout)
+            resp = session.post(url, json=payload, timeout=effective_timeout)
         except Exception as exc:
             msg = sanitize_bot_error_message(str(exc), self.cfg.token_or_secret)
             exc_name = exc.__class__.__name__.lower()
@@ -731,6 +789,19 @@ class RubikaAdapter(BaseBotAdapter):
 
         if resp.status_code in (401, 403):
             raise BotAuthenticationError("توکن ربات روبیکا نامعتبر یا فاقد مجوز است.")
+        if resp.status_code == 429:
+            retry_raw = ""
+            headers = getattr(resp, "headers", None)
+            if isinstance(headers, dict):
+                retry_raw = str(headers.get("Retry-After") or headers.get("retry-after") or "").strip()
+            retry_after = int(retry_raw) if retry_raw.isdigit() else 5
+            raise BotRateLimitError(
+                f"محدودیت نرخ درخواست روبیکا (HTTP 429) در متد {method}. تلاش مجدد پس از {retry_after} ثانیه.",
+                status_code=429,
+                api_status="TOO_REQUESTS",
+                detail="rate_limited",
+                retry_after=retry_after,
+            )
         if not resp.ok:
             msg = sanitize_bot_error_message(resp.text, self.cfg.token_or_secret)
             logger.error("Rubika HTTP API error (%s) during %s: %s", resp.status_code, method, msg)
@@ -755,7 +826,22 @@ class RubikaAdapter(BaseBotAdapter):
                 str(data.get("status_det") or data.get("message") or status_val),
                 self.cfg.token_or_secret,
             )
-            if "INVALID" in detail.upper() or "TOKEN" in detail.upper() or "UNAUTH" in detail.upper():
+            if "TOO_REQUEST" in status_val or "TOO_REQUEST" in detail.upper():
+                raise BotRateLimitError(
+                    f"محدودیت نرخ درخواست روبیکا ({status_val}): {detail}",
+                    status_code=resp.status_code,
+                    api_status=status_val,
+                    detail=detail,
+                    retry_after=5,
+                )
+            if (
+                "INVALID_AUTH" in status_val
+                or "INVALID_ACCESS" in status_val
+                or "INVALID_TOKEN" in detail.upper()
+                or "UNAUTH" in detail.upper()
+            ):
+                raise BotAuthenticationError(f"توکن ربات روبیکا تایید نشد: {detail}")
+            if "TOKEN" in detail.upper() and "INVALID" in detail.upper():
                 raise BotAuthenticationError(f"توکن ربات روبیکا تایید نشد: {detail}")
             logger.error("Rubika Bot API rejected %s (status=%s): %s", method, status_val, detail)
             raise BotApiError(
@@ -769,11 +855,13 @@ class RubikaAdapter(BaseBotAdapter):
     def check_connection(self) -> dict[str, Any]:
         res = self._post("getMe", {})
         bot_data = res.get("data", {}).get("bot") or res.get("data") or {}
-        username = str(bot_data.get("username") or bot_data.get("bot_title") or "")
+        raw_username = str(bot_data.get("username") or "").strip().lstrip("@")
+        # Never fall back Persian bot_title as @username because it breaks channel guides & deep links.
+        clean_username = raw_username if raw_username and not any(ch.isspace() for ch in raw_username) else ""
         return {
             "ok": True,
             "bot_id": str(bot_data.get("bot_id") or ""),
-            "username": f"@{username.lstrip('@')}" if username else "",
+            "username": f"@{clean_username}" if clean_username else "",
             "first_name": str(bot_data.get("bot_title") or ""),
         }
 
@@ -903,11 +991,13 @@ class RubikaAdapter(BaseBotAdapter):
                 )
 
             # ReceiveQuery reuses the bot's original inline_message.message_id across multiple clicks;
-            # include update_id / event_time / button_id so sequential taps are never dropped as duplicates.
+            # use canonical update_id / event_time / button_id without fragile batch index when available.
             if raw_uid:
-                cb_uid = f"rbk_cb:{raw_uid}:{msg_id}:{resolved_sender}:{btn_payload}:{idx}"
+                cb_uid = f"rbk_cb:{raw_uid}:{msg_id}:{resolved_sender}:{btn_payload}"
+            elif event_time:
+                cb_uid = f"rbk_cb:{msg_id}:{resolved_sender}:{btn_payload}:{event_time}"
             else:
-                cb_uid = f"rbk_cb:{msg_id}:{resolved_sender}:{btn_payload}:{event_time}:{idx}"
+                cb_uid = f"rbk_cb:{msg_id}:{resolved_sender}:{btn_payload}:{idx}"
 
             return {
                 "update_id": cb_uid,
@@ -944,8 +1034,11 @@ class RubikaAdapter(BaseBotAdapter):
             ).strip()
             event_time = str(msg_obj.get("time") or upd.get("time") or "").strip()
             base_uid = raw_uid or msg_id or f"msg:{resolved_chat}:{event_time}:{idx}"
+            cb_uid = f"rbk_cb:{base_uid}:{btn_id}" if (btn_id and (raw_uid or msg_id)) else (
+                f"rbk_cb:{base_uid}:{btn_id}:{idx}" if btn_id else base_uid
+            )
             return {
-                "update_id": f"rbk_cb:{base_uid}:{btn_id}:{idx}" if btn_id else base_uid,
+                "update_id": cb_uid,
                 "kind": "callback_query" if btn_id else "message",
                 "is_callback": bool(btn_id),
                 "button_id": btn_id,
@@ -968,16 +1061,11 @@ class RubikaAdapter(BaseBotAdapter):
     def get_updates(
         self, *, offset: str | int | None = None, timeout: int = 25, limit: int = 50
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {"limit": limit}
+        payload: dict[str, Any] = {"limit": max(1, min(100, int(limit or 50)))}
         if offset is not None and str(offset).strip():
             payload["offset_id"] = str(offset).strip()
 
-        prev_timeout = self.timeout
-        self.timeout = max(prev_timeout, int(timeout) + 5)
-        try:
-            res = self._post("getUpdates", payload)
-        finally:
-            self.timeout = prev_timeout
+        res = self._post("getUpdates", payload, timeout_override=max(self.timeout, int(timeout) + 5))
         data = res.get("data") or {}
         raw_updates = data.get("updates") or []
         normalized: list[dict[str, Any]] = []
@@ -985,7 +1073,7 @@ class RubikaAdapter(BaseBotAdapter):
             parsed = self.parse_update_event(upd, idx=idx)
             if parsed is not None:
                 normalized.append(parsed)
-        next_offset = str(data.get("next_offset_id") or (offset or ""))
+        next_offset = str(data.get("next_offset_id") or "").strip() or str(offset or "").strip()
         return {"updates": normalized, "next_offset": next_offset}
 
     @staticmethod
@@ -1001,6 +1089,69 @@ class RubikaAdapter(BaseBotAdapter):
                 "on_time_keyboard": False,
             },
         }
+
+    def _upload_media_file(self, *, file_path: str, file_type: str) -> str:
+        """
+        Execute Rubika Bot API v3 two-step upload:
+        1) POST requestSendFile {"type": "Image"|"Video"|"File"} -> upload_url
+        2) POST multipart/form-data file to upload_url -> file_id
+        """
+        from pathlib import Path
+
+        path_obj = Path(file_path)
+        if not path_obj.exists() or not path_obj.is_file():
+            raise BotConfigurationError(f"فایل رسانه یافت نشد: {path_obj.name}")
+
+        req_res = self._post("requestSendFile", {"type": file_type}, timeout_override=20)
+        req_data = req_res.get("data") or {}
+        upload_url = str(req_data.get("upload_url") or req_res.get("upload_url") or "").strip()
+        if not upload_url or not upload_url.lower().startswith(("https://", "http://")):
+            raise BotApiError(
+                "آدرس آپلود رسانه (upload_url) از سرویس روبیکا دریافت نشد.",
+                detail="missing_upload_url",
+            )
+
+        session = self._get_session()
+        try:
+            with path_obj.open("rb") as fh:
+                upload_resp = session.post(
+                    upload_url,
+                    files={"file": (path_obj.name, fh)},
+                    timeout=max(self.timeout, 60),
+                )
+        except Exception as exc:
+            msg = sanitize_bot_error_message(str(exc), self.cfg.token_or_secret)
+            is_timeout = "timeout" in exc.__class__.__name__.lower() or "timed out" in msg.lower()
+            raise BotNetworkError(
+                f"خطا در آپلود فایل رسانه به روبیکا: {msg}",
+                is_timeout=is_timeout,
+            ) from exc
+
+        if not upload_resp.ok:
+            msg = sanitize_bot_error_message(upload_resp.text, self.cfg.token_or_secret)
+            raise BotApiError(
+                f"آپلود فایل در روبیکا ناموفق بود ({upload_resp.status_code}): {msg}",
+                status_code=upload_resp.status_code,
+                detail=msg,
+            )
+
+        try:
+            upload_json = upload_resp.json()
+        except ValueError as exc:
+            raise BotApiError(
+                "پاسخ سرور آپلود روبیکا در قالب JSON معتبر نبود.",
+                status_code=upload_resp.status_code,
+                detail="invalid_upload_json",
+            ) from exc
+
+        u_data = upload_json.get("data") if isinstance(upload_json.get("data"), dict) else upload_json
+        file_id = str(u_data.get("file_id") or upload_json.get("file_id") or "").strip()
+        if not file_id:
+            raise BotApiError(
+                "شناسه فایل (file_id) پس از آپلود از روبیکا دریافت نشد.",
+                detail="missing_file_id",
+            )
+        return file_id
 
     def send_reply(
         self,
@@ -1025,7 +1176,7 @@ class RubikaAdapter(BaseBotAdapter):
             inline_payload = {**base_payload, "inline_keypad": inline_keypad}
             try:
                 res = self._post("sendMessage", inline_payload)
-            except (BotAuthenticationError, BotNetworkError) as exc:
+            except (BotAuthenticationError, BotNetworkError, BotRateLimitError) as exc:
                 logger.error(
                     "Rubika sendMessage with inline_keypad aborted (%s) for chat=%s: %s",
                     exc.error_kind,
@@ -1059,14 +1210,86 @@ class RubikaAdapter(BaseBotAdapter):
         msg_id = data.get("message_id") or res.get("message_id") or ""
         return str(msg_id)
 
+    def send_location_pin(
+        self,
+        *,
+        destination: str,
+        latitude: float,
+        longitude: float,
+    ) -> str:
+        """Send an approximate public location pin using Rubika Bot API v3 sendLocation."""
+        self._require_configured(destination)
+        res = self._post(
+            "sendLocation",
+            {
+                "chat_id": str(destination),
+                "latitude": str(round(float(latitude), 2)),
+                "longitude": str(round(float(longitude), 2)),
+            },
+        )
+        data = res.get("data") or {}
+        msg_id = data.get("message_id") or res.get("message_id") or ""
+        return str(msg_id)
+
     def send_post(
         self, *, destination: str, caption: str, media_file_paths: list[dict[str, str]] | None = None
     ) -> str:
         self._require_configured(destination)
+        from pathlib import Path
+
+        valid_media: list[tuple[str, str]] = []
+        for item in media_file_paths or []:
+            if not isinstance(item, dict):
+                continue
+            p = str(item.get("path") or "").strip()
+            mtype = str(item.get("media_type") or "").strip().lower()
+            if not p or not Path(p).exists():
+                continue
+            rubika_type = "Video" if mtype == "video" else "Image"
+            valid_media.append((p, rubika_type))
+
+        if valid_media:
+            first_msg_id = ""
+            # Send media files sequentially (Rubika v3 has no single-call media album endpoint).
+            caption_sent = False
+            caption_fits_media = len(caption) <= 1024
+            for idx, (path_str, rubika_type) in enumerate(valid_media[:10]):
+                file_id = self._upload_media_file(file_path=path_str, file_type=rubika_type)
+                payload: dict[str, Any] = {
+                    "chat_id": str(destination),
+                    "file_id": file_id,
+                    "type": rubika_type,
+                    "disable_notification": False,
+                }
+                if idx == 0 and caption and caption_fits_media:
+                    payload["caption"] = caption
+                    caption_sent = True
+                res = self._post("sendFile", payload, timeout_override=30)
+                data = res.get("data") or {}
+                mid = str(data.get("message_id") or res.get("message_id") or "").strip()
+                if not first_msg_id and mid:
+                    first_msg_id = mid
+            if caption and not caption_sent:
+                text_res = self._post(
+                    "sendMessage",
+                    {
+                        "chat_id": str(destination),
+                        "text": caption[:4096],
+                        "disable_notification": False,
+                    },
+                )
+                text_data = text_res.get("data") or {}
+                text_mid = str(text_data.get("message_id") or text_res.get("message_id") or "").strip()
+                if text_mid:
+                    first_msg_id = first_msg_id or text_mid
+            if not first_msg_id:
+                raise BotAdapterError("شناسه پیام رسانه ای از سرویس روبیکا دریافت نشد.")
+            return first_msg_id
+
         res = self._post(
             "sendMessage",
             {
-                "chat_id": destination,
+                "chat_id": str(destination),
                 "text": caption[:4096],
                 "disable_notification": False,
             },
@@ -1079,9 +1302,18 @@ class RubikaAdapter(BaseBotAdapter):
 
     def verify_channel_access(self, channel_ref: str) -> dict[str, Any]:
         self._require_token()
+        import re
+
         clean = str(channel_ref or "").strip()
+        if re.match(r"^(?:https?://)?(?:www\.)?rubika\.ir/joinc/", clean, flags=re.IGNORECASE):
+            raise BotConfigurationError(
+                "لینک دعوت خصوصی روبیکا مستقیما قابل استعلام از API ربات نیست. "
+                "لطفا ربات را به عنوان مدیر در کانال قرار دهید و نام کاربری (@channel) یا شناسه چت کانال را وارد کنید."
+            )
         if "rubika.ir/" in clean:
-            clean = "@" + clean.split("rubika.ir/", 1)[1].strip("/").split("/")[0].lstrip("@")
+            slug = clean.split("rubika.ir/", 1)[1].strip("/").split("?", 1)[0].split("#", 1)[0].split("/")[0].lstrip("@")
+            if slug:
+                clean = f"@{slug}"
         if not clean:
             raise BotConfigurationError("شناسه یا نام کاربری کانال روبیکا را وارد کنید.")
         res = self._post("getChat", {"chat_id": clean})
@@ -1093,6 +1325,7 @@ class RubikaAdapter(BaseBotAdapter):
         ).strip()
         uname = str(chat.get("username") or chat.get("chat_username") or "").strip()
         username = f"@{uname.lstrip('@')}" if uname else ""
+        # Rubika Bot API v3 getChat confirms chat visibility, not full admin post permission (unlike Telegram getChatMember).
         return {
             "chat_id": chat_id,
             "title": title,
@@ -1102,7 +1335,7 @@ class RubikaAdapter(BaseBotAdapter):
                 "canPostMessages": True,
                 "canEditMessages": False,
                 "canDeleteMessages": False,
-                "canManageChat": True,
+                "canManageChat": False,
             },
             "error": "",
         }

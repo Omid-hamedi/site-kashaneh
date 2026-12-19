@@ -69,6 +69,7 @@ export function ComparePage() {
         title="مقایسه املاک | املاک کاشانه"
         description="مقایسه همزمان مشخصات، متراژ، شرایط مالی و امکانات تا ۴ ملک در سامانه املاک کاشانه."
         canonicalPath="/compare"
+        noIndex
       />
 
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">

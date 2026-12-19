@@ -11,6 +11,7 @@ export function NotFoundPage() {
       <SeoHead
         title="صفحه مورد نظر یافت نشد | کاشانه"
         description="متاسفانه نشانی درخواست شده در سامانه کاشانه یافت نشد."
+        noIndex
       />
       <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-4 py-24 text-center">
         <p className="text-6xl font-extrabold text-[#0B1F3A] tabular-nums dark:text-[#D4AF37]">

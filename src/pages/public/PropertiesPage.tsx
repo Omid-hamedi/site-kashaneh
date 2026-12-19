@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Camera, LayoutGrid, List, MapPin, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
-import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
+import { LazyInteractiveLocationMap as InteractiveLocationMap } from '../../components/property/LazyInteractiveLocationMap';
 import { PropertyCard } from '../../components/property/PropertyCard';
 import {
   FILTER_BOUNDS,
@@ -572,7 +572,15 @@ export function PropertiesPage({
     <PublicLayout>
       <SeoHead
         title={`${pageTitle} | املاک کاشانه`}
-        description="جست و جو و فیلتر دقیق املاک کاشانه بر اساس نوع ملک، نوع معامله، شهر، محله، محدوده مبلغ، متراژ و نوع سند."
+        description={`${pageTitle} در تبریز و آذربایجان شرقی. جستجو و فیلتر دقیق املاک کاشانه بر اساس نوع معامله، محله، محدوده مبلغ، متراژ و نوع سند.`}
+        canonicalPath={
+          mode === 'special'
+            ? '/properties/special'
+            : resolvedCategory
+              ? `/properties/category/${resolvedCategory}`
+              : '/properties'
+        }
+        noIndex={mode === 'search'}
       />
 
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 md:py-10 lg:px-8">

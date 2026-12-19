@@ -121,6 +121,8 @@ export interface StoredPropertyRecord {
   locationSelected: boolean;
   publicLatitude: number | null;
   publicLongitude: number | null;
+  publicZoneRadiusMeters?: number;
+  publicZonePolygon?: LatLngPoint[];
   boundaryPolygon?: LatLngPoint[];
   description: string;
   features: string[];
@@ -1218,6 +1220,11 @@ export function serializePublicProperty(p: StoredPropertyRecord) {
     locationSelected: hasPubCoords,
     publicLatitude: pubLat,
     publicLongitude: pubLng,
+    publicZoneRadiusMeters:
+      typeof p.publicZoneRadiusMeters === 'number' && Number.isFinite(p.publicZoneRadiusMeters)
+        ? Math.max(150, Math.min(5000, Math.round(p.publicZoneRadiusMeters)))
+        : 600,
+    publicZonePolygon: Array.isArray(p.publicZonePolygon) ? p.publicZonePolygon : [],
     boundaryPolygon: Array.isArray(p.boundaryPolygon) ? p.boundaryPolygon : [],
     coordinates:
       hasPubCoords && pubLat !== null && pubLng !== null
@@ -1634,7 +1641,7 @@ export function buildExpressAdminOverview(params: {
   };
   const dealLabels: Record<string, string> = {
     sale: 'فروش',
-    sell: 'به فروش',
+    sell: 'فروش',
     presale: 'پیش خرید',
     pre_sell: 'پیش فروش',
     mortgage: 'رهن کامل',

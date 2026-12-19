@@ -8,7 +8,7 @@ import {
   WhatsAppBrandIcon,
   getSafeHttpUrl,
 } from '../../components/layout/SocialBrandIcons';
-import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
+import { LazyInteractiveLocationMap as InteractiveLocationMap } from '../../components/property/LazyInteractiveLocationMap';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/FormControls';
@@ -301,14 +301,33 @@ export function ContactPage() {
                   district="دفتر مرکزی املاک کاشانه"
                   address={config.officeAddress}
                   approximateMode={false}
+                  minimalReadOnly={true}
+                  pickerMode={false}
+                  searchable={false}
                   staticMode={config.contactMapMode === 'static'}
-                  allowRouting={true}
+                  allowRouting={false}
+                  allowMeasurement={false}
+                  allowPolygonDraw={false}
+                  enableShareAndGeocode={false}
                   locationSelected={true}
                   coordinates={{
                     lat: config.officeLatitude,
                     lng: config.officeLongitude,
                   }}
                 />
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#060F1D]">
+                  {config.officeAddress && (
+                    <p className="font-semibold text-[#0B1F3A] dark:text-white">
+                      {config.officeAddress}
+                    </p>
+                  )}
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    مختصات:{' '}
+                    <span dir="ltr" className="inline-block font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {config.officeLatitude.toFixed(6)}, {config.officeLongitude.toFixed(6)}
+                    </span>
+                  </p>
+                </div>
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center dark:border-slate-700 dark:bg-[#0B172A]/60">

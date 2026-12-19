@@ -39,6 +39,7 @@ export function SafeImage({
       src={src}
       alt={alt}
       loading={loading}
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={cn('h-full w-full object-cover', className)}

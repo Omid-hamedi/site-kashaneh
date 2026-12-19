@@ -29,6 +29,7 @@ from .adapters import (
     BotConfigurationError,
     BotConflictError,
     BotNetworkError,
+    BotRateLimitError,
     get_adapter_for_platform,
     sanitize_bot_error_message,
 )
@@ -371,6 +372,11 @@ class BotPollingRunner:
                 while not stop_event.wait(sleep_step):
                     if self._stop_requested:
                         break
+                    if lock is not None:
+                        try:
+                            lock.renew()
+                        except Exception:
+                            break
                     try:
                         BotChannelConfig.objects.filter(id=cfg_id).update(
                             last_heartbeat_at=timezone.now(),
@@ -378,11 +384,6 @@ class BotPollingRunner:
                         )
                     except Exception:
                         pass
-                    if lock is not None:
-                        try:
-                            lock.renew()
-                        except Exception:
-                            pass
             finally:
                 try:
                     connections.close_all()
@@ -432,7 +433,7 @@ class BotPollingRunner:
             is_callback = ev.get("kind") == "callback_query" or bool(ev.get("is_callback"))
             raw_dedup = str(ev.get("update_id") or ev.get("message_id") or "")
             dedup_id = f"{raw_dedup}:{ev.get('text') or ''}" if is_callback and raw_dedup else raw_dedup
-            dedup_ttl = 2 if is_callback else 300
+            dedup_ttl = 30 if is_callback else 300
             if dedup_id and self._is_duplicate_event(dedup_id, ttl_sec=dedup_ttl):
                 continue
 
@@ -468,7 +469,7 @@ class BotPollingRunner:
                 )
                 cfg.last_message_replied_at = timezone.now()
                 handled_any = True
-            except (BotAuthenticationError, BotNetworkError, BotConflictError):
+            except (BotAuthenticationError, BotNetworkError, BotConflictError, BotRateLimitError):
                 raise
             except BotApiError as api_exc:
                 err_msg = sanitize_bot_error_message(str(api_exc), effective_token)
@@ -664,6 +665,16 @@ class BotPollingRunner:
                     lock.renew()
                     time.sleep(min(30, max(5, backoff_seconds)))
                     backoff_seconds = min(30, backoff_seconds * 2)
+
+                except BotRateLimitError as exc:
+                    msg = sanitize_bot_error_message(str(exc), resolved_token)
+                    logger.warning("Rate limit in %s bot: %s", self.platform, msg)
+                    self._mark_disconnected(msg, is_error=True)
+                    if self.run_once:
+                        return 1
+                    lock.renew()
+                    time.sleep(max(backoff_seconds, int(getattr(exc, "retry_after", 5) or 5)))
+                    backoff_seconds = min(60, backoff_seconds * 2)
 
                 except (BotAdapterError, Exception) as exc:
                     msg = sanitize_bot_error_message(str(exc), resolved_token)

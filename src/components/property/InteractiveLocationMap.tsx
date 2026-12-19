@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { useMapConfig } from '../../contexts/MapConfigContext';
 import { toPersianDigits } from '../../lib/formatters';
+import { MapStyleThumbnail } from './MapStyleThumbnail';
 import {
   buildOsmDirectionsUrl,
   buildOsmViewUrl,
@@ -171,6 +172,7 @@ export interface InteractiveLocationMapProps {
   activeStyleIdOverride?: string;
   onStyleChange?: (styleId: string) => void;
   simpleMode?: boolean;
+  minimalReadOnly?: boolean;
   default3d?: boolean;
   configOverrides?: Partial<PublicMapConfig>;
   searchPlaceholder?: string;
@@ -308,6 +310,7 @@ export function InteractiveLocationMap({
   activeStyleIdOverride,
   onStyleChange,
   simpleMode = false,
+  minimalReadOnly = false,
   default3d = false,
   configOverrides,
   searchPlaceholder = 'جستجوی خیابان، محله، میدان یا نام مکان...',
@@ -331,21 +334,42 @@ export function InteractiveLocationMap({
   const isMobileViewport =
     typeof window !== 'undefined' ? window.innerWidth < 768 : false;
 
-  const [selectedStyleId, setSelectedStyleId] = useState<string>(
-    activeStyleIdOverride || effectiveConfig.activeStyleId || 'liberty'
+  const availableStyles = useMemo(
+    () => {
+      const enabled = styles.filter((s) => s.isEnabled !== false);
+      return enabled.length > 0 ? enabled : styles;
+    },
+    [styles]
   );
+
+  const [selectedStyleId, setSelectedStyleId] = useState<string>(
+    activeStyleIdOverride || effectiveConfig.activeStyleId || effectiveConfig.defaultStyleId || 'liberty'
+  );
+  const [styleFallbackNotice, setStyleFallbackNotice] = useState<string | null>(null);
+  const lastCameraRef = useRef<{
+    center: [number, number];
+    zoom: number;
+    pitch: number;
+    bearing: number;
+  } | null>(null);
+
   useEffect(() => {
-    setSelectedStyleId(activeStyleIdOverride || effectiveConfig.activeStyleId || 'liberty');
-  }, [activeStyleIdOverride, effectiveConfig.activeStyleId]);
+    setSelectedStyleId(
+      activeStyleIdOverride || effectiveConfig.activeStyleId || effectiveConfig.defaultStyleId || 'liberty'
+    );
+    setStyleFallbackNotice(null);
+  }, [activeStyleIdOverride, effectiveConfig.activeStyleId, effectiveConfig.defaultStyleId]);
 
   const activeStyleUrl = useMemo(() => {
     if (styleOverride?.trim()) return styleOverride.trim();
-    const match = styles.find((s) => s.id === selectedStyleId);
+    const match = availableStyles.find((s) => s.id === selectedStyleId) || styles.find((s) => s.id === selectedStyleId);
     if (match?.styleUrl) return match.styleUrl;
     return effectiveConfig.activeStyleUrl || 'https://tiles.openfreemap.org/styles/liberty';
-  }, [styleOverride, styles, selectedStyleId, effectiveConfig.activeStyleUrl]);
+  }, [styleOverride, availableStyles, styles, selectedStyleId, effectiveConfig.activeStyleUrl]);
 
-  const effectiveDefault3d = Boolean(default3d || simpleMode || effectiveConfig.show3dBuildings);
+  const effectiveDefault3d = Boolean(
+    !minimalReadOnly && (default3d || simpleMode || effectiveConfig.show3dBuildings)
+  );
   const [local3dBuildings, setLocal3dBuildings] = useState<boolean>(effectiveDefault3d);
   const [localShowLabels, setLocalShowLabels] = useState<boolean>(effectiveConfig.showLabels);
   const [localShowStreetNames, setLocalShowStreetNames] = useState<boolean>(effectiveConfig.showStreetNames);
@@ -353,11 +377,14 @@ export function InteractiveLocationMap({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
-    setLocal3dBuildings(default3d || simpleMode ? true : effectiveConfig.show3dBuildings);
+    setLocal3dBuildings(
+      minimalReadOnly ? false : default3d || simpleMode ? true : effectiveConfig.show3dBuildings
+    );
     setLocalShowLabels(effectiveConfig.showLabels);
     setLocalShowStreetNames(effectiveConfig.showStreetNames);
     setLocalShowPlaceNames(effectiveConfig.showPlaceNames);
   }, [
+    minimalReadOnly,
     default3d,
     simpleMode,
     effectiveConfig.show3dBuildings,
@@ -376,9 +403,12 @@ export function InteractiveLocationMap({
 
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
-  const effectivePicker = Boolean(pickerMode && !locked);
-  const isSearchEnabled = !locked && (typeof searchable === 'boolean' ? searchable : pickerMode);
-  const showAdminTools = Boolean(enableShareAndGeocode && effectivePicker && !approximateMode);
+  const effectivePicker = Boolean(pickerMode && !locked && !minimalReadOnly);
+  const isSearchEnabled =
+    !locked && !minimalReadOnly && (typeof searchable === 'boolean' ? searchable : pickerMode);
+  const showAdminTools = Boolean(
+    !minimalReadOnly && enableShareAndGeocode && effectivePicker && !approximateMode
+  );
 
   const canMeasure = Boolean(
     allowMeasurement &&
@@ -1012,18 +1042,33 @@ export function InteractiveLocationMap({
     setMapError(null);
     mapReadyRef.current = false;
 
+    const initCenter = lastCameraRef.current?.center ?? [targetCenter.lng, targetCenter.lat];
+    const initZoom = lastCameraRef.current?.zoom ?? targetZoom;
+    const initPitch =
+      lastCameraRef.current?.pitch ??
+      (local3dBuildings
+        ? Math.max(effectiveConfig.defaultPitch || 0, simpleMode || default3d ? 45 : 42)
+        : effectiveConfig.defaultPitch || 0);
+    const initBearing = lastCameraRef.current?.bearing ?? (effectiveConfig.defaultBearing || 0);
+
     const map = new maplibregl.Map({
       container: el,
       style: activeStyleUrl,
-      center: [targetCenter.lng, targetCenter.lat],
-      zoom: targetZoom,
+      center: initCenter,
+      zoom: initZoom,
       minZoom: effectiveConfig.minZoom || 4,
       maxZoom: effectiveConfig.maxZoom || 19,
-      pitch: local3dBuildings ? Math.max(effectiveConfig.defaultPitch || 0, simpleMode || default3d ? 45 : 42) : effectiveConfig.defaultPitch || 0,
-      bearing: effectiveConfig.defaultBearing || 0,
+      pitch: initPitch,
+      bearing: initBearing,
       interactive: !locked,
-      dragRotate: effectiveConfig.allowRotation && !locked,
-      pitchWithRotate: effectiveConfig.allowPitch && !locked,
+      scrollZoom: !locked,
+      dragPan: !locked && !staticMode,
+      doubleClickZoom: !locked,
+      touchZoomRotate: !locked,
+      boxZoom: !locked && !staticMode,
+      keyboard: !locked && !staticMode,
+      dragRotate: !minimalReadOnly && effectiveConfig.allowRotation && !locked && !staticMode,
+      pitchWithRotate: !minimalReadOnly && effectiveConfig.allowPitch && !locked && !staticMode,
       attributionControl: false,
     });
 
@@ -1048,6 +1093,17 @@ export function InteractiveLocationMap({
       if (cancelled) return;
       const msg = ev?.error?.message;
       if (msg && !mapReadyRef.current) {
+        if (selectedStyleId !== 'liberty' && !styleOverride) {
+          const fallbackStyle =
+            availableStyles.find((s) => s.id === (effectiveConfig.defaultStyleId || 'liberty') && s.id !== selectedStyleId) ||
+            availableStyles.find((s) => s.id === 'liberty') ||
+            styles.find((s) => s.id === 'liberty');
+          if (fallbackStyle && fallbackStyle.id !== selectedStyleId) {
+            setStyleFallbackNotice(`استایل «${selectedStyleId}» بارگذاری نشد؛ نمایش با استایل جایگزین «${fallbackStyle.name}» ادامه یافت.`);
+            setSelectedStyleId(fallbackStyle.id);
+            return;
+          }
+        }
         setMapError('در دریافت نقشه یا لایه های OpenFreeMap مشکلی رخ داد. اتصال شبکه را بررسی کنید.');
         setMapState('error');
       }
@@ -1106,6 +1162,17 @@ export function InteractiveLocationMap({
 
     return () => {
       cancelled = true;
+      try {
+        const c = map.getCenter();
+        lastCameraRef.current = {
+          center: [c.lng, c.lat],
+          zoom: map.getZoom(),
+          pitch: map.getPitch(),
+          bearing: map.getBearing(),
+        };
+      } catch {
+        // ignore
+      }
       mapReadyRef.current = false;
       markerRef.current?.remove();
       markerRef.current = null;
@@ -1488,8 +1555,7 @@ export function InteractiveLocationMap({
       ? formatCoordinatesPair(effectiveCoords.lat, effectiveCoords.lng, 6)
       : '';
 
-  const showControlsBar =
-    effectiveConfig.showControls && (!isMobileViewport || !effectiveConfig.mobileCompactControls || true);
+  const showControlsBar = !locked && !minimalReadOnly;
 
   return (
     <div
@@ -1601,7 +1667,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Map Toolbar (Style, 3D, Labels, Tools) */}
-      {!locked && !simpleMode && (
+      {!locked && !simpleMode && !minimalReadOnly && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/70">
           <div className="flex flex-wrap items-center gap-1.5">
             {styles.length > 0 && (
@@ -1772,12 +1838,17 @@ export function InteractiveLocationMap({
       )}
 
       {/* Style selector drawer */}
-      {stylePanelOpen && !locked && !simpleMode && (
-        <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-[#0B1F3A] dark:text-white">
-              انتخاب سبک نقشه OpenFreeMap
-            </span>
+      {stylePanelOpen && !locked && !simpleMode && !minimalReadOnly && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-extrabold text-[#0B1F3A] dark:text-white">
+                انتخاب استایل ظاهری نقشه OpenFreeMap
+              </span>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                تغییر استایل با یک کلیک و بدون بارگذاری مجدد صفحه (مختصات و محدوده ها حفظ می شوند)
+              </p>
+            </div>
             <div className="flex items-center gap-3">
               <label className="inline-flex items-center gap-1 cursor-pointer">
                 <input
@@ -1797,24 +1868,53 @@ export function InteractiveLocationMap({
               </label>
             </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {styles.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => {
-                  setSelectedStyleId(st.id);
-                  onStyleChange?.(st.id);
-                }}
-                className={`rounded-lg border px-2.5 py-1.5 font-medium transition ${
-                  selectedStyleId === st.id
-                    ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                }`}
-              >
-                {st.name}
-              </button>
-            ))}
+          {styleFallbackNotice && (
+            <div className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{styleFallbackNotice}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+            {availableStyles.map((st) => {
+              const isSelected = selectedStyleId === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    setStyleFallbackNotice(null);
+                    setSelectedStyleId(st.id);
+                    onStyleChange?.(st.id);
+                  }}
+                  aria-pressed={isSelected}
+                  className={`group flex flex-col gap-1.5 rounded-xl border p-1.5 text-right transition ${
+                    isSelected
+                      ? 'border-[#C59B27] bg-[#C59B27]/10 shadow-xs'
+                      : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <MapStyleThumbnail
+                    styleId={st.id}
+                    name={st.name}
+                    isActive={isSelected}
+                    isDefault={Boolean(st.isDefault)}
+                    supports3d={Boolean(st.capabilities?.supports3dBuildings)}
+                    compact
+                  />
+                  <div className="px-0.5 pb-0.5">
+                    <div
+                      className={`truncate text-[11px] font-bold ${
+                        isSelected
+                          ? 'text-[#0B1F3A] dark:text-[#E2C265]'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {st.name.replace('OpenFreeMap ', '').replace(' (پیش فرض)', '')}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1933,15 +2033,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Map Canvas / WebGL Fallback */}
-      <div
-        className="relative overflow-hidden overscroll-contain rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900"
-        onWheelCapture={(e) => {
-          // Keep scroll zoom strictly confined inside the map frame so the page does not jump
-          if (!locked && containerRef.current?.contains(e.target as Node)) {
-            e.stopPropagation();
-          }
-        }}
-      >
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900">
         {!webglSupported ? (
           <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 p-6 text-center text-xs text-slate-600 dark:text-slate-300">
             <AlertTriangle className="h-8 w-8 text-amber-500" />
@@ -1966,7 +2058,7 @@ export function InteractiveLocationMap({
           <>
             <div
               ref={containerRef}
-              className={`w-full overscroll-contain ${
+              className={`w-full ${
                 locked ? 'touch-pan-y' : 'touch-none'
               } ${isFullscreen ? 'h-[70vh]' : mapHeightClass}`}
             />
@@ -1990,7 +2082,7 @@ export function InteractiveLocationMap({
             {/* Map Controls */}
             {showControlsBar && !locked && (
               <div className="absolute left-3 top-3 z-10 flex flex-col gap-1.5">
-                {effectiveConfig.showZoomControl && (
+                {true && (
                   <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow dark:border-slate-700 dark:bg-slate-900/95">
                     <button
                       type="button"
@@ -2062,7 +2154,7 @@ export function InteractiveLocationMap({
       </div>
 
       {/* Location Summary, Polygon Area, Routing & Structured Reverse Info */}
-      {!simpleMode && (
+      {!simpleMode && !minimalReadOnly && (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="space-y-1">
           <div className="font-semibold text-[#0B1F3A] dark:text-white">
@@ -2127,7 +2219,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Routing Result / Honest Error */}
-      {!simpleMode && (routeResult || routeError) && (
+      {!simpleMode && !minimalReadOnly && (routeResult || routeError) && (
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
             routeError
@@ -2173,14 +2265,14 @@ export function InteractiveLocationMap({
       )}
 
       {/* Reverse error */}
-      {reverseError && (
+      {!minimalReadOnly && reverseError && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
           {reverseError}
         </div>
       )}
 
       {/* Reverse Geocode Structured Details */}
-      {!simpleMode && lastReverseResult && !approximateMode && (
+      {!simpleMode && !minimalReadOnly && lastReverseResult && !approximateMode && (
         <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-bold text-[#0B1F3A] dark:text-white">
@@ -2249,7 +2341,7 @@ export function InteractiveLocationMap({
       )}
 
       {/* Admin Forward Geocoding + Service Status */}
-      {!simpleMode && showAdminTools && (
+      {!simpleMode && !minimalReadOnly && showAdminTools && (
         <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-[#0B1F3A] dark:text-white">

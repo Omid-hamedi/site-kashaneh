@@ -53,6 +53,7 @@ export function AdminAboutContactSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingManagement, setSavingManagement] = useState(false);
 
   const loadConfig = async () => {
     setLoading(true);
@@ -186,6 +187,55 @@ export function AdminAboutContactSettingsPage() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveManagementSection = async () => {
+    if (!config || !isAdmin) return;
+    const cleanedCards = config.aboutCards.filter((c) => c.title.trim().length > 0);
+    setSavingManagement(true);
+    try {
+      const updated = await kashanehApi.updateAboutContactConfig(
+        {
+          aboutManagementTitle: config.aboutManagementTitle,
+          aboutOwnerRoleTitle: config.aboutOwnerRoleTitle,
+          aboutOwnerName: config.aboutOwnerName,
+          aboutOwnerImageUrl: config.aboutOwnerImageUrl || '',
+          aboutOwnerImageConfig: config.aboutOwnerImageConfig,
+          aboutOwnerMessage: config.aboutOwnerMessage,
+          aboutOwnerNote: config.aboutOwnerNote,
+          aboutCards: cleanedCards.length > 0 ? cleanedCards : config.aboutCards,
+        },
+        user?.fullName ?? 'مدیر سیستم'
+      );
+      setConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              aboutManagementTitle: updated.aboutManagementTitle,
+              aboutOwnerRoleTitle: updated.aboutOwnerRoleTitle,
+              aboutOwnerName: updated.aboutOwnerName,
+              aboutOwnerImageUrl: updated.aboutOwnerImageUrl,
+              aboutOwnerImageConfig: updated.aboutOwnerImageConfig,
+              aboutOwnerMessage: updated.aboutOwnerMessage,
+              aboutOwnerNote: updated.aboutOwnerNote,
+              aboutCards: updated.aboutCards,
+            }
+          : updated
+      );
+      showToast(
+        'تنظیمات بخش مدیریت و موسس ذخیره شد',
+        'تصویر و متن های این بخش به صورت مستقل ثبت و در سایت بروزرسانی شدند.',
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        'خطا در ذخیره تنظیمات مدیریت',
+        err instanceof Error ? err.message : 'دوباره تلاش کنید. اطلاعات وارد شده حفظ شدند.',
+        'error'
+      );
+    } finally {
+      setSavingManagement(false);
     }
   };
 
@@ -448,6 +498,19 @@ export function AdminAboutContactSettingsPage() {
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="gold"
+                isLoading={savingManagement}
+                disabled={!isAdmin || savingManagement}
+                onClick={() => void handleSaveManagementSection()}
+              >
+                <Save className="h-4 w-4" />
+                ذخیره تنظیمات
+              </Button>
             </div>
           </AdminSection>
 

@@ -132,6 +132,9 @@ import type {
   HomepageConfig,
   LatLngPoint,
   LocationItem,
+  LogCleanupInterval,
+  LogCleanupRunRecord,
+  LogCleanupSummary,
   MapMeasureResult,
   MapRouteResult,
   MapServiceStatus,
@@ -391,6 +394,8 @@ function normalizeMapStyleItem(rawObj: Record<string, unknown>): MapStyleItem {
     isBuiltIn: Boolean(rawObj.isBuiltIn ?? rawObj.is_built_in),
     isOpenFreeMap: Boolean(rawObj.isOpenFreeMap ?? rawObj.is_openfreemap),
     isActive: Boolean(rawObj.isActive ?? rawObj.is_active),
+    isEnabled: rawObj.isEnabled !== undefined ? Boolean(rawObj.isEnabled) : rawObj.is_enabled !== undefined ? Boolean(rawObj.is_enabled) : true,
+    isDefault: Boolean(rawObj.isDefault ?? rawObj.is_default),
     lastTestedAt: rawObj.lastTestedAt ? String(rawObj.lastTestedAt) : rawObj.last_tested_at ? String(rawObj.last_tested_at) : null,
     testStatus,
     testError: String(rawObj.testError ?? rawObj.test_error ?? ''),
@@ -407,10 +412,12 @@ function normalizePublicMapConfig(raw: Record<string, unknown>): PublicMapConfig
     ? (raw.styles as Array<Record<string, unknown>>).map(normalizeMapStyleItem)
     : [];
   const activeStyleId = String(raw.activeStyleId ?? raw.active_style_id ?? 'liberty');
-  const activeMatch = styles.find((s) => s.id === activeStyleId) ?? styles[0];
+  const defaultStyleId = String(raw.defaultStyleId ?? raw.default_style_id ?? styles.find((s) => s.isDefault)?.id ?? 'liberty');
+  const activeMatch = styles.find((s) => s.id === activeStyleId) ?? styles.find((s) => s.id === defaultStyleId) ?? styles[0];
   return {
     engine: 'openfreemap-maplibre',
     activeStyleId,
+    defaultStyleId,
     activeStyleUrl: String(
       raw.activeStyleUrl ??
         raw.active_style_url ??
@@ -656,6 +663,12 @@ function normalizeRemoteProperty(raw: Record<string, unknown>): Property {
     locationSelected,
     publicLatitude: locationSelected ? parsedPubLat : null,
     publicLongitude: locationSelected ? parsedPubLng : null,
+    publicZoneRadiusMeters:
+      typeof (raw.publicZoneRadiusMeters ?? raw.public_zone_radius_meters) === 'number' &&
+      Number.isFinite(Number(raw.publicZoneRadiusMeters ?? raw.public_zone_radius_meters))
+        ? Math.max(150, Math.min(5000, Math.round(Number(raw.publicZoneRadiusMeters ?? raw.public_zone_radius_meters))))
+        : 600,
+    publicZonePolygon: normalizeLatLngPointList(raw.publicZonePolygon ?? raw.public_zone_polygon),
     boundaryPolygon: normalizeLatLngPointList(raw.boundaryPolygon ?? raw.boundary_polygon),
     coordinates:
       locationSelected && parsedPubLat !== null && parsedPubLng !== null
@@ -1302,11 +1315,19 @@ export const kashanehApi = {
       Number.isFinite(pubLat) &&
       typeof pubLng === 'number' &&
       Number.isFinite(pubLng);
+    const rawZoneRadius = Number(raw.public_zone_radius_meters ?? raw.publicZoneRadiusMeters);
     return {
       propertyId: String(raw.property_id ?? raw.propertyId ?? idOrSlug),
       locationSelected: hasValid,
       publicLatitude: hasValid ? coarsenPublicCoord(pubLat) : null,
       publicLongitude: hasValid ? coarsenPublicCoord(pubLng) : null,
+      publicZoneRadiusMeters:
+        Number.isFinite(rawZoneRadius) && rawZoneRadius >= 150
+          ? Math.min(5000, Math.round(rawZoneRadius))
+          : 600,
+      publicZonePolygon: hasValid
+        ? normalizeLatLngPointList(raw.public_zone_polygon ?? raw.publicZonePolygon)
+        : [],
       isApproximate: true,
     };
   },
@@ -1480,6 +1501,34 @@ export const kashanehApi = {
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) })
       : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async setDefaultAdminMapStyle(styleId: string): Promise<AdminMapSettings> {
+    const endpoint = `/api/v1/admin/map/styles/${encodeURIComponent(styleId)}/default/`;
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'POST', body: JSON.stringify({}) });
+    clearMapCached('map:');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
+    }
+    return normalizeAdminMapSettings(raw);
+  },
+
+  async updateAdminMapStyle(
+    styleId: string,
+    payload: { isEnabled?: boolean; isDefault?: boolean; isActive?: boolean }
+  ): Promise<AdminMapSettings> {
+    const endpoint = `/api/v1/admin/map/styles/${encodeURIComponent(styleId)}/`;
+    const body = JSON.stringify(payload);
+    const raw = isRemoteBackendConfigured()
+      ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body })
+      : await sameOriginFetch<Record<string, unknown>>(endpoint, { method: 'PATCH', body });
     clearMapCached('map:');
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('kashaneh:map-config-updated'));
@@ -2419,6 +2468,18 @@ export const kashanehApi = {
         location_selected: hasPickedCoords,
         latitude: hasPickedCoords ? payload.coordinates!.lat : null,
         longitude: hasPickedCoords ? payload.coordinates!.lng : null,
+        ...(typeof payload.publicLatitude === 'number' && Number.isFinite(payload.publicLatitude)
+          ? { public_latitude: coarsenPublicCoord(payload.publicLatitude) }
+          : {}),
+        ...(typeof payload.publicLongitude === 'number' && Number.isFinite(payload.publicLongitude)
+          ? { public_longitude: coarsenPublicCoord(payload.publicLongitude) }
+          : {}),
+        ...(typeof payload.publicZoneRadiusMeters === 'number'
+          ? { public_zone_radius_meters: payload.publicZoneRadiusMeters }
+          : {}),
+        ...(Array.isArray(payload.publicZonePolygon)
+          ? { public_zone_polygon: payload.publicZonePolygon }
+          : {}),
         boundary_polygon: Array.isArray(payload.boundaryPolygon) ? payload.boundaryPolygon : [],
         description: payload.description ?? '',
         video_url: payload.videoUrl ?? '',
@@ -2510,6 +2571,21 @@ export const kashanehApi = {
       coordinates: hasPickedCoords ? payload.coordinates : undefined,
       latitude: hasPickedCoords ? payload.coordinates!.lat : undefined,
       longitude: hasPickedCoords ? payload.coordinates!.lng : undefined,
+      publicLatitude:
+        typeof payload.publicLatitude === 'number' && Number.isFinite(payload.publicLatitude)
+          ? coarsenPublicCoord(payload.publicLatitude)
+          : undefined,
+      publicLongitude:
+        typeof payload.publicLongitude === 'number' && Number.isFinite(payload.publicLongitude)
+          ? coarsenPublicCoord(payload.publicLongitude)
+          : undefined,
+      publicZoneRadiusMeters:
+        typeof payload.publicZoneRadiusMeters === 'number'
+          ? payload.publicZoneRadiusMeters
+          : undefined,
+      publicZonePolygon: Array.isArray(payload.publicZonePolygon)
+        ? payload.publicZonePolygon
+        : undefined,
       boundaryPolygon: Array.isArray(payload.boundaryPolygon) ? payload.boundaryPolygon : [],
       assigneeName: payload.assigneeName || actor,
       ...(typeof payload.version === 'number' ? { expectedVersion: payload.version } : {}),
@@ -4323,6 +4399,9 @@ export const kashanehApi = {
     if (patch.enableCanonicalUrls !== undefined) body.enable_canonical_urls = patch.enableCanonicalUrls;
     if (patch.autoGenerateSitemap !== undefined) body.auto_generate_sitemap = patch.autoGenerateSitemap;
     if (patch.robotsTxt !== undefined) body.robots_txt = patch.robotsTxt;
+    if (patch.googleSiteVerification !== undefined) {
+      body.google_site_verification = patch.googleSiteVerification;
+    }
     if (patch.lastSitemapGeneratedAt !== undefined) body.last_sitemap_generated_at = patch.lastSitemapGeneratedAt;
 
     if (isRemoteBackendConfigured()) {
@@ -4493,6 +4572,21 @@ export const kashanehApi = {
         faviconUrl: local.faviconUrl || '',
         publicSiteUrl: local.publicSiteUrl || '',
       };
+    }
+  },
+
+  async getPublicSeoSummary(): Promise<{ googleSiteVerification: string }> {
+    try {
+      const raw = isRemoteBackendConfigured()
+        ? await drfFetch<Record<string, unknown>>('/api/v1/seo/public/')
+        : await sameOriginFetch<Record<string, unknown>>('/api/v1/seo/public/');
+      return {
+        googleSiteVerification: String(
+          raw.google_site_verification ?? raw.googleSiteVerification ?? ''
+        ).trim(),
+      };
+    } catch {
+      return { googleSiteVerification: '' };
     }
   },
 
@@ -5471,7 +5565,8 @@ export const kashanehApi = {
       ...(payload.captionOverride ? { caption_override: payload.captionOverride } : {}),
       ...(payload.destination ? { destination: payload.destination } : {}),
       ...(Array.isArray(payload.mediaIds) ? { media_ids: payload.mediaIds } : {}),
-      ...(typeof payload.sendLocation === 'boolean' ? { send_location: payload.sendLocation } : {}),
+      send_location: payload.sendLocation === true,
+      sendLocation: payload.sendLocation === true,
     });
     const raw = isRemoteBackendConfigured()
       ? await drfFetch<Record<string, unknown>>(endpoint, { method: 'POST', body })
@@ -5782,6 +5877,53 @@ export const kashanehApi = {
       externalMessageId: String(raw.external_message_id ?? raw.externalMessageId ?? ''),
       draft: normalizeChatbotAdDraft((raw.draft as Record<string, unknown>) ?? {}),
     };
+  },
+
+  // ---------------- LOG CLEANUP MANAGEMENT ----------------
+  async getLogCleanupSummary(interval?: LogCleanupInterval): Promise<LogCleanupSummary> {
+    const qs = interval ? `?interval=${encodeURIComponent(interval)}` : '';
+    const endpoint = `/api/v1/admin/log-cleanup/summary/${qs}`;
+    return isRemoteBackendConfigured()
+      ? drfFetch<LogCleanupSummary>(endpoint)
+      : sameOriginFetch<LogCleanupSummary>(endpoint);
+  },
+
+  async updateLogCleanupSettings(payload: {
+    autoCleanupEnabled?: boolean;
+    interval?: LogCleanupInterval;
+    batchSize?: number;
+    protectSecurityLogs?: boolean;
+    securityLogsRetentionMonths?: number;
+  }): Promise<LogCleanupSummary> {
+    const endpoint = '/api/v1/admin/log-cleanup/settings/';
+    const body = JSON.stringify(payload);
+    return isRemoteBackendConfigured()
+      ? drfFetch<LogCleanupSummary>(endpoint, { method: 'PATCH', body })
+      : sameOriginFetch<LogCleanupSummary>(endpoint, { method: 'PATCH', body });
+  },
+
+  async runLogCleanup(payload?: {
+    interval?: LogCleanupInterval;
+    includeSecurityLogs?: boolean;
+  }): Promise<{ run: LogCleanupRunRecord; summary: LogCleanupSummary }> {
+    const endpoint = '/api/v1/admin/log-cleanup/run/';
+    const body = JSON.stringify(payload || {});
+    return isRemoteBackendConfigured()
+      ? drfFetch<{ run: LogCleanupRunRecord; summary: LogCleanupSummary }>(endpoint, {
+          method: 'POST',
+          body,
+        })
+      : sameOriginFetch<{ run: LogCleanupRunRecord; summary: LogCleanupSummary }>(endpoint, {
+          method: 'POST',
+          body,
+        });
+  },
+
+  async listLogCleanupRuns(): Promise<{ count: number; results: LogCleanupRunRecord[] }> {
+    const endpoint = '/api/v1/admin/log-cleanup/runs/';
+    return isRemoteBackendConfigured()
+      ? drfFetch<{ count: number; results: LogCleanupRunRecord[] }>(endpoint)
+      : sameOriginFetch<{ count: number; results: LogCleanupRunRecord[] }>(endpoint);
   },
 
   // ---------------- DATA PURGE & RECYCLE BIN ----------------
@@ -6915,6 +7057,9 @@ function normalizeRemoteSeoSettings(
     enableCanonicalUrls: Boolean(raw.enable_canonical_urls ?? raw.enableCanonicalUrls ?? true),
     autoGenerateSitemap: Boolean(raw.auto_generate_sitemap ?? raw.autoGenerateSitemap ?? true),
     robotsTxt: String(raw.robots_txt ?? raw.robotsTxt ?? INITIAL_SEO.robotsTxt),
+    googleSiteVerification: String(
+      raw.google_site_verification ?? raw.googleSiteVerification ?? ''
+    ).trim(),
     lastSitemapGeneratedAt: String(
       raw.last_sitemap_generated_at ??
         raw.lastSitemapGeneratedAt ??

@@ -12,6 +12,7 @@ interface SiteExperienceContextValue {
   messagesRevision: number;
   publicSiteUrl: string;
   faviconUrl: string;
+  googleSiteVerification: string;
   isDesktopViewport: boolean;
   refreshVisibility: () => Promise<void>;
   refreshMessages: () => void;
@@ -43,6 +44,7 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
   const [messagesRevision, setMessagesRevision] = useState(0);
   const [publicSiteUrl, setPublicSiteUrl] = useState('');
   const [faviconUrl, setFaviconUrl] = useState('');
+  const [googleSiteVerification, setGoogleSiteVerification] = useState('');
   const [sessionDismissedByScope, setSessionDismissedByScope] = useState<Record<string, string[]>>({});
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
@@ -88,6 +90,10 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
       if (!active) return;
       setPublicSiteUrl(summary.publicSiteUrl);
       setFaviconUrl(summary.faviconUrl);
+    });
+    void kashanehApi.getPublicSeoSummary().then((seoSummary) => {
+      if (!active) return;
+      setGoogleSiteVerification(seoSummary.googleSiteVerification);
     });
     const onVisUpdated = () => {
       void refreshVisibility();
@@ -245,6 +251,7 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
       messagesRevision,
       publicSiteUrl,
       faviconUrl,
+      googleSiteVerification,
       isDesktopViewport,
       refreshVisibility,
       refreshMessages,
@@ -263,6 +270,7 @@ export function SiteExperienceProvider({ children }: { children: React.ReactNode
       messagesRevision,
       publicSiteUrl,
       faviconUrl,
+      googleSiteVerification,
       isDesktopViewport,
       refreshVisibility,
       refreshMessages,

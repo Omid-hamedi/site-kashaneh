@@ -74,6 +74,7 @@ class SeoSettings(UUIDTimeStampedModel):
     enable_canonical_urls = models.BooleanField(default=True)
     auto_generate_sitemap = models.BooleanField(default=True)
     robots_txt = models.TextField(blank=True)
+    google_site_verification = models.CharField(max_length=160, blank=True, default="")
 
     class Meta:
         db_table = "kashaneh_seo_settings"

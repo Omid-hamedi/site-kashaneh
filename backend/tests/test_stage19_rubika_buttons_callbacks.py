@@ -20,7 +20,9 @@ if str(BACKEND_DIR) not in sys.path:
 from apps.bots.adapters import (  # noqa: E402
     BotApiError,
     BotAuthenticationError,
+    BotConfigurationError,
     BotNetworkError,
+    BotRateLimitError,
     RubikaAdapter,
     build_rubika_inline_keypad,
 )
@@ -28,10 +30,17 @@ from config.central_config import BotPlatformConfig  # noqa: E402
 
 
 class _FakeHttpResponse:
-    def __init__(self, status_code: int = 200, payload: dict | None = None, text: str = "") -> None:
+    def __init__(
+        self,
+        status_code: int = 200,
+        payload: dict | None = None,
+        text: str = "",
+        headers: dict | None = None,
+    ) -> None:
         self.status_code = status_code
         self._payload = payload
         self.text = text or (json.dumps(payload) if payload is not None else "")
+        self.headers = headers or {}
 
     @property
     def ok(self) -> bool:
@@ -108,6 +117,11 @@ def _import_runner_with_stubs():
         fake_services.execute_bot_menu_command = lambda **kwargs: {
             "command": kwargs.get("command", "/start"),
             "message": "ok",
+        }
+        fake_services.handle_telegram_my_chat_member = lambda **_kwargs: {
+            "handled": False,
+            "notify_chat_id": "",
+            "message": "",
         }
         created_modules["apps.bots.services"] = fake_services
 
@@ -474,11 +488,194 @@ class Stage19RubikaButtonsCallbacksTests(unittest.TestCase):
             self.assertIn("simulated inline reject", updated_cfg.last_error_message)
             cfg.save.assert_called_once()
 
+    def test_rubika_comprehensive_fixes(self) -> None:
+        adapter = _make_rubika_adapter()
+
+        # 1) Link button support & rejection of unsafe URL schemes
+        keypad_with_link = build_rubika_inline_keypad(
+            [
+                [
+                    {"id": "site_link", "text": "وب سایت کاشانه", "url": "https://kashaneh.ir/properties"},
+                    {"id": "bad_link", "text": "لینک نامعتبر", "url": "javascript:alert(1)"},
+                    {"id": "menu:/latest", "text": "جدیدترین"},
+                ]
+            ]
+        )
+        assert keypad_with_link is not None
+        row_btns = keypad_with_link["rows"][0]["buttons"]
+        self.assertEqual(len(row_btns), 2)
+        self.assertEqual(row_btns[0]["id"], "site_link")
+        self.assertEqual(row_btns[0]["type"], "Link")
+        self.assertEqual(row_btns[0]["url"], "https://kashaneh.ir/properties")
+        self.assertEqual(row_btns[1]["id"], "menu:/latest")
+        self.assertEqual(row_btns[1]["type"], "Simple")
+
+        # 2) check_connection never uses Persian bot_title as @username
+        class _GetMeSession:
+            def post(self, _url: str, json: dict, timeout: int):
+                _ = (json, timeout)
+                return _FakeHttpResponse(
+                    status_code=200,
+                    payload={"status": "OK", "data": {"bot": {"bot_id": "b1", "bot_title": "ربات املاک کاشانه", "username": ""}}},
+                )
+
+        adapter._session = _GetMeSession()
+        info = adapter.check_connection()
+        self.assertEqual(info["username"], "")
+        self.assertEqual(info["first_name"], "ربات املاک کاشانه")
+
+        # 3) Canonical callback update_id is stable across different batch indices when event_time/update_id exists
+        raw_cb = {
+            "type": "ReceiveQuery",
+            "inline_message": {
+                "message_id": "m_stable",
+                "chat_id": "c_stable",
+                "sender_id": "s_stable",
+                "time": "1700001234",
+                "aux_data": {"button_id": "menu:/latest"},
+            },
+        }
+        ev_idx0 = RubikaAdapter.parse_update_event(raw_cb, idx=0)
+        ev_idx4 = RubikaAdapter.parse_update_event(raw_cb, idx=4)
+        self.assertIsNotNone(ev_idx0)
+        self.assertIsNotNone(ev_idx4)
+        assert ev_idx0 is not None and ev_idx4 is not None
+        self.assertEqual(ev_idx0["update_id"], ev_idx4["update_id"])
+
+        # 4) Rate limit detection: HTTP 429 with Retry-After and API TOO_REQUESTS
+        class _RateLimit429Session:
+            def post(self, _url: str, json: dict, timeout: int):
+                _ = (json, timeout)
+                return _FakeHttpResponse(status_code=429, text="Too Many Requests", headers={"Retry-After": "7"})
+
+        adapter._session = _RateLimit429Session()
+        with self.assertRaises(BotRateLimitError) as rl_ctx:
+            adapter.send_reply(chat_id="c1", text="تست")
+        self.assertEqual(rl_ctx.exception.error_kind, "rate_limit")
+        self.assertEqual(rl_ctx.exception.retry_after, 7)
+
+        class _RateLimitApiSession:
+            def post(self, _url: str, json: dict, timeout: int):
+                _ = (json, timeout)
+                return _FakeHttpResponse(status_code=200, payload={"status": "TOO_REQUESTS", "status_det": "slow down"})
+
+        adapter._session = _RateLimitApiSession()
+        with self.assertRaises(BotRateLimitError):
+            adapter.send_reply(chat_id="c1", text="تست")
+
+        # 5) Two-step media upload (requestSendFile -> multipart POST -> sendFile) + long caption follow-up sendMessage
+        calls: list[tuple[str, dict | None, bool]] = []
+
+        class _MediaSession:
+            def post(self, url: str, json: dict | None = None, files=None, timeout: int = 10):
+                _ = timeout
+                calls.append((url, json, files is not None))
+                if url.endswith("/requestSendFile"):
+                    return _FakeHttpResponse(status_code=200, payload={"status": "OK", "data": {"upload_url": "https://upload.rubika.ir/slot1"}})
+                if url == "https://upload.rubika.ir/slot1":
+                    return _FakeHttpResponse(status_code=200, payload={"data": {"file_id": "rbk_file_777"}})
+                if url.endswith("/sendFile"):
+                    return _FakeHttpResponse(status_code=200, payload={"status": "OK", "data": {"message_id": "msg_file_1"}})
+                if url.endswith("/sendMessage"):
+                    return _FakeHttpResponse(status_code=200, payload={"status": "OK", "data": {"message_id": "msg_txt_2"}})
+                raise AssertionError(f"Unexpected URL: {url}")
+
+        adapter._session = _MediaSession()
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+            tf.write(b"\xff\xd8\xff\xe0fakejpeg")
+            tmp_path = tf.name
+        try:
+            long_caption = "آگهی تست " * 150  # > 1024 chars
+            mid = adapter.send_post(
+                destination="c0_channel",
+                caption=long_caption,
+                media_file_paths=[{"path": tmp_path, "media_type": "photo"}],
+            )
+            self.assertEqual(mid, "msg_file_1")
+            self.assertEqual(len(calls), 4)
+            self.assertTrue(calls[0][0].endswith("/requestSendFile"))
+            self.assertEqual(calls[0][1], {"type": "Image"})
+            self.assertTrue(calls[1][2])
+            self.assertTrue(calls[2][0].endswith("/sendFile"))
+            assert calls[2][1] is not None
+            self.assertEqual(calls[2][1]["file_id"], "rbk_file_777")
+            self.assertNotIn("caption", calls[2][1])
+            self.assertTrue(calls[3][0].endswith("/sendMessage"))
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+
+        # 6) sendLocation rounds coordinates to 2 decimal places for privacy
+        loc_calls: list[dict] = []
+
+        class _LocSession:
+            def post(self, _url: str, json: dict, timeout: int):
+                _ = timeout
+                loc_calls.append(json)
+                return _FakeHttpResponse(status_code=200, payload={"status": "OK", "data": {"message_id": "loc_1"}})
+
+        adapter._session = _LocSession()
+        loc_mid = adapter.send_location_pin(destination="c0_channel", latitude=38.079234, longitude=46.314891)
+        self.assertEqual(loc_mid, "loc_1")
+        self.assertEqual(loc_calls[0]["latitude"], "38.08")
+        self.assertEqual(loc_calls[0]["longitude"], "46.31")
+
+        # 7) verify_channel_access rejects private joinc invite links and reports honest canManageChat=False
+        with self.assertRaises(BotConfigurationError):
+            adapter.verify_channel_access("https://rubika.ir/joinc/PRIVATEHASH123")
+
+        class _ChatSession:
+            def post(self, _url: str, json: dict, timeout: int):
+                _ = timeout
+                self.last_json = json
+                return _FakeHttpResponse(
+                    status_code=200,
+                    payload={"status": "OK", "data": {"chat": {"chat_id": "c0_pub", "title": "کانال کاشانه", "username": "kashaneh_tabriz"}}},
+                )
+
+        chat_sess = _ChatSession()
+        adapter._session = chat_sess
+        verified = adapter.verify_channel_access("https://rubika.ir/kashaneh_tabriz?ref=test#top")
+        self.assertEqual(chat_sess.last_json["chat_id"], "@kashaneh_tabriz")
+        self.assertFalse(verified["permissions"]["canManageChat"])
+
+        # 8) Persian normalization preserves ئ (ائل گلی) while normalizing Arabic letters, digits, ZWNJ, and parses cmd:detail
+        fake_services = types.ModuleType("apps.bots.services")
+        fake_services.execute_bot_menu_command = lambda **kwargs: {"command": kwargs.get("command"), "query_text": kwargs.get("query_text", ""), "is_admin": False, "message": "ok"}
+        with mock.patch.dict(sys.modules, {"apps.bots.services": fake_services}):
+            sys.modules.pop("apps.bots.command_handler", None)
+            cmd_mod = importlib.import_module("apps.bots.command_handler")
+            normalized = cmd_mod.normalize_persian_text("آپارتمان\u200cدر ائل\u200cگلی كد ۱۲۳ ي")
+            self.assertIn("ائل گلی", normalized)
+            self.assertIn("کد 123 ی", normalized)
+            self.assertNotIn("\u200c", normalized)
+            res_detail = cmd_mod.handle_incoming_bot_event(
+                platform="rubika",
+                event={"chat_id": "c1", "sender_id": "u1", "is_callback": True, "button_id": "cmd:detail:APT-1001"},
+            )
+            self.assertEqual(res_detail["command"], "/detail")
+            self.assertEqual(res_detail["query_text"], "APT-1001")
+
+        # 9) Docker Compose configs isolate rubika_bot via NO_PROXY and mount media volumes in prod
+        dc_dev = (BACKEND_DIR / "docker-compose.yml").read_text(encoding="utf-8")
+        dc_prod = (ROOT_DIR / "docker-compose.prod.yml").read_text(encoding="utf-8")
+        self.assertIn("botapi.rubika.ir", dc_dev)
+        self.assertIn("NO_PROXY", dc_dev)
+        self.assertIn("botapi.rubika.ir", dc_prod)
+        self.assertIn("NO_PROXY", dc_prod)
+        self.assertIn("media_data:/app/media", dc_prod)
+        self.assertIn("private_media_data:/app/private_media", dc_prod)
+
     def test_no_zwnj_in_modified_frontend_and_bot_files(self) -> None:
         targets = [
             BACKEND_DIR / ".env.example",
             BACKEND_DIR / "docs/CONFIGURATION.fa.txt",
+            BACKEND_DIR / "apps/bots/adapters.py",
+            BACKEND_DIR / "apps/bots/command_handler.py",
+            BACKEND_DIR / "apps/bots/services.py",
+            BACKEND_DIR / "apps/bots/serializers.py",
+            BACKEND_DIR / "apps/bots/runner.py",
             ROOT_DIR / "server-bots.ts",
+            ROOT_DIR / "server-chatbot-ads.ts",
             ROOT_DIR / "src/App.tsx",
             ROOT_DIR / "src/components/layout/ScrollToTop.tsx",
             ROOT_DIR / "src/index.css",

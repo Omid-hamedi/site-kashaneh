@@ -153,6 +153,10 @@ class BotChannelConfigSerializer(serializers.ModelSerializer):
         if token_changed:
             instance.last_error_message = ""
             instance.update_offset = ""
+            instance.bot_username = ""
+            instance.last_successful_api_at = None
+            instance.polling_active = False
+            instance.connection_status = BotChannelConfig.ConnectionStatus.DISCONNECTED
 
         return super().update(instance, validated_data)
 

@@ -315,6 +315,7 @@ export function AdminPropertyDetailPage() {
     if (!property) return;
     setBotModalOpen(true);
     setBotDestination('');
+    setSendBotLocation(false);
     setSelectedBotMediaIds(null);
     setPrePolishBotCaption('');
     setPolishBotNotice('');
@@ -409,7 +410,7 @@ export function AdminPropertyDetailPage() {
         ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
         ...(botCaption.trim() ? { captionOverride: botCaption.trim() } : {}),
         ...(selectedBotMediaIds !== null ? { mediaIds: selectedBotMediaIds } : {}),
-        ...(botPlatform === 'telegram' ? { sendLocation: sendBotLocation } : {}),
+        sendLocation: sendBotLocation === true,
       });
       setPubJobs((prev) => [job, ...prev]);
       setBotModalOpen(false);
@@ -1038,19 +1039,24 @@ export function AdminPropertyDetailPage() {
               </div>
             </div>
 
-            {botPlatform === 'telegram' && (
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={sendBotLocation}
-                  onChange={(e) => setSendBotLocation(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-[#0B1F3A] focus:ring-[#C59B27]"
-                />
-                <span>
-                  ارسال پین موقعیت تقریبی روی نقشه به کانال تلگرام (بدون افشای مختصات دقیق)
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#060F1D] dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={sendBotLocation}
+                onChange={(e) => setSendBotLocation(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0B1F3A] focus:ring-[#C59B27]"
+              />
+              <span className="space-y-0.5">
+                <span className="block font-medium">
+                  ارسال پین موقعیت تقریبی روی نقشه به کانال
                 </span>
-              </label>
-            )}
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  {botPlatform === 'rubika'
+                    ? 'در حالت غیرفعال هیچ موقعیت مکانی ارسال نمی شود. در روبیکا مختصات دقیق هرگز ارسال نمی شود و پین نقشه فقط در صورت پشتیبانی بستر از داده تقریبی عمومی استفاده می کند.'
+                    : 'پیش فرض خاموش است. فقط در صورت فعال کردن این گزینه، موقعیت تقریبی عمومی (بدون افشای مختصات دقیق یا اطلاعات محرمانه) ارسال می شود.'}
+                </span>
+              </span>
+            </label>
 
             {botPreviewMeta?.templateName && (
               <div className="flex flex-wrap items-center justify-between gap-2">

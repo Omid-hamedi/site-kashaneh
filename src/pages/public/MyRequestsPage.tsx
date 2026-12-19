@@ -58,6 +58,7 @@ export function MyRequestsPage() {
         title="درخواست های من | املاک کاشانه"
         description="مشاهده و پیگیری وضعیت درخواست های ثبت آگهی ملک ارسال شده توسط شما."
         canonicalPath="/my-requests"
+        noIndex
       />
 
       <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">

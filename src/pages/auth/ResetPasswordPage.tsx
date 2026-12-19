@@ -79,6 +79,7 @@ export function ResetPasswordPage() {
         title="تنظیم رمز عبور جدید | املاک کاشانه"
         description="ثبت رمز عبور جدید برای حساب کاربری املاک کاشانه."
         canonicalPath="/reset-password"
+        noIndex
       />
 
       {serverError && (

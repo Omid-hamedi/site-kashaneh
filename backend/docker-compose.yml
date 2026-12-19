@@ -209,6 +209,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      NO_PROXY: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,tiles.openfreemap.org,nominatim.openstreetmap.org,photon.komoot.io,router.project-osrm.org
+      no_proxy: localhost,127.0.0.1,db,redis,web,nginx,celery_worker,celery_beat,telegram_bot,telegram_supplemental_bot,rubika_bot,botapi.rubika.ir,tiles.openfreemap.org,nominatim.openstreetmap.org,photon.komoot.io,router.project-osrm.org
     command: python manage.py run_rubika_bot
     depends_on:
       db:

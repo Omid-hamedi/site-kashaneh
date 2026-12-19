@@ -463,6 +463,190 @@ async function trySendTelegramLocationNonBlocking(params: {
   }
 }
 
+async function uploadRubikaMediaFile(params: {
+  botToken: string;
+  filePath: string;
+  rubikaType: 'Image' | 'Video';
+  signal: AbortSignal;
+}): Promise<string> {
+  const { botToken, filePath, rubikaType, signal } = params;
+  const reqResp = await fetch(`https://botapi.rubika.ir/v3/${botToken}/requestSendFile`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: rubikaType }),
+    signal,
+  });
+  const reqBody = (await reqResp.json().catch(() => ({}))) as {
+    status?: string;
+    status_det?: string;
+    message?: string;
+    upload_url?: string;
+    data?: { upload_url?: string };
+  };
+  const reqStatus = String(reqBody.status || '').toUpperCase();
+  if (!reqResp.ok || (reqStatus && reqStatus !== 'OK')) {
+    throw new Error(
+      sanitizeBotTokenError(
+        String(reqBody.status_det || reqBody.message || `Rubika requestSendFile HTTP ${reqResp.status}`),
+        botToken,
+      ),
+    );
+  }
+  const uploadUrl = String(reqBody.data?.upload_url || reqBody.upload_url || '').trim();
+  if (!uploadUrl || !/^https?:\/\//i.test(uploadUrl)) {
+    throw new Error('آدرس آپلود رسانه (upload_url) از سرویس روبیکا دریافت نشد.');
+  }
+
+  const buf = await fs.readFile(filePath);
+  const filename = path.basename(filePath) || (rubikaType === 'Video' ? 'video.mp4' : 'photo.jpg');
+  const form = new FormData();
+  form.append('file', new Blob([buf]), filename);
+
+  const upResp = await fetch(uploadUrl, {
+    method: 'POST',
+    body: form,
+    signal,
+  });
+  const upBody = (await upResp.json().catch(() => ({}))) as {
+    file_id?: string;
+    data?: { file_id?: string };
+  };
+  if (!upResp.ok) {
+    throw new Error(`آپلود رسانه در سرور روبیکا ناموفق بود (HTTP ${upResp.status}).`);
+  }
+  const fileId = String(upBody.data?.file_id || upBody.file_id || '').trim();
+  if (!fileId) {
+    throw new Error('شناسه فایل (file_id) پس از آپلود از سرویس روبیکا دریافت نشد.');
+  }
+  return fileId;
+}
+
+async function sendRubikaPostWithOptionalMedia(params: {
+  botToken: string;
+  destination: string;
+  caption: string;
+  mediaFiles: DispatchMediaAttachment[];
+  signal: AbortSignal;
+}): Promise<string> {
+  const { botToken, destination, caption, mediaFiles, signal } = params;
+  const localFiles = mediaFiles.filter((m) => Boolean(m.filePath)).slice(0, 10);
+
+  if (localFiles.length > 0) {
+    let firstMsgId = '';
+    let captionSent = false;
+    const captionFitsMedia = caption.length <= 1024;
+    for (let idx = 0; idx < localFiles.length; idx += 1) {
+      const item = localFiles[idx];
+      const rubikaType: 'Image' | 'Video' = item.mediaType === 'video' ? 'Video' : 'Image';
+      const fileId = await uploadRubikaMediaFile({
+        botToken,
+        filePath: item.filePath!,
+        rubikaType,
+        signal,
+      });
+      const payload: Record<string, unknown> = {
+        chat_id: destination,
+        file_id: fileId,
+        type: rubikaType,
+        disable_notification: false,
+      };
+      if (idx === 0 && caption && captionFitsMedia) {
+        payload.caption = caption;
+        captionSent = true;
+      }
+      const sendResp = await fetch(`https://botapi.rubika.ir/v3/${botToken}/sendFile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      const sendBody = (await sendResp.json().catch(() => ({}))) as {
+        status?: string;
+        status_det?: string;
+        message?: string;
+        message_id?: string;
+        data?: { message_id?: string };
+      };
+      const statusUpper = String(sendBody.status || '').toUpperCase();
+      if (!sendResp.ok || (statusUpper && statusUpper !== 'OK')) {
+        throw new Error(
+          sanitizeBotTokenError(
+            String(sendBody.status_det || sendBody.message || `Rubika sendFile HTTP ${sendResp.status}`),
+            botToken,
+          ),
+        );
+      }
+      const mid = String(sendBody.data?.message_id || sendBody.message_id || '').trim();
+      if (!firstMsgId && mid) firstMsgId = mid;
+    }
+    if (caption && !captionSent) {
+      const textRes = await sendRubikaReplyWithButtons(
+        botToken,
+        destination,
+        caption,
+        signal,
+        null,
+        { allowDegradedFallback: false },
+      );
+      if (!firstMsgId && textRes.messageId) firstMsgId = textRes.messageId;
+    }
+    return firstMsgId;
+  }
+
+  const resp = await sendRubikaReplyWithButtons(
+    botToken,
+    destination,
+    caption,
+    signal,
+    null,
+    { allowDegradedFallback: false },
+  );
+  return resp.messageId || '';
+}
+
+async function trySendRubikaLocationNonBlocking(params: {
+  botToken: string;
+  destination: string;
+  latitude: number;
+  longitude: number;
+  signal: AbortSignal;
+}): Promise<{ sent: boolean; warning?: string }> {
+  const { botToken, destination, latitude, longitude, signal } = params;
+  try {
+    const resp = await fetch(`https://botapi.rubika.ir/v3/${botToken}/sendLocation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: destination,
+        latitude: String(Number(latitude.toFixed(2))),
+        longitude: String(Number(longitude.toFixed(2))),
+      }),
+      signal,
+    });
+    const body = (await resp.json().catch(() => ({}))) as {
+      status?: string;
+      status_det?: string;
+      message?: string;
+    };
+    const statusUpper = String(body.status || '').toUpperCase();
+    if (!resp.ok || (statusUpper && statusUpper !== 'OK')) {
+      return {
+        sent: false,
+        warning: sanitizeBotTokenError(
+          String(body.status_det || body.message || `Rubika sendLocation HTTP ${resp.status}`),
+          botToken,
+        ),
+      };
+    }
+    return { sent: true };
+  } catch (err) {
+    return {
+      sent: false,
+      warning: sanitizeBotTokenError(err instanceof Error ? err.message : String(err), botToken),
+    };
+  }
+}
+
 export async function dispatchExpressBotTextPost(params: {
   store: ChatbotAdExecutionStore;
   platform: BotPlatform;
@@ -608,38 +792,49 @@ export async function dispatchExpressBotTextPost(params: {
         signal: ctrl.signal,
       });
     } else {
-      const resp = await sendRubikaReplyWithButtons(
-        effectiveToken,
+      externalId = await sendRubikaPostWithOptionalMedia({
+        botToken: effectiveToken,
         destination,
         caption,
-        ctrl.signal,
-        null,
-        { allowDegradedFallback: true },
-      );
-      externalId = resp.messageId || '';
+        mediaFiles,
+        signal: ctrl.signal,
+      });
     }
 
-    // Non-blocking approximate Telegram location dispatch (only when mode permits approximate/link)
+    // Non-blocking approximate location pin dispatch (only when mode permits approximate/link)
     const canSendLocPin =
-      (platform === 'telegram' || platform === 'telegram_supplemental') &&
       sendTelegramLocationPin &&
       (locationDisplayMode === 'approximate' || locationDisplayMode === 'link_only') &&
       typeof publicLatitude === 'number' &&
       typeof publicLongitude === 'number' &&
       isValidLatLng(publicLatitude, publicLongitude);
     if (canSendLocPin) {
-      const locToken = platform === 'telegram_supplemental' ? telethonSecrets!.botToken : effectiveToken;
-      if (locToken && !isPlaceholderBotToken(locToken)) {
-        const locRes = await trySendTelegramLocationNonBlocking({
-          botToken: locToken,
+      const approxLat = Number(publicLatitude!.toFixed(2));
+      const approxLng = Number(publicLongitude!.toFixed(2));
+      if (platform === 'rubika') {
+        const locRes = await trySendRubikaLocationNonBlocking({
+          botToken: effectiveToken,
           destination,
-          latitude: publicLatitude!,
-          longitude: publicLongitude!,
-          proxyAccessor,
+          latitude: approxLat,
+          longitude: approxLng,
           signal: ctrl.signal,
         });
         locationSent = locRes.sent;
         locationWarning = locRes.warning;
+      } else {
+        const locToken = platform === 'telegram_supplemental' ? telethonSecrets!.botToken : effectiveToken;
+        if (locToken && !isPlaceholderBotToken(locToken)) {
+          const locRes = await trySendTelegramLocationNonBlocking({
+            botToken: locToken,
+            destination,
+            latitude: approxLat,
+            longitude: approxLng,
+            proxyAccessor,
+            signal: ctrl.signal,
+          });
+          locationSent = locRes.sent;
+          locationWarning = locRes.warning;
+        }
       }
     }
 
@@ -1216,10 +1411,15 @@ export async function executeChatbotAdToolCall(params: {
       actorLabel: actor.actorLabel,
       proxyAccessor,
       locationDisplayMode: matchedTmpl?.locationDisplayMode ?? 'city_neighbourhood',
-      sendTelegramLocationPin:
-        (matchedTmpl?.locationDisplayMode === 'approximate' || matchedTmpl?.locationDisplayMode === 'link_only'),
-      publicLatitude: matchedProp?.publicLatitude ?? null,
-      publicLongitude: matchedProp?.publicLongitude ?? null,
+      sendTelegramLocationPin: args.send_location === true || args.sendLocation === true,
+      publicLatitude:
+        typeof matchedProp?.publicLatitude === 'number'
+          ? Number(matchedProp.publicLatitude.toFixed(2))
+          : null,
+      publicLongitude:
+        typeof matchedProp?.publicLongitude === 'number'
+          ? Number(matchedProp.publicLongitude.toFixed(2))
+          : null,
     });
     if (!dispatched.ok) {
       persist();

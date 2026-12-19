@@ -131,6 +131,8 @@ export interface Property {
   locationSelected?: boolean;
   publicLatitude?: number | null;
   publicLongitude?: number | null;
+  publicZoneRadiusMeters?: number;
+  publicZonePolygon?: LatLngPoint[];
   boundaryPolygon?: LatLngPoint[];
   coordinates?: {
     lat: number;
@@ -166,6 +168,8 @@ export interface PropertyLocationPublic {
   locationSelected: boolean;
   publicLatitude: number | null;
   publicLongitude: number | null;
+  publicZoneRadiusMeters?: number;
+  publicZonePolygon?: LatLngPoint[];
   isApproximate: boolean;
 }
 
@@ -198,6 +202,8 @@ export interface MapStyleItem {
   isBuiltIn: boolean;
   isOpenFreeMap: boolean;
   isActive: boolean;
+  isEnabled?: boolean;
+  isDefault?: boolean;
   lastTestedAt: string | null;
   testStatus: 'not_tested' | 'ok' | 'error';
   testError: string;
@@ -208,6 +214,7 @@ export interface MapStyleItem {
 export interface PublicMapConfig {
   engine: 'openfreemap-maplibre' | string;
   activeStyleId: string;
+  defaultStyleId?: string;
   activeStyleUrl: string;
   activeStyleName?: string;
   styles: MapStyleItem[];
@@ -243,6 +250,7 @@ export interface PublicMapConfig {
 export interface AdminMapSettings {
   engine?: 'openfreemap-maplibre' | string;
   activeStyleId: string;
+  defaultStyleId?: string;
   activeStyleUrl?: string;
   activeStyleName?: string;
   styles: MapStyleItem[];
@@ -1186,6 +1194,7 @@ export interface SeoSettings {
   enableCanonicalUrls: boolean;
   autoGenerateSitemap: boolean;
   robotsTxt: string;
+  googleSiteVerification?: string;
   lastSitemapGeneratedAt: string;
   indexedUrlsCount: number;
   effectivePublicSiteUrl?: string;
@@ -2341,5 +2350,68 @@ export interface SharedConfidentialMapPayload {
     mapUpdatedAt: string | null;
   };
 }
+
+export type LogCleanupInterval = 'weekly' | 'monthly' | 'yearly';
+
+export interface LogCleanupSettings {
+  autoCleanupEnabled: boolean;
+  interval: LogCleanupInterval;
+  batchSize: number;
+  protectSecurityLogs: boolean;
+  securityLogsRetentionMonths: number;
+  lastRunAt: string | null;
+  lastRunStatus: 'never' | 'success' | 'partial' | 'error';
+  lastDeletedCount: number;
+  nextScheduledRunAt: string | null;
+  updatedAt: string;
+}
+
+export interface LogCleanupRunRecord {
+  id: string;
+  triggerType: 'manual' | 'scheduled';
+  interval: LogCleanupInterval;
+  cutoffDate: string;
+  actorUsername: string;
+  actorLabel: string;
+  status: 'success' | 'partial' | 'error';
+  totalDeleted: number;
+  breakdown: Record<string, number>;
+  securityLogsDeleted: number;
+  durationMs: number;
+  errorDetails: string;
+  createdAt: string;
+}
+
+export interface LogCleanupSummary {
+  settings: LogCleanupSettings;
+  intervalEvaluated: LogCleanupInterval;
+  cutoffDate: string;
+  securityCutoffDate: string;
+  totalLogsCount: number;
+  eligibleCount: number;
+  operationalCategories: Array<{
+    key: string;
+    label: string;
+    total: number;
+    eligible: number;
+    protected: boolean;
+  }>;
+  securityCategories: Array<{
+    key: string;
+    label: string;
+    total: number;
+    eligible: number;
+    protected: boolean;
+    retentionMonths: number;
+  }>;
+  protectedEntities: Array<{
+    key: string;
+    label: string;
+    reason: string;
+  }>;
+  recentRuns: LogCleanupRunRecord[];
+  schedulerEngine: string;
+}
+
 
 

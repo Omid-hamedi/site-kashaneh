@@ -399,6 +399,8 @@ export function ChatbotPage() {
       <SeoHead
         title="مشاور هوشمند کاشانه | املاک کاشانه"
         description="مشاور هوشمند کاشانه ویژه کاربران عضو جهت پرسش و پاسخ واقعی درباره املاک، خرید، فروش، رهن و اجاره."
+        canonicalPath="/chatbot"
+        noIndex
       />
 
       <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6 sm:py-4 lg:px-8">

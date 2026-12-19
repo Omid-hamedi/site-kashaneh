@@ -50,6 +50,7 @@ export function ForgotPasswordPage() {
         title="فراموشی رمز عبور | املاک کاشانه"
         description="بازیابی و بازنشانی رمز عبور حساب کاربری در سامانه املاک کاشانه با شماره تلفن."
         canonicalPath="/forgot-password"
+        noIndex
       />
 
       {serverError && (

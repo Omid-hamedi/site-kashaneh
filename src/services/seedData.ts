@@ -1076,15 +1076,26 @@ export const INITIAL_ADMIN_SESSIONS: AdminSecuritySession[] = [
 
 export const INITIAL_SEO: SeoSettings = {
   siteTitleTemplate: '%s | املاک کاشانه',
-  defaultTitle: 'املاک کاشانه | سامانه تخصصی خرید، فروش، رهن و اجاره در آذربایجان شرقی',
+  defaultTitle: 'املاک کاشانه | خرید، فروش، رهن و اجاره ملک در تبریز',
   defaultDescription:
-    'جستجوی تخصصی املاک در استان آذربایجان شرقی و تبریز شامل آپارتمان، حیاط، مغازه، باغ و ویلا، زمین و کلنگی و سوله و کارخانه.',
+    'جستجوی تخصصی املاک در تبریز و آذربایجان شرقی شامل آپارتمان، خانه حیاط دار، مغازه، باغ و ویلا، زمین و کلنگی و سوله و کارخانه.',
+  defaultKeywords: [
+    'خرید آپارتمان در تبریز',
+    'فروش خانه در تبریز',
+    'رهن و اجاره آپارتمان در تبریز',
+    'خرید زمین در تبریز',
+    'خرید و فروش ملک در آذربایجان شرقی',
+    'مشاور املاک در تبریز',
+    'املاک کاشانه',
+  ],
   ogSiteName: 'املاک کاشانه',
   ogDefaultImage: heroImg,
   enableSchemaMarkup: true,
   enableCanonicalUrls: true,
   autoGenerateSitemap: true,
-  robotsTxt: 'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nSitemap: /sitemap.xml',
+  robotsTxt:
+    'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login\nDisallow: /login\nDisallow: /register\nDisallow: /signup\nDisallow: /forgot-password\nDisallow: /reset-password\nDisallow: /favorites\nDisallow: /compare\nDisallow: /my-requests\nDisallow: /shared/\nDisallow: /api/\nSitemap: /sitemap.xml',
+  googleSiteVerification: '',
   lastSitemapGeneratedAt: '2025-11-30T08:00:00Z',
   indexedUrlsCount: 24,
 };

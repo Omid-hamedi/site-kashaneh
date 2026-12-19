@@ -77,7 +77,7 @@ CATEGORY_BY_SLUG: dict[str, CategoryDefinition] = {
 
 DEAL_TYPE_LABELS_FA: dict[str, str] = {
     "sale": "خرید",
-    "sell": "به فروش",
+    "sell": "فروش",
     "presale": "پیش خرید",
     "pre_sell": "پیش فروش",
     "mortgage": "رهن کامل",

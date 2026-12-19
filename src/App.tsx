@@ -166,6 +166,9 @@ const AdminSeoPage = lazy(() =>
 const AdminLogsPage = lazy(() =>
   import('./pages/admin/AdminLogsPage').then((m) => ({ default: m.AdminLogsPage }))
 );
+const AdminLogCleanupPage = lazy(() =>
+  import('./pages/admin/AdminLogCleanupPage').then((m) => ({ default: m.AdminLogCleanupPage }))
+);
 const AdminChatbotSettingsPage = lazy(() =>
   import('./pages/admin/AdminChatbotSettingsPage').then((m) => ({
     default: m.AdminChatbotSettingsPage,
@@ -342,6 +345,7 @@ export default function App() {
                   <Route path="/admin/pricing" element={<AdminPricingPage />} />
                   <Route path="/admin/seo" element={<AdminSeoPage />} />
                   <Route path="/admin/logs" element={<AdminLogsPage />} />
+                  <Route path="/admin/log-cleanup" element={<AdminLogCleanupPage />} />
                   <Route path="/admin/messages" element={<AdminMessagesPage />} />
                   <Route path="/admin/visibility" element={<AdminVisibilityPage />} />
                   <Route path="/admin/ads" element={<AdminAdTemplatesPage />} />

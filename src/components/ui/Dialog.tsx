@@ -13,6 +13,8 @@ interface DialogProps {
   bodyClassName?: string;
 }
 
+let openDialogCount = 0;
+
 export function Dialog({
   open,
   onClose,
@@ -28,11 +30,14 @@ export function Dialog({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
-    const prevOverflow = document.body.style.overflow;
+    openDialogCount += 1;
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      openDialogCount = Math.max(0, openDialogCount - 1);
+      if (openDialogCount === 0) {
+        document.body.style.overflow = '';
+      }
       window.removeEventListener('keydown', handleKey);
     };
   }, [open, onClose]);

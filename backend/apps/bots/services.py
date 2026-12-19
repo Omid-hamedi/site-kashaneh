@@ -211,21 +211,6 @@ def publish_property_to_platform(
             {"destination": "هنوز کانالی برای این ربات متصل نشده است. از بخش مرکزی مدیریت ربات ها کانال را متصل کنید."}
         )
 
-    with transaction.atomic():
-        PublicationJob.objects.filter(
-            property=prop, platform=platform, destination=target_dest, is_active_post=True
-        ).update(is_active_post=False)
-
-        job = PublicationJob.objects.create(
-            property=prop,
-            property_code_snapshot=prop.code,
-            property_title_snapshot=prop.title,
-            platform=platform,
-            destination=target_dest,
-            status=PublicationJob.Status.SENDING,
-            is_active_post=True,
-        )
-
     from apps.cms_settings.ad_templates_services import (
         _property_model_to_ad_dict,
         resolve_default_ad_template,
@@ -262,11 +247,31 @@ def publish_property_to_platform(
         )
 
     if not bot_cfg.enabled:
-        job.status = PublicationJob.Status.FAILED
-        job.is_active_post = False
-        job.last_error = "ربات در تنظیمات پنل غیرفعال است."
-        job.save(update_fields=["status", "is_active_post", "last_error", "updated_at"])
-        return job
+        return PublicationJob.objects.create(
+            property=prop,
+            property_code_snapshot=prop.code,
+            property_title_snapshot=prop.title,
+            platform=platform,
+            destination=target_dest,
+            status=PublicationJob.Status.FAILED,
+            is_active_post=False,
+            last_error="ربات در تنظیمات پنل غیرفعال است.",
+        )
+
+    with transaction.atomic():
+        PublicationJob.objects.filter(
+            property=prop, platform=platform, destination=target_dest, is_active_post=True
+        ).update(is_active_post=False)
+
+        job = PublicationJob.objects.create(
+            property=prop,
+            property_code_snapshot=prop.code,
+            property_title_snapshot=prop.title,
+            platform=platform,
+            destination=target_dest,
+            status=PublicationJob.Status.SENDING,
+            is_active_post=True,
+        )
 
     adapter = get_adapter_for_platform(platform)
     try:
@@ -283,8 +288,12 @@ def publish_property_to_platform(
 
         loc_note = ""
         if (
-            send_location
-            and platform == BotChannelConfig.Platform.TELEGRAM
+            send_location is True
+            and platform in (
+                BotChannelConfig.Platform.TELEGRAM,
+                BotChannelConfig.Platform.TELEGRAM_SUPPLEMENTAL,
+                BotChannelConfig.Platform.RUBIKA,
+            )
             and getattr(prop, "location_selected", False)
             and getattr(prop, "public_latitude", None) is not None
             and getattr(prop, "public_longitude", None) is not None
@@ -293,8 +302,8 @@ def publish_property_to_platform(
             try:
                 loc_msg_id = adapter.send_location_pin(
                     destination=target_dest,
-                    latitude=float(prop.public_latitude),
-                    longitude=float(prop.public_longitude),
+                    latitude=round(float(prop.public_latitude), 2),
+                    longitude=round(float(prop.public_longitude), 2),
                 )
                 loc_note = f"; location_msg_id={loc_msg_id}"
             except Exception as loc_exc:
@@ -1055,7 +1064,9 @@ def execute_bot_menu_command(
         .prefetch_related("dynamic_values__field", "dynamic_values__selected_option", "media_items")
         .order_by("-created_at")
     )
-    q = query_text.strip()
+    from .command_handler import normalize_persian_text
+
+    q = normalize_persian_text(query_text)
     if cmd == "/detail":
         if not q:
             return {

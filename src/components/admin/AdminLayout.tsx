@@ -149,6 +149,7 @@ const SUPPLEMENTAL_CATEGORIES: SupplementalCategory[] = [
     title: 'سیستم و امنیت',
     items: [
       { to: '/admin/logs', label: 'لاگ های سامانه', icon: Activity, anyOf: ['settings'] },
+      { to: '/admin/log-cleanup', label: 'مدیریت و پاک سازی لاگ ها', icon: Trash2, anyOf: ['settings'] },
       { to: '/admin/data-purge', label: 'مدیریت پاک سازی اطلاعات', icon: Trash2, anyOf: ['data_purge'] },
       { to: '/admin/security', label: 'امنیت و نشست ها', icon: ShieldAlert, anyOf: ['primary_only'] },
     ],
@@ -211,7 +212,11 @@ function resolveRoutePermissions(pathname: string): RoutePermissionRequirement[]
   if (pathname.startsWith('/admin/user-logins') || pathname.startsWith('/admin/registered-users')) return ['user_logins'];
   if (pathname.startsWith('/admin/panel-layout')) return ['panel_layout'];
   if (pathname.startsWith('/admin/data-purge')) return ['data_purge'];
-  if (pathname.startsWith('/admin/settings') || pathname.startsWith('/admin/logs')) {
+  if (
+    pathname.startsWith('/admin/settings') ||
+    pathname.startsWith('/admin/logs') ||
+    pathname.startsWith('/admin/log-cleanup')
+  ) {
     return ['settings'];
   }
   if (pathname.startsWith('/admin/users') || pathname.startsWith('/admin/security')) {
@@ -328,7 +333,7 @@ export function AdminLayout({
   const navigate = useNavigate();
 
   const initialSidebarState = useMemo(() => readSavedAdminSidebarState(), []);
-  const isToolRoute = ['/admin/seo', '/admin/media', '/admin/logs', '/admin/security', '/admin/data-purge'].some(
+  const isToolRoute = ['/admin/seo', '/admin/media', '/admin/logs', '/admin/log-cleanup', '/admin/security', '/admin/data-purge'].some(
     (p) => location.pathname.startsWith(p)
   );
 
@@ -976,7 +981,7 @@ export function AdminLayout({
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F3F5F7] text-slate-900 dark:bg-[#040A14] dark:text-slate-100">
+    <div className="flex min-h-screen w-full overflow-x-clip bg-[#F3F5F7] text-slate-900 dark:bg-[#040A14] dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside
         className={cn(
@@ -1008,7 +1013,7 @@ export function AdminLayout({
       )}
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-[#0B172A]/95">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -1098,7 +1103,7 @@ export function AdminLayout({
         <AnnouncementHost pageKey="admin_all" slot="top_bar" />
 
         <main
-          className="flex-1 p-4 sm:p-6 lg:p-8 transition-colors duration-200"
+          className="min-w-0 flex-1 overflow-x-clip p-4 sm:p-6 lg:p-8 transition-colors duration-200"
           style={effectivePanelBg ? { backgroundColor: effectivePanelBg } : undefined}
         >
           <AnnouncementHost pageKey="admin_all" slot="inline" containerClassName="mb-5" />

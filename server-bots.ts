@@ -2531,7 +2531,10 @@ export async function verifyRubikaBotApi(token: string): Promise<{
     throw new Error(sanitizeBotTokenError(payload.message || `Rubika HTTP ${resp.status}`, token));
   }
   return {
-    username: String(data.username || ''),
+    username:
+      data.username && !/\s/.test(String(data.username).trim())
+        ? String(data.username).trim().replace(/^@+/, '')
+        : '',
     firstName: String(data.bot_title || ''),
     webhookUrl: '',
   };
@@ -2735,7 +2738,7 @@ export async function verifyExpressRubikaChannel(
       canPostMessages: true,
       canEditMessages: false,
       canDeleteMessages: false,
-      canManageChat: true,
+      canManageChat: false,
     },
     error: '',
   };
@@ -2988,11 +2991,50 @@ export function clearAllExpressBotConversationStatesForTest(): void {
   botConversationStates.clear();
 }
 
+export function normalizeExpressPersianText(rawText: string): string {
+  const digitMap: Record<string, string> = {
+    '٠': '0',
+    '١': '1',
+    '٢': '2',
+    '٣': '3',
+    '٤': '4',
+    '٥': '5',
+    '٦': '6',
+    '٧': '7',
+    '٨': '8',
+    '٩': '9',
+    '۰': '0',
+    '۱': '1',
+    '۲': '2',
+    '۳': '3',
+    '۴': '4',
+    '۵': '5',
+    '۶': '6',
+    '۷': '7',
+    '۸': '8',
+    '۹': '9',
+    'ي': 'ی',
+    'ى': 'ی',
+    'ك': 'ک',
+    'ة': 'ه',
+    'ؤ': 'و',
+    'أ': 'ا',
+    'إ': 'ا',
+    '\u200c': ' ',
+    '\u200b': '',
+    '\ufeff': '',
+  };
+  return String(rawText || '')
+    .replace(/[٠-٩۰-۹يىكةؤأإ\u200c\u200b\ufeff]/g, (ch) => digitMap[ch] ?? ch)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function parseIncomingBotText(
   rawText: string,
   opts?: { isCallback?: boolean; sessionState?: string },
 ): { command: string; queryText: string } {
-  const cleaned = (rawText || '').replace(/\s+/g, ' ').trim();
+  const cleaned = normalizeExpressPersianText(rawText);
   const isCallback = Boolean(opts?.isCallback);
   const sessionState = opts?.sessionState || '';
 
@@ -3182,15 +3224,15 @@ export function renderBotCatalogCaption(
 }
 
 function filterItemsBySubQuery(items: BotCatalogEntry[], queryText: string): BotCatalogEntry[] {
-  const q = queryText.trim().toLowerCase();
+  const q = normalizeExpressPersianText(queryText).toLowerCase();
   if (!q) return items;
   return items.filter(
     (p) =>
-      p.title.toLowerCase().includes(q) ||
-      p.code.toLowerCase().includes(q) ||
-      p.district.toLowerCase().includes(q) ||
-      p.city.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q),
+      normalizeExpressPersianText(p.title).toLowerCase().includes(q) ||
+      normalizeExpressPersianText(p.code).toLowerCase().includes(q) ||
+      normalizeExpressPersianText(p.district).toLowerCase().includes(q) ||
+      normalizeExpressPersianText(p.city).toLowerCase().includes(q) ||
+      normalizeExpressPersianText(p.category).toLowerCase().includes(q),
   );
 }
 
@@ -3570,33 +3612,67 @@ function isPermanentBotAuthError(message: string): boolean {
 export class RubikaRequestError extends Error {
   constructor(
     message: string,
-    public readonly errorKind: 'network' | 'timeout' | 'api' | 'auth',
+    public readonly errorKind: 'network' | 'timeout' | 'api' | 'auth' | 'rate_limit',
     public readonly statusCode?: number,
     public readonly apiStatus?: string,
+    public readonly retryAfterSec?: number,
   ) {
     super(message);
     this.name = 'RubikaRequestError';
   }
 }
 
+type RubikaKeypadButton =
+  | { id: string; type: 'Simple'; button_text: string }
+  | { id: string; type: 'Link'; button_text: string; url: string };
+
 export function buildRubikaInlineKeypad(
   customButtons?: Array<Array<BotInlineButton>> | null,
 ): {
-  rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }>;
+  rows: Array<{ buttons: Array<RubikaKeypadButton> }>;
 } {
   const source = customButtons && customButtons.length > 0 ? customButtons : BOT_INLINE_MENU_BUTTONS;
   const seenIds = new Set<string>();
-  const rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }> = [];
+  let linkCounter = 0;
+  const rows: Array<{ buttons: Array<RubikaKeypadButton> }> = [];
 
   for (const row of source) {
     if (!Array.isArray(row)) continue;
-    const btns: Array<{ id: string; type: 'Simple'; button_text: string }> = [];
+    const btns: Array<RubikaKeypadButton> = [];
     for (const btn of row) {
       if (!btn || typeof btn !== 'object') continue;
       const rec = btn as BotInlineButton;
-      const btnId = String(rec.id || rec.callback_data || '').trim();
       const btnText = String(rec.text || '').trim();
-      if (!btnId || !btnText) continue;
+      const btnUrl = String(rec.url || '').trim();
+      const btnId = String(rec.id || rec.callback_data || '').trim();
+      if (!btnText) continue;
+      if (btnUrl) {
+        if (!/^https?:\/\//i.test(btnUrl)) continue;
+        let finalId = btnId;
+        if (!finalId) {
+          linkCounter += 1;
+          finalId = `link_${linkCounter}`;
+          while (seenIds.has(finalId)) {
+            linkCounter += 1;
+            finalId = `link_${linkCounter}`;
+          }
+        }
+        if (seenIds.has(finalId)) {
+          throw new RubikaRequestError(
+            `شناسه دکمه تکراری در ساخت منوی روبیکا یافت شد: ${finalId}`,
+            'api',
+          );
+        }
+        seenIds.add(finalId);
+        btns.push({
+          id: finalId,
+          type: 'Link',
+          button_text: btnText,
+          url: btnUrl,
+        });
+        continue;
+      }
+      if (!btnId) continue;
       if (seenIds.has(btnId)) {
         throw new RubikaRequestError(
           `شناسه دکمه تکراری در ساخت منوی روبیکا یافت شد: ${btnId}`,
@@ -3606,7 +3682,7 @@ export function buildRubikaInlineKeypad(
       seenIds.add(btnId);
       btns.push({
         id: btnId,
-        type: 'Simple' as const,
+        type: 'Simple',
         button_text: btnText,
       });
     }
@@ -3620,7 +3696,7 @@ export function buildRubikaInlineKeypad(
 export function buildRubikaChatKeypad(
   customButtons?: Array<Array<{ text: string; callback_data?: string; id?: string }>> | null,
 ): {
-  rows: Array<{ buttons: Array<{ id: string; type: 'Simple'; button_text: string }> }>;
+  rows: Array<{ buttons: Array<RubikaKeypadButton> }>;
   resize_keyboard: boolean;
   on_time_keyboard: boolean;
 } {
@@ -3777,8 +3853,10 @@ export function parseRubikaIncomingUpdate(
     }
 
     const cbUid = rawUid
-      ? `rbk_cb:${rawUid}:${messageId}:${senderId}:${rawText}:${idx}`
-      : `rbk_cb:${messageId}:${senderId}:${rawText}:${eventTime}:${idx}`;
+      ? `rbk_cb:${rawUid}:${messageId}:${senderId}:${rawText}`
+      : eventTime
+        ? `rbk_cb:${messageId}:${senderId}:${rawText}:${eventTime}`
+        : `rbk_cb:${messageId}:${senderId}:${rawText}:${idx}`;
 
     return {
       updateId: cbUid,
@@ -3808,7 +3886,11 @@ export function parseRubikaIncomingUpdate(
   const baseUid = rawUid || messageId || `msg:${chatId}:${eventTime}:${idx}`;
 
   return {
-    updateId: btnId ? `rbk_cb:${baseUid}:${btnId}:${idx}` : baseUid,
+    updateId: btnId
+      ? rawUid || messageId
+        ? `rbk_cb:${baseUid}:${btnId}`
+        : `rbk_cb:${baseUid}:${btnId}:${idx}`
+      : baseUid,
     messageId,
     chatId,
     senderId,
@@ -3864,7 +3946,24 @@ export async function sendRubikaReplyWithButtons(
         String(body.status_det || body.message || `Rubika HTTP ${resp.status}`),
         token,
       );
-      if (resp.status === 401 || resp.status === 403 || isPermanentBotAuthError(detail)) {
+      if (resp.status === 429 || statusUpper.includes('TOO_REQUEST')) {
+        const retryHeader = Number.parseInt(String(resp.headers.get('retry-after') || ''), 10);
+        const retrySec = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 5;
+        throw new RubikaRequestError(
+          `محدودیت نرخ درخواست روبیکا (${statusUpper || resp.status}): ${detail}`,
+          'rate_limit',
+          resp.status,
+          statusUpper,
+          Math.min(120, retrySec),
+        );
+      }
+      if (
+        resp.status === 401 ||
+        resp.status === 403 ||
+        statusUpper === 'INVALID_AUTH' ||
+        statusUpper === 'INVALID_ACCESS' ||
+        isPermanentBotAuthError(detail)
+      ) {
         throw new RubikaRequestError(detail, 'auth', resp.status, statusUpper);
       }
       throw new RubikaRequestError(
@@ -4580,9 +4679,18 @@ export class ExpressBotPollingManager {
               String(payload.status_det || payload.message || `Rubika HTTP ${resp.status}`),
               token,
             );
+            if (resp.status === 429 || statusUpper.includes('TOO_REQUEST')) {
+              const retryHeader = Number.parseInt(String(resp.headers.get('retry-after') || ''), 10);
+              const retrySec = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 5;
+              throw new RubikaRequestError(detail, 'rate_limit', resp.status, statusUpper, Math.min(120, retrySec));
+            }
             throw new RubikaRequestError(
               detail,
-              resp.status === 401 || resp.status === 403 || isPermanentBotAuthError(detail)
+              resp.status === 401 ||
+                resp.status === 403 ||
+                statusUpper === 'INVALID_AUTH' ||
+                statusUpper === 'INVALID_ACCESS' ||
+                isPermanentBotAuthError(detail)
                 ? 'auth'
                 : 'api',
               resp.status,
@@ -4613,7 +4721,7 @@ export class ExpressBotPollingManager {
             const dedupKey = parsed.isCallback
               ? `${parsed.updateId}:${parsed.rawText}`
               : parsed.updateId;
-            const dedupTtlMs = parsed.isCallback ? 2000 : 300_000;
+            const dedupTtlMs = parsed.isCallback ? 30_000 : 300_000;
             if (this.isDuplicateRubikaEvent(dedupKey, dedupTtlMs)) {
               continue;
             }
@@ -4667,7 +4775,12 @@ export class ExpressBotPollingManager {
                       ),
                       'network',
                     );
-              if (rErr.errorKind === 'auth' || rErr.errorKind === 'network' || rErr.errorKind === 'timeout') {
+              if (
+                rErr.errorKind === 'auth' ||
+                rErr.errorKind === 'network' ||
+                rErr.errorKind === 'timeout' ||
+                rErr.errorKind === 'rate_limit'
+              ) {
                 throw rErr;
               }
               lastReplyError = rErr.message;
@@ -4677,8 +4790,8 @@ export class ExpressBotPollingManager {
             }
           }
 
-          if (data.next_offset_id) {
-            cfg.updateOffset = String(data.next_offset_id);
+          if (data.next_offset_id && String(data.next_offset_id).trim()) {
+            cfg.updateOffset = String(data.next_offset_id).trim();
           }
           if (lastReplyError) {
             cfg.lastErrorAt = new Date().toISOString();
@@ -4695,6 +4808,10 @@ export class ExpressBotPollingManager {
             err instanceof Error ? err.message : String(err),
             token,
           );
+          const rateWaitMs =
+            err instanceof RubikaRequestError && err.errorKind === 'rate_limit' && err.retryAfterSec
+              ? err.retryAfterSec * 1000
+              : 0;
           cfg.connectionStatus = 'error';
           cfg.pollingActive = false;
           cfg.lastErrorAt = now;
@@ -4702,7 +4819,7 @@ export class ExpressBotPollingManager {
           cfg.lastReport = errText;
           this.persist();
           if (isPermanentBotAuthError(errText)) break;
-          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          await new Promise((resolve) => setTimeout(resolve, Math.max(backoffMs, rateWaitMs)));
           backoffMs = Math.min(45_000, backoffMs * 2);
           continue;
         }

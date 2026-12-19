@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { PublicLayout } from '../../components/layout/PublicLayout';
-import { InteractiveLocationMap } from '../../components/property/InteractiveLocationMap';
+import { LazyInteractiveLocationMap as InteractiveLocationMap } from '../../components/property/LazyInteractiveLocationMap';
 import { PropertyCard } from '../../components/property/PropertyCard';
 import { SeoHead } from '../../components/seo/SeoHead';
 import { Button } from '../../components/ui/Button';
@@ -751,7 +751,27 @@ export function PropertyDetailPage() {
               district={property.district}
               address={`${property.publicLocationLabel} — موقعیت دقیق صرفا با هماهنگی دفتر ارائه می شود`}
               locationSelected={publicLocation?.locationSelected ?? false}
-              boundaryPolygon={property.boundaryPolygon}
+              boundaryPolygon={
+                (publicLocation?.publicZonePolygon?.length ?? 0) >= 3
+                  ? publicLocation!.publicZonePolygon
+                  : (property.publicZonePolygon?.length ?? 0) >= 3
+                    ? property.publicZonePolygon
+                    : []
+              }
+              radiusCircle={
+                publicLocation?.locationSelected &&
+                publicLocation.publicLatitude !== null &&
+                publicLocation.publicLongitude !== null
+                  ? {
+                      lat: publicLocation.publicLatitude,
+                      lng: publicLocation.publicLongitude,
+                      radiusKm:
+                        (publicLocation.publicZoneRadiusMeters ??
+                          property.publicZoneRadiusMeters ??
+                          600) / 1000,
+                    }
+                  : null
+              }
               coordinates={
                 publicLocation?.locationSelected &&
                 publicLocation.publicLatitude !== null &&

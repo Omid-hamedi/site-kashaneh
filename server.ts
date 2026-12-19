@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { GoogleGenAI } from '@google/genai';
 import crypto from 'node:crypto';
@@ -11,6 +11,13 @@ import {
   ensureMapSettingsState,
   registerExpressMapRoutes,
 } from './server-map.ts';
+import {
+  type LogCleanupRunRecord,
+  type LogCleanupSettings,
+  type LogCleanupStoreRef,
+  createLogCleanupScheduler,
+  registerExpressLogCleanupRoutes,
+} from './server-log-cleanup.ts';
 import { sanitizePolygonPoints, type LatLngPoint } from './src/lib/geoMath.ts';
 import {
   type BotPlatform,
@@ -150,6 +157,13 @@ import {
   sanitizeSubsectionPermissions,
   suggestExpressPropertySeo,
 } from './server-admin-v7.ts';
+import {
+  SEO_STATIC_PAGES,
+  buildDynamicRobotsTxt,
+  injectSeoIntoHtml,
+  resolveRouteSeo,
+  sanitizeGoogleVerificationToken,
+} from './server-seo.ts';
 import {
   type ExpressDealType,
   type ExpressPropertyStatus,
@@ -496,6 +510,8 @@ export interface CatalogSummaryItem {
   locationSelected?: boolean;
   publicLatitude?: number | null;
   publicLongitude?: number | null;
+  publicZoneRadiusMeters?: number;
+  publicZonePolygon?: Array<{ lat: number; lng: number }>;
   images?: Array<{ id?: string; url: string; alt?: string }>;
   videoUrl?: string;
   videoTitle?: string;
@@ -507,6 +523,7 @@ export interface CatalogSummaryItem {
   ogImageUrl?: string;
   canonicalUrl?: string;
   schemaType?: string;
+  updatedAt?: string;
   noIndex?: boolean;
 }
 
@@ -672,6 +689,8 @@ interface PersistentStore {
   customerRequests: StoredCustomerRequest[];
   idempotencyRecords: StoredIdempotencyRecord[];
   dataPurgeAuditLogs: StoredDataPurgeAuditLog[];
+  logCleanupSettings?: LogCleanupSettings;
+  logCleanupRuns?: LogCleanupRunRecord[];
   smsIrState: StoredSmsIrState;
   siteContent: StoredSiteContentState;
 }
@@ -780,24 +799,6 @@ function resolveExpressPublicSiteUrl(req?: Request): string {
     if (host) return `${proto}://${host}`;
   }
   return '';
-}
-
-function buildDynamicRobotsTxt(rawRobots: string, baseUrl: string): string {
-  const base = (rawRobots || 'User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin/login').trim();
-  const lines = base.split(/\r?\n/);
-  const sitemapTarget = baseUrl ? `${baseUrl}/sitemap.xml` : '/sitemap.xml';
-  let replaced = false;
-  const nextLines = lines.map((line) => {
-    if (line.trim().toLowerCase().startsWith('sitemap:')) {
-      replaced = true;
-      return `Sitemap: ${sitemapTarget}`;
-    }
-    return line;
-  });
-  if (!replaced) {
-    nextLines.push(`Sitemap: ${sitemapTarget}`);
-  }
-  return nextLines.join('\n');
 }
 
 function escapeXml(value: string): string {
@@ -3070,23 +3071,44 @@ async function startServer() {
     if (prop && (prop.isDeleted || prop.status !== 'active')) {
       return res.status(404).json({ detail: 'ملک فعال مورد نظر یافت نشد.' });
     }
+    const pubZoneRadius =
+      typeof prop?.publicZoneRadiusMeters === 'number' && Number.isFinite(prop.publicZoneRadiusMeters)
+        ? Math.max(150, Math.min(5000, Math.round(prop.publicZoneRadiusMeters)))
+        : 600;
+    const pubZonePoly = Array.isArray(prop?.publicZonePolygon) ? prop.publicZonePolygon : [];
     const stored = findStoredLocationEntry(prop?.id || idOrCode);
     if (stored) {
-      if (!stored.locationSelected || stored.publicLatitude === null || stored.publicLongitude === null) {
+      if (
+        !stored.locationSelected ||
+        (stored.publicLatitude === null && (prop?.publicLatitude ?? null) === null) ||
+        (stored.publicLongitude === null && (prop?.publicLongitude ?? null) === null)
+      ) {
         return res.json({
           propertyId: stored.propertyId,
           locationSelected: false,
           publicLatitude: null,
           publicLongitude: null,
+          publicZoneRadiusMeters: pubZoneRadius,
+          publicZonePolygon: [],
           isApproximate: true,
           explicitlyCleared: true,
         });
       }
+      const effPubLat =
+        typeof prop?.publicLatitude === 'number'
+          ? Number(prop.publicLatitude.toFixed(2))
+          : stored.publicLatitude;
+      const effPubLng =
+        typeof prop?.publicLongitude === 'number'
+          ? Number(prop.publicLongitude.toFixed(2))
+          : stored.publicLongitude;
       return res.json({
         propertyId: stored.propertyId,
         locationSelected: true,
-        publicLatitude: stored.publicLatitude,
-        publicLongitude: stored.publicLongitude,
+        publicLatitude: effPubLat,
+        publicLongitude: effPubLng,
+        publicZoneRadiusMeters: pubZoneRadius,
+        publicZonePolygon: pubZonePoly,
         isApproximate: true,
       });
     }
@@ -3102,6 +3124,8 @@ async function startServer() {
         locationSelected: true,
         publicLatitude: Number(prop.publicLatitude.toFixed(2)),
         publicLongitude: Number(prop.publicLongitude.toFixed(2)),
+        publicZoneRadiusMeters: pubZoneRadius,
+        publicZonePolygon: pubZonePoly,
         isApproximate: true,
       });
     }
@@ -3111,6 +3135,8 @@ async function startServer() {
       locationSelected: false,
       publicLatitude: null,
       publicLongitude: null,
+      publicZoneRadiusMeters: pubZoneRadius,
+      publicZonePolygon: [],
       isApproximate: true,
     });
   });
@@ -3294,24 +3320,48 @@ async function startServer() {
     const coordsObj = (body.coordinates && typeof body.coordinates === 'object' ? body.coordinates : {}) as Record<string, unknown>;
     const rawLat = body.latitude ?? body.lat ?? coordsObj.lat;
     const rawLng = body.longitude ?? body.lng ?? coordsObj.lng;
+    const explicitPubLat = body.publicLatitude ?? body.public_latitude;
+    const explicitPubLng = body.publicLongitude ?? body.public_longitude;
+    const hasExplicitPubCoords =
+      explicitPubLat !== undefined &&
+      explicitPubLng !== undefined &&
+      explicitPubLat !== null &&
+      explicitPubLng !== null &&
+      String(explicitPubLat).trim() !== '' &&
+      String(explicitPubLng).trim() !== '';
+    if (hasExplicitPubCoords) {
+      const pubChecked = validateAndCoarsenCoords(explicitPubLat, explicitPubLng);
+      if (pubChecked.ok) {
+        pubLat = pubChecked.publicLatitude;
+        pubLng = pubChecked.publicLongitude;
+      }
+    }
     if (rawLat !== undefined && rawLng !== undefined && rawLat !== null && rawLng !== null && rawLat !== '' && rawLng !== '') {
       const checked = validateAndCoarsenCoords(rawLat, rawLng);
       if (checked.ok) {
         locSelected = true;
-        pubLat = checked.publicLatitude;
-        pubLng = checked.publicLongitude;
+        if (pubLat === null || pubLng === null) {
+          pubLat = checked.publicLatitude;
+          pubLng = checked.publicLongitude;
+        }
         store.propertyLocations[propId] = {
           propertyId: propId,
           code: finalCode,
           locationSelected: true,
           latitude: checked.latitude,
           longitude: checked.longitude,
-          publicLatitude: checked.publicLatitude,
-          publicLongitude: checked.publicLongitude,
+          publicLatitude: pubLat,
+          publicLongitude: pubLng,
           updatedAt: ts,
         };
       }
     }
+    const rawZoneRadius = Number(body.publicZoneRadiusMeters ?? body.public_zone_radius_meters);
+    const publicZoneRadiusMeters =
+      Number.isFinite(rawZoneRadius) && rawZoneRadius >= 150
+        ? Math.min(5000, Math.round(rawZoneRadius))
+        : 600;
+    const publicZonePolygon = sanitizePolygonPoints(body.publicZonePolygon ?? body.public_zone_polygon);
 
     const created: StoredPropertyRecord = {
       id: propId,
@@ -3351,6 +3401,8 @@ async function startServer() {
       locationSelected: locSelected,
       publicLatitude: pubLat,
       publicLongitude: pubLng,
+      publicZoneRadiusMeters,
+      publicZonePolygon,
       boundaryPolygon: sanitizePolygonPoints(body.boundaryPolygon ?? body.boundary_polygon),
       description: String(body.description || '').trim(),
       features: Array.isArray(body.features) ? body.features.map((x) => String(x)) : [],
@@ -3549,23 +3601,62 @@ async function startServer() {
     const rawLat = body.latitude ?? body.lat ?? coordsObj.lat;
     const rawLng = body.longitude ?? body.lng ?? coordsObj.lng;
     const ts = nowIso();
+    const explicitPubLat = body.publicLatitude ?? body.public_latitude;
+    const explicitPubLng = body.publicLongitude ?? body.public_longitude;
+    let updatedExplicitPub = false;
+    if (
+      explicitPubLat !== undefined &&
+      explicitPubLng !== undefined &&
+      explicitPubLat !== null &&
+      explicitPubLng !== null &&
+      String(explicitPubLat).trim() !== '' &&
+      String(explicitPubLng).trim() !== ''
+    ) {
+      const pubChecked = validateAndCoarsenCoords(explicitPubLat, explicitPubLng);
+      if (pubChecked.ok) {
+        prop.publicLatitude = pubChecked.publicLatitude;
+        prop.publicLongitude = pubChecked.publicLongitude;
+        updatedExplicitPub = true;
+      }
+    }
     if (rawLat !== undefined && rawLng !== undefined && rawLat !== null && rawLng !== null && rawLat !== '' && rawLng !== '') {
       const checked = validateAndCoarsenCoords(rawLat, rawLng);
       if (checked.ok) {
         prop.locationSelected = true;
-        prop.publicLatitude = checked.publicLatitude;
-        prop.publicLongitude = checked.publicLongitude;
+        // Preserve explicitly customized public coordinates; only auto-fill if unset
+        if (!updatedExplicitPub && (prop.publicLatitude === null || prop.publicLongitude === null)) {
+          prop.publicLatitude = checked.publicLatitude;
+          prop.publicLongitude = checked.publicLongitude;
+        }
         store.propertyLocations[prop.id] = {
           propertyId: prop.id,
           code: prop.code,
           locationSelected: true,
           latitude: checked.latitude,
           longitude: checked.longitude,
-          publicLatitude: checked.publicLatitude,
-          publicLongitude: checked.publicLongitude,
+          publicLatitude: prop.publicLatitude ?? checked.publicLatitude,
+          publicLongitude: prop.publicLongitude ?? checked.publicLongitude,
           updatedAt: ts,
         };
       }
+    } else if (updatedExplicitPub && store.propertyLocations[prop.id]) {
+      // Editing public approximate zone must NEVER alter confidential exact coords
+      store.propertyLocations[prop.id] = {
+        ...store.propertyLocations[prop.id],
+        publicLatitude: prop.publicLatitude,
+        publicLongitude: prop.publicLongitude,
+        updatedAt: ts,
+      };
+    }
+
+    if ('publicZoneRadiusMeters' in body || 'public_zone_radius_meters' in body) {
+      const rz = Number(body.publicZoneRadiusMeters ?? body.public_zone_radius_meters);
+      if (Number.isFinite(rz) && rz >= 150) {
+        prop.publicZoneRadiusMeters = Math.min(5000, Math.round(rz));
+      }
+    }
+    if ('publicZonePolygon' in body || 'public_zone_polygon' in body) {
+      prop.publicZonePolygon = sanitizePolygonPoints(body.publicZonePolygon ?? body.public_zone_polygon);
     }
 
     if ('boundaryPolygon' in body || 'boundary_polygon' in body) {
@@ -6287,7 +6378,16 @@ async function startServer() {
   // --- 13-Point SEO Settings, Analysis, Auto-Suggest, Bulk Alt & Sitemap/Robots ---
   const serveRobotsTxt = (req: Request, res: Response) => {
     const baseUrl = resolveExpressPublicSiteUrl(req);
-    res.type('text/plain; charset=utf-8').send(buildDynamicRobotsTxt(store.seoSettings.robotsTxt, baseUrl));
+    res
+      .type('text/plain; charset=utf-8')
+      .setHeader('Cache-Control', 'public, max-age=3600')
+      .send(
+        buildDynamicRobotsTxt(
+          store.seoSettings.robotsTxt,
+          baseUrl,
+          store.seoSettings.autoGenerateSitemap,
+        ),
+      );
   };
   app.get('/api/v1/seo/robots.txt', serveRobotsTxt);
   app.get('/robots.txt', serveRobotsTxt);
@@ -6303,17 +6403,18 @@ async function startServer() {
           fullUrl: baseUrl ? `${baseUrl}${rel}` : rel,
           code: p.code,
           title: p.seoTitle || p.title,
+          lastmod: (p.updatedAt || '').slice(0, 10) || undefined,
+          changefreq: 'daily' as const,
+          priority: '0.8',
         };
       });
-    const basePages = [
-      { url: '/', title: store.seoSettings.defaultTitle },
-      { url: '/properties', title: 'فهرست املاک کاشانه' },
-      { url: '/tools', title: 'ابزارهای ملکی کاشانه' },
-      { url: '/about', title: 'درباره املاک کاشانه' },
-      { url: '/contact', title: 'تماس با املاک کاشانه' },
-    ].map((page) => ({
-      ...page,
+    const basePages = SEO_STATIC_PAGES.map((page) => ({
+      url: page.url,
+      title: page.url === '/' ? store.seoSettings.defaultTitle : page.title,
       fullUrl: baseUrl ? `${baseUrl}${page.url}` : page.url,
+      lastmod: undefined as string | undefined,
+      changefreq: page.changefreq,
+      priority: page.priority,
     }));
     return { baseUrl, urls: [...basePages, ...activeUrls] };
   };
@@ -6329,28 +6430,55 @@ async function startServer() {
   });
 
   const serveSitemapXml = (req: Request, res: Response) => {
+    if (!store.seoSettings.autoGenerateSitemap) {
+      return res
+        .type('application/xml; charset=utf-8')
+        .send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
+    }
     const { baseUrl, urls } = buildSitemapEntries(req);
     const xmlRows = urls
       .map((item) => {
         const loc = item.fullUrl || (baseUrl ? `${baseUrl}${item.url}` : item.url);
-        return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <changefreq>daily</changefreq>\n  </url>`;
+        const lastmod = item.lastmod ? `\n    <lastmod>${escapeXml(item.lastmod)}</lastmod>` : '';
+        const freq = item.changefreq ? `\n    <changefreq>${escapeXml(item.changefreq)}</changefreq>` : '';
+        const prio = item.priority ? `\n    <priority>${escapeXml(item.priority)}</priority>` : '';
+        return `  <url>\n    <loc>${escapeXml(loc)}</loc>${lastmod}${freq}${prio}\n  </url>`;
       })
       .join('\n');
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${xmlRows}\n</urlset>`;
-    res.type('application/xml; charset=utf-8').send(xml);
+    return res
+      .type('application/xml; charset=utf-8')
+      .setHeader('Cache-Control', 'public, max-age=1800')
+      .send(xml);
   };
   app.get('/api/v1/seo/sitemap.xml', serveSitemapXml);
   app.get('/sitemap.xml', serveSitemapXml);
 
+  app.get('/api/v1/seo/public/', (_req: Request, res: Response) => {
+    const check = sanitizeGoogleVerificationToken(store.seoSettings.googleSiteVerification || '');
+    return res.json({
+      googleSiteVerification: check.ok ? check.value : '',
+      defaultTitle: store.seoSettings.defaultTitle,
+      defaultDescription: store.seoSettings.defaultDescription,
+      ogSiteName: store.seoSettings.ogSiteName,
+      enableSchemaMarkup: store.seoSettings.enableSchemaMarkup,
+      enableCanonicalUrls: store.seoSettings.enableCanonicalUrls,
+    });
+  });
+
   app.get('/api/v1/admin/settings/seo/', (req: Request, res: Response) => {
     if (!authorizeExpressAdmin(req, res, ['settings', 'content'])) return;
-    const activeCount = store.catalogContext.filter((p) => p.status === 'active' && !p.noIndex).length;
+    const activeCount = store.catalogContext.filter((p) => !p.isDeleted && p.status === 'active' && !p.noIndex).length;
     const effectiveBase = resolveExpressPublicSiteUrl(req);
     return res.json({
       ...store.seoSettings,
       effectivePublicSiteUrl: effectiveBase,
-      robotsTxt: buildDynamicRobotsTxt(store.seoSettings.robotsTxt, effectiveBase),
-      indexedUrlsCount: Math.max(activeCount + 5, store.seoSettings.indexedUrlsCount),
+      robotsTxt: buildDynamicRobotsTxt(
+        store.seoSettings.robotsTxt,
+        effectiveBase,
+        store.seoSettings.autoGenerateSitemap,
+      ),
+      indexedUrlsCount: Math.max(activeCount + SEO_STATIC_PAGES.length, store.seoSettings.indexedUrlsCount),
     });
   });
 
@@ -6395,6 +6523,14 @@ async function startServer() {
       if (typeof val === 'string') {
         s[camel] = val.trim();
       }
+    }
+    const gscRaw = body.googleSiteVerification ?? body.google_site_verification;
+    if (gscRaw !== undefined) {
+      const check = sanitizeGoogleVerificationToken(gscRaw);
+      if (!check.ok) {
+        return res.status(400).json({ detail: check.detail });
+      }
+      s.googleSiteVerification = check.value;
     }
     const rawKws = body.defaultKeywords ?? body.default_keywords;
     if (Array.isArray(rawKws)) {
@@ -7740,6 +7876,10 @@ async function startServer() {
         if (cfg.botTokenEncrypted) {
           cfg.updateOffset = '';
           cfg.lastErrorMessage = '';
+          cfg.botUsername = '';
+          cfg.lastSuccessfulApiAt = null;
+          cfg.pollingActive = false;
+          cfg.connectionStatus = 'disconnected';
         }
         cfg.botTokenEncrypted = '';
       } else if (incomingTokenRaw !== undefined && String(incomingTokenRaw).trim()) {
@@ -7750,6 +7890,10 @@ async function startServer() {
             if (encrypted !== cfg.botTokenEncrypted) {
               cfg.updateOffset = '';
               cfg.lastErrorMessage = '';
+              cfg.botUsername = '';
+              cfg.lastSuccessfulApiAt = null;
+              cfg.pollingActive = false;
+              cfg.connectionStatus = 'disconnected';
             }
             cfg.botTokenEncrypted = encrypted;
           }
@@ -8300,12 +8444,17 @@ async function startServer() {
       }
     }
 
+    // Strictly opt-in: location pin is NEVER sent unless explicitly checked by user
     const sendTelegramLocationPin =
-      body.send_location === true ||
-      body.sendLocation === true ||
-      (body.send_location !== false &&
-        body.sendLocation !== false &&
-        (tmpl.locationDisplayMode === 'approximate' || tmpl.locationDisplayMode === 'link_only'));
+      body.send_location === true || body.sendLocation === true;
+    const safeApproxPubLat =
+      typeof prop?.publicLatitude === 'number' && Number.isFinite(prop.publicLatitude)
+        ? Number(prop.publicLatitude.toFixed(2))
+        : null;
+    const safeApproxPubLng =
+      typeof prop?.publicLongitude === 'number' && Number.isFinite(prop.publicLongitude)
+        ? Number(prop.publicLongitude.toFixed(2))
+        : null;
 
     try {
       const dispatched = await dispatchExpressBotTextPost({
@@ -8319,10 +8468,14 @@ async function startServer() {
         actorLabel: auth.account.fullName || auth.account.username,
         proxyAccessor: telegramProxyAccessor,
         mediaFiles,
-        locationDisplayMode: tmpl.locationDisplayMode,
+        locationDisplayMode: sendTelegramLocationPin
+          ? tmpl.locationDisplayMode === 'link_only'
+            ? 'link_only'
+            : 'approximate'
+          : 'city_neighbourhood',
         sendTelegramLocationPin,
-        publicLatitude: prop?.publicLatitude ?? null,
-        publicLongitude: prop?.publicLongitude ?? null,
+        publicLatitude: sendTelegramLocationPin ? safeApproxPubLat : null,
+        publicLongitude: sendTelegramLocationPin ? safeApproxPubLng : null,
       });
       saveStore();
       const job = dispatched.job;
@@ -8849,6 +9002,17 @@ async function startServer() {
       }
     }
 
+    const draftSendLocation =
+      req.body?.send_location === true || req.body?.sendLocation === true;
+    const draftProp = draft.propertyId ? findExpressPropertyByRef(draft.propertyId) : undefined;
+    const draftPubLat =
+      draftSendLocation && typeof draftProp?.publicLatitude === 'number'
+        ? Number(draftProp.publicLatitude.toFixed(2))
+        : null;
+    const draftPubLng =
+      draftSendLocation && typeof draftProp?.publicLongitude === 'number'
+        ? Number(draftProp.publicLongitude.toFixed(2))
+        : null;
     const dispatched = await dispatchExpressBotTextPost({
       store: store as unknown as Parameters<typeof dispatchExpressBotTextPost>[0]['store'],
       platform: platform as BotPlatform,
@@ -8859,6 +9023,10 @@ async function startServer() {
       propertyTitle: draft.templateName,
       actorLabel: actor.actorLabel,
       proxyAccessor: telegramProxyAccessor,
+      locationDisplayMode: draftSendLocation ? 'approximate' : 'city_neighbourhood',
+      sendTelegramLocationPin: draftSendLocation,
+      publicLatitude: draftPubLat,
+      publicLongitude: draftPubLng,
     });
     if (!dispatched.ok) {
       saveStore();
@@ -10024,7 +10192,39 @@ async function startServer() {
     authorizeAdmin: (req, res, requiredPermission) => authorizeExpressAdmin(req, res, requiredPermission),
   });
 
-  // --- Frontend Serving: Vite Middleware in Dev, Static Dist in Production ---
+  const logCleanupCtx = {
+    getStore: () => store as unknown as LogCleanupStoreRef,
+    saveStore,
+    authorizeAdmin: (
+      req: Request,
+      res: Response,
+      requiredPermissions: string | string[],
+      options?: { crudAction?: 'view' | 'create' | 'edit' | 'delete' | false },
+    ) => authorizeExpressAdmin(req, res, requiredPermissions as AdminPermissionKey | AdminPermissionKey[], options),
+  };
+  registerExpressLogCleanupRoutes(app, logCleanupCtx);
+  const logCleanupScheduler = createLogCleanupScheduler(logCleanupCtx);
+
+  // --- SEO 301 Redirects for Duplicate/Alias URLs (active in both dev & prod) ---
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    if (req.path.startsWith('/api/') || req.path.startsWith('/assets/') || req.path.includes('.')) {
+      return next();
+    }
+    const resolved = resolveRouteSeo(
+      req.path,
+      store.catalogContext,
+      store.seoSettings,
+      store.siteSettings,
+      resolveExpressPublicSiteUrl(req),
+    );
+    if (resolved.redirectTo) {
+      return res.redirect(301, resolved.redirectTo);
+    }
+    return next();
+  });
+
+  // --- Frontend Serving: Vite Middleware in Dev, Static Dist + SSR SEO Injection in Production ---
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -10033,15 +10233,42 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(DIST_DIR));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    const indexHtmlPath = path.join(DIST_DIR, 'index.html');
+    const baseIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf-8')
+      : '';
+    app.use(express.static(DIST_DIR, { index: false }));
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ detail: 'مسیر API یافت نشد.' });
+      }
+      const baseUrl = resolveExpressPublicSiteUrl(req);
+      const resolution = resolveRouteSeo(
+        req.path,
+        store.catalogContext,
+        store.seoSettings,
+        store.siteSettings,
+        baseUrl,
+      );
+      if (resolution.redirectTo) {
+        return res.redirect(301, resolution.redirectTo);
+      }
+      if (!baseIndexHtml) {
+        return res.status(resolution.statusCode).sendFile(indexHtmlPath);
+      }
+      const rendered = injectSeoIntoHtml(baseIndexHtml, resolution, store.seoSettings, baseUrl);
+      return res
+        .status(resolution.statusCode)
+        .type('text/html; charset=utf-8')
+        .send(rendered);
     });
   }
 
   botPollingManager.start();
+  logCleanupScheduler.start();
   const stopHandler = () => {
     botPollingManager.stop();
+    logCleanupScheduler.stop();
     process.exit(0);
   };
   process.once('SIGINT', stopHandler);

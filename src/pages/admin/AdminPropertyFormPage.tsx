@@ -51,6 +51,8 @@ import {
   prefixFromCategory,
 } from '../../lib/formatters';
 import {
+  coarsenLatLng,
+  createCircleGeoJsonPolygon,
   formatCoordinatesPair,
   parseCoordinatesInput,
 } from '../../lib/geoMath';
@@ -279,6 +281,23 @@ export function AdminPropertyFormPage() {
     fromRequest?.coordinates ? String(fromRequest.coordinates.lng) : '46.2887'
   );
   const [boundaryPolygon, setBoundaryPolygon] = useState<LatLngPoint[]>([]);
+  const [publicLat, setPublicLat] = useState<number | null>(
+    fromRequest?.coordinates ? coarsenLatLng(fromRequest.coordinates.lat, fromRequest.coordinates.lng).lat : null
+  );
+  const [publicLng, setPublicLng] = useState<number | null>(
+    fromRequest?.coordinates ? coarsenLatLng(fromRequest.coordinates.lat, fromRequest.coordinates.lng).lng : null
+  );
+  const [publicZoneRadiusMeters, setPublicZoneRadiusMeters] = useState<number>(600);
+  const [publicZonePolygon, setPublicZonePolygon] = useState<LatLngPoint[]>(() => {
+    if (!fromRequest?.coordinates) return [];
+    const c = coarsenLatLng(fromRequest.coordinates.lat, fromRequest.coordinates.lng);
+    return createCircleGeoJsonPolygon(c.lat, c.lng, 600, 24).map(([lngVal, latVal]) => ({
+      lat: Number(latVal.toFixed(5)),
+      lng: Number(lngVal.toFixed(5)),
+    }));
+  });
+  const [publicZoneCustomized, setPublicZoneCustomized] = useState<boolean>(false);
+  const [pendingPublicSyncCoords, setPendingPublicSyncCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [area, setArea] = useState(fromRequest?.area ? String(fromRequest.area) : '140');
   const [landArea, setLandArea] = useState('');
   const [bedrooms, setBedrooms] = useState('2');
@@ -372,6 +391,34 @@ export function AdminPropertyFormPage() {
   const manualProvinceRef = useRef<boolean>(false);
   const manualCityRef = useRef<boolean>(false);
   const manualDistrictRef = useRef<boolean>(false);
+  const publicZoneCustomizedRef = useRef<boolean>(false);
+  publicZoneCustomizedRef.current = publicZoneCustomized;
+
+  const generateAutoPublicZone = (
+    exactLat: number,
+    exactLng: number,
+    radiusMeters = publicZoneRadiusMeters
+  ) => {
+    const approx = coarsenLatLng(exactLat, exactLng);
+    const ring = createCircleGeoJsonPolygon(approx.lat, approx.lng, radiusMeters, 24).map(
+      ([lngVal, latVal]) => ({
+        lat: Number(latVal.toFixed(5)),
+        lng: Number(lngVal.toFixed(5)),
+      })
+    );
+    setPublicLat(approx.lat);
+    setPublicLng(approx.lng);
+    setPublicZonePolygon(ring);
+    setPendingPublicSyncCoords(null);
+  };
+
+  const syncPublicZoneFromConfidential = (exactLat: number, exactLng: number) => {
+    if (!publicZoneCustomizedRef.current) {
+      generateAutoPublicZone(exactLat, exactLng, publicZoneRadiusMeters);
+    } else {
+      setPendingPublicSyncCoords(coarsenLatLng(exactLat, exactLng));
+    }
+  };
   const [internalNotes, setInternalNotes] = useState(
     fromRequest ? `ایجاد شده از درخواست مشتری ${fromRequest.trackingCode}` : ''
   );
@@ -483,6 +530,42 @@ export function AdminPropertyFormPage() {
           setLng('46.2887');
         }
         setBoundaryPolygon(Array.isArray(prop.boundaryPolygon) ? prop.boundaryPolygon : []);
+        const loadedPubLat =
+          typeof adminLoc?.publicLatitude === 'number'
+            ? adminLoc.publicLatitude
+            : typeof prop.publicLatitude === 'number'
+              ? prop.publicLatitude
+              : null;
+        const loadedPubLng =
+          typeof adminLoc?.publicLongitude === 'number'
+            ? adminLoc.publicLongitude
+            : typeof prop.publicLongitude === 'number'
+              ? prop.publicLongitude
+              : null;
+        const loadedRadius =
+          typeof prop.publicZoneRadiusMeters === 'number' && prop.publicZoneRadiusMeters >= 150
+            ? Math.min(5000, Math.round(prop.publicZoneRadiusMeters))
+            : 600;
+        setPublicLat(loadedPubLat);
+        setPublicLng(loadedPubLng);
+        setPublicZoneRadiusMeters(loadedRadius);
+        if (Array.isArray(prop.publicZonePolygon) && prop.publicZonePolygon.length >= 3) {
+          setPublicZonePolygon(prop.publicZonePolygon);
+          setPublicZoneCustomized(true);
+        } else if (loadedPubLat !== null && loadedPubLng !== null) {
+          const ring = createCircleGeoJsonPolygon(loadedPubLat, loadedPubLng, loadedRadius, 24).map(
+            ([lngVal, latVal]) => ({
+              lat: Number(latVal.toFixed(5)),
+              lng: Number(lngVal.toFixed(5)),
+            })
+          );
+          setPublicZonePolygon(ring);
+          setPublicZoneCustomized(false);
+        } else {
+          setPublicZonePolygon([]);
+          setPublicZoneCustomized(false);
+        }
+        setPendingPublicSyncCoords(null);
 
         setArea(prop.area ? String(prop.area) : '');
         setLandArea(prop.landArea ? String(prop.landArea) : '');
@@ -1277,6 +1360,10 @@ export function AdminPropertyFormPage() {
           district: district.trim(),
           publicLocationLabel: publicLocationLabel.trim(),
           locationSelected,
+          publicLatitude: publicLat !== null ? coarsenLatLng(publicLat, publicLng ?? 0).lat : null,
+          publicLongitude: publicLng !== null ? coarsenLatLng(publicLat ?? 0, publicLng).lng : null,
+          publicZoneRadiusMeters,
+          publicZonePolygon,
           coordinates:
             locationSelected && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
               ? { lat: Number(lat), lng: Number(lng) }
@@ -1624,6 +1711,153 @@ export function AdminPropertyFormPage() {
                 error={errors.publicLocationLabel}
               />
             </div>
+
+            {/* Independent Public Approximate Map Zone */}
+            <div className="space-y-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#0B1F3A] dark:text-emerald-200">
+                    <MapPin className="h-4 w-4 text-emerald-600" />
+                    <span>محدوده عمومی نقشه (کاملا مجزا از موقعیت محرمانه)</span>
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                    پس از انتخاب موقعیت دقیق ملک در بخش محرمانه، این محدوده تقریبی به صورت خودکار ساخته می شود و می توانید آن را مستقلا ویرایش یا جابه جا کنید.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={String(publicZoneRadiusMeters)}
+                    onChange={(e) => {
+                      const nextRadius = Number(e.target.value) || 600;
+                      setPublicZoneRadiusMeters(nextRadius);
+                      setPublicZoneCustomized(true);
+                      if (publicLat !== null && publicLng !== null) {
+                        const ring = createCircleGeoJsonPolygon(
+                          publicLat,
+                          publicLng,
+                          nextRadius,
+                          24
+                        ).map(([lngVal, latVal]) => ({
+                          lat: Number(latVal.toFixed(5)),
+                          lng: Number(lngVal.toFixed(5)),
+                        }));
+                        setPublicZonePolygon(ring);
+                      }
+                    }}
+                    className="h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    aria-label="شعاع محدوده عمومی"
+                  >
+                    <option value="300">شعاع ۳۰۰ متر</option>
+                    <option value="600">شعاع ۶۰۰ متر (پیش فرض)</option>
+                    <option value="1000">شعاع ۱۰۰۰ متر</option>
+                    <option value="1500">شعاع ۱۵۰۰ متر</option>
+                  </select>
+                  {locationSelected && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setPublicZoneCustomized(false);
+                        generateAutoPublicZone(Number(lat), Number(lng), publicZoneRadiusMeters);
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      بازتولید خودکار از روی موقعیت ملک
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {pendingPublicSyncCoords && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  <span>
+                    موقعیت محرمانه ملک تغییر کرد؛ محدوده عمومی سفارشی شما حفظ شده است. در صورت تمایل می توانید آن را با موقعیت جدید هماهنگ کنید.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setPublicZoneCustomized(false);
+                      generateAutoPublicZone(
+                        pendingPublicSyncCoords.lat,
+                        pendingPublicSyncCoords.lng,
+                        publicZoneRadiusMeters
+                      );
+                    }}
+                  >
+                    همگام سازی با موقعیت جدید
+                  </Button>
+                </div>
+              )}
+
+              <InteractiveLocationMap
+                province={province || 'آذربایجان شرقی'}
+                city={city || 'تبریز'}
+                district={district || 'محدوده عمومی'}
+                address={publicLocationLabel || `${city || 'تبریز'}${district ? `، ${district}` : ''}`}
+                coordinates={
+                  publicLat !== null && publicLng !== null
+                    ? { lat: publicLat, lng: publicLng }
+                    : locationSelected
+                      ? coarsenLatLng(Number(lat) || 38.0792, Number(lng) || 46.2887)
+                      : null
+                }
+                locationSelected={publicLat !== null && publicLng !== null}
+                approximateMode={true}
+                pickerMode={true}
+                searchable={false}
+                autoReverseOnPick={false}
+                enableShareAndGeocode={false}
+                enableBoundaryOverlay={true}
+                allowPolygonDraw={true}
+                allowMeasurement={false}
+                allowRouting={false}
+                boundaryPolygon={publicZonePolygon}
+                onBoundaryPolygonChange={(pts) => {
+                  setPublicZonePolygon(pts);
+                  setPublicZoneCustomized(true);
+                }}
+                radiusCircle={
+                  publicLat !== null && publicLng !== null
+                    ? {
+                        lat: publicLat,
+                        lng: publicLng,
+                        radiusKm: publicZoneRadiusMeters / 1000,
+                      }
+                    : null
+                }
+                polygonLabel="محدوده عمومی"
+                mapHeightClass="h-56 sm:h-64"
+                onPickCoordinates={(coords) => {
+                  const approx = coarsenLatLng(coords.lat, coords.lng);
+                  setPublicLat(approx.lat);
+                  setPublicLng(approx.lng);
+                  setPublicZoneCustomized(true);
+                  setPendingPublicSyncCoords(null);
+                  const ring = createCircleGeoJsonPolygon(
+                    approx.lat,
+                    approx.lng,
+                    publicZoneRadiusMeters,
+                    24
+                  ).map(([lngVal, latVal]) => ({
+                    lat: Number(latVal.toFixed(5)),
+                    lng: Number(lngVal.toFixed(5)),
+                  }));
+                  setPublicZonePolygon(ring);
+                }}
+                onClearLocation={() => {
+                  setPublicLat(null);
+                  setPublicLng(null);
+                  setPublicZonePolygon([]);
+                  setPublicZoneCustomized(false);
+                }}
+              />
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                ویرایش یا جابه جایی محدوده عمومی هیچ تغییری در مختصات دقیق و محرمانه ملک ایجاد نمی کند.
+              </p>
+            </div>
           </AdminSection>
 
           {/* Pricing & Technical Specs */}
@@ -1733,24 +1967,25 @@ export function AdminPropertyFormPage() {
                     </div>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <Input
-                        label="نوع سند (قابل انتخاب یا تایپ دستی)"
-                        list="admin-prop-doc-types-villa"
-                        value={documentType}
-                        onChange={(e) => {
-                          setDocumentType(e.target.value);
-                          clearFieldError('documentType');
-                        }}
-                        error={errors.documentType}
-                        placeholder="انتخاب یا تایپ نوع سند..."
-                      />
-                      <datalist id="admin-prop-doc-types-villa">
-                        {DOCUMENT_TYPE_OPTIONS.map((doc) => (
-                          <option key={doc} value={doc} />
-                        ))}
-                      </datalist>
-                    </div>
+                    <Select
+                      label="نوع سند"
+                      value={documentType}
+                      onChange={(e) => {
+                        setDocumentType(e.target.value);
+                        clearFieldError('documentType');
+                      }}
+                      error={errors.documentType}
+                    >
+                      <option value="">انتخاب نوع سند...</option>
+                      {DOCUMENT_TYPE_OPTIONS.map((doc) => (
+                        <option key={doc} value={doc}>
+                          {doc}
+                        </option>
+                      ))}
+                      {documentType && !DOCUMENT_TYPE_OPTIONS.includes(documentType) && (
+                        <option value={documentType}>{documentType}</option>
+                      )}
+                    </Select>
                     <Input
                       label="جهت ملک"
                       value={direction}
@@ -1954,22 +2189,25 @@ export function AdminPropertyFormPage() {
                     onChange={(e) => setDirection(e.target.value)}
                   />
                   <div data-field="documentType">
-                    <Input
-                      label="نوع سند (قابل انتخاب یا تایپ دستی)"
-                      list="admin-prop-doc-types-general"
+                    <Select
+                      label="نوع سند"
                       value={documentType}
                       onChange={(e) => {
                         setDocumentType(e.target.value);
                         clearFieldError('documentType');
                       }}
                       error={errors.documentType}
-                      placeholder="انتخاب یا تایپ نوع سند..."
-                    />
-                    <datalist id="admin-prop-doc-types-general">
+                    >
+                      <option value="">انتخاب نوع سند...</option>
                       {DOCUMENT_TYPE_OPTIONS.map((doc) => (
-                        <option key={doc} value={doc} />
+                        <option key={doc} value={doc}>
+                          {doc}
+                        </option>
                       ))}
-                    </datalist>
+                      {documentType && !DOCUMENT_TYPE_OPTIONS.includes(documentType) && (
+                        <option value={documentType}>{documentType}</option>
+                      )}
+                    </Select>
                   </div>
                 </div>
 
@@ -2181,7 +2419,7 @@ export function AdminPropertyFormPage() {
               </div>
             </div>
 
-            <div className="max-h-[540px] overflow-y-auto overscroll-contain rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-[#060F1D]/40">
+            <div className="max-h-[540px] overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-[#060F1D]/40">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {images.map((img, index) => (
                 <div
@@ -2490,6 +2728,7 @@ export function AdminPropertyFormPage() {
                   setLat(String(coords.lat));
                   setLng(String(coords.lng));
                   setLocationSelected(true);
+                  syncPublicZoneFromConfidential(coords.lat, coords.lng);
                   clearFieldError('lat');
                   clearFieldError('lng');
                 }}
@@ -2552,6 +2791,7 @@ export function AdminPropertyFormPage() {
                       setLat(String(parsed.lat));
                       setLng(String(parsed.lng));
                       setLocationSelected(true);
+                      syncPublicZoneFromConfidential(parsed.lat, parsed.lng);
                       clearFieldError('lat');
                       clearFieldError('lng');
                     }
